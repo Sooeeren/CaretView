@@ -60,6 +60,11 @@
   let hist = $state<HistoryState>(history.state);
   // Edits often carry values read from reactive state (colours, strokes); the worker
   // needs plain data it can clone, so snapshot them here, once, for every caller.
+  doc.reveal = (p, rect) => {
+    // The page may not be on screen yet: go there first, then bring the spot into view.
+    viewer?.goToPage(p);
+    doc.loadPage(p).then(() => viewer?.revealRect(p, rect));
+  };
   doc.edit = (label, op, mergeKey) => history.do(label, $state.snapshot(op) as EditOp | EditOp[], mergeKey).catch(report);
 
   let viewer: Viewer | undefined = $state();
@@ -228,6 +233,7 @@
   let saving = false;
   async function save(): Promise<boolean> {
     if (!hasDoc || saving) return false;
+    commitTyping();
     if (!isTauri || !filePath) return saveAs();
     saving = true;
     try {
@@ -246,6 +252,7 @@
 
   async function saveAs(): Promise<boolean> {
     if (!hasDoc) return false;
+    commitTyping();
     try {
       await history.idle();
       const oldKey = docKey();
@@ -272,6 +279,8 @@
 
   /** Before closing or replacing the document. Resolves true when it's fine to go on. */
   async function confirmUnsaved(): Promise<boolean> {
+    commitTyping();
+    await history.idle();
     if (!dirty) return true;
     const r = await ask({
       title: 'Save your changes?',
@@ -623,6 +632,19 @@
     return best.name.toLowerCase();
   }
 
+  async function exportFlattened() {
+    if (!hasDoc) return;
+    try {
+      commitTyping();
+      await history.idle();
+      const data = await engine.flatten();
+      const path = await savePdfAs(data, `${fileName.replace(/\.pdf$/i, '')} (flattened).pdf`, null);
+      if (path !== null) flash('Saved a flattened copy');
+    } catch (e) {
+      report(e);
+    }
+  }
+
   async function exportHighlights() {
     if (!hasDoc) return;
     try {
@@ -701,12 +723,24 @@
     toggle_panel: () => (panelOpen = !panelOpen),
     toggle_theme: () => setTheme(dark ? 'paper' : 'ink'),
     about: () => (aboutOpen = true),
+    fill_form: async () => {
+      if (!hasDoc) return;
+      tools.select('select');
+      if (!(await doc.stepField(null, 1))) flash('This document has no form fields to fill in');
+    },
+    flatten: exportFlattened,
     palette: () => (paletteOpen = true),
     clear_recent: () => setRecent([]),
   };
   for (const t of THEMES) commands[`theme_${t.id}`] = () => setTheme(t.id);
   for (const p of PANELS) commands[`panel_${p.id}`] = () => openPanel(p.id);
   for (const c of CATEGORIES) for (const v of c.variants) commands[`tool_${v.id}`] = () => tools.select(v.id);
+
+  /** A form field being typed in saves on blur: do that before saving or closing. */
+  function commitTyping() {
+    const el = document.activeElement;
+    if (el instanceof HTMLElement && el.closest('.form-layer')) el.blur();
+  }
 
   function command(id: string) {
     if (id.startsWith('recent:')) return void openPath(id.slice('recent:'.length));
@@ -734,7 +768,7 @@
         { sep: true },
         { heading: 'Export' },
         { id: 'export_highlights', label: 'Highlights and Notes to Markdown…', disabled: !hasDoc },
-        soon('Flattened PDF…', 'M6'),
+        { id: 'flatten', label: 'Flattened PDF…', disabled: !hasDoc },
         soon('Pages as Images…', 'M6'),
         { sep: true },
         { id: 'merge', label: 'Merge PDFs…' },
@@ -830,8 +864,8 @@
         { id: 'reset_crop', label: 'Reset Crop', disabled: !hasDoc },
         soon('Page Numbers and Headers…', 'M7'),
         { heading: 'Forms' },
-        soon('Fill In Form', 'M6'),
-        soon('Flatten Form and Annotations', 'M6'),
+        { id: 'fill_form', label: 'Fill In Form', disabled: !hasDoc },
+        { id: 'flatten', label: 'Flatten Form and Annotations…', disabled: !hasDoc },
         soon('Create Form Fields', 'M7'),
         { heading: 'Structure' },
         soon('Edit Bookmarks', 'M6'),
@@ -845,15 +879,17 @@
   ]);
 
   /** Everything the menus can do right now, for the command palette. */
-  const paletteCommands = $derived(
-    menus.flatMap((m) =>
+  const paletteCommands = $derived.by(() => {
+    const all = menus.flatMap((m) =>
       m.items.flatMap((i): PaletteCommand[] =>
         'id' in i && !i.disabled && !i.badge && i.id !== 'palette' && (i.id in commands || i.id.startsWith('recent:'))
           ? [{ id: i.id, label: i.label, group: m.label, kbd: i.kbd }]
           : [],
       ),
-    ),
-  );
+    );
+    // A command listed in two menus is offered once.
+    return all.filter((c, n) => all.findIndex((x) => x.id === c.id) === n);
+  });
 
   // ---- keyboard -------------------------------------------------------------------------------
 

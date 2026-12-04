@@ -324,9 +324,15 @@ Each milestone ends with a usable app.
 **Notes on M6 (in progress):**
 
 - Done: the themes, the command palette (Ctrl+K, every menu command that is available) and recent files (start screen and File menu, desktop app only).
+- Done: filling AcroForm fields (text, checkbox, radio, dropdown, list) with undo and Tab order, and exporting a flattened copy.
+- Fields are real controls over the page; a value is written when you leave the field, as one undo step.
+- JavaScript actions and calculations don't run, and XFA-only forms aren't supported.
+- Pages with form fields can't be duplicated. Pages inserted or extracted from a form keep the look of their fields, but may not stay fillable.
+- Undoing a page delete in a form restores a copy of the whole document, because re-importing a page disconnects its fields.
+- The first value filled in scans every page for the field, which may pause rendering briefly on very large forms.
+- Still to check by hand: filled forms opening in Edge and Acrobat.
 - Recent files have no thumbnails yet.
-- Still to do: forms and flatten, tabs, settings, file association, night reading, presentation mode and the other items marked *M6* in the menus.
-- Forms look buildable: the EmbedPDF build exposes `FPDFDOC_InitFormFillEnvironment`, `PDFiumExt_OpenFormFillInfo`, `FPDF_FFLDraw`, the `FORM_*` input calls and `FPDFPage_Flatten`. Not yet tried.
+- Still to do: tabs, settings, file association, night reading, presentation mode and the other items marked *M6* in the menus.
 - Still to check by hand: recent files in the desktop app.
 
 ---

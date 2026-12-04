@@ -1,7 +1,7 @@
 // Main-thread handle to the PDFium worker: promise-based, with cancellable requests,
 // streamed search results and a change signal after edits.
 
-import type { AnnotInfo, EditOp, FromWorker, OutlineItem, PageData, PageSize, PdfRect, SearchMatch, ToWorker } from './protocol';
+import type { AnnotInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageSize, PdfRect, SearchMatch, ToWorker } from './protocol';
 import PdfiumWorker from './pdfium.worker?worker';
 
 type Pending = {
@@ -47,6 +47,7 @@ export class PdfEngine {
         case 'pageData': return p.resolve(msg.data);
         case 'annots': return p.resolve(msg.annots);
         case 'outline': return p.resolve(msg.items);
+        case 'fields': return p.resolve(msg.fields);
         case 'searchProgress': return p.resolve(undefined);
         case 'applied':
           for (const fn of this.changeListeners) fn(msg.pages, msg.layout);
@@ -91,6 +92,16 @@ export class PdfEngine {
 
   allAnnots() {
     return this.request<AnnotInfo[]>((reqId) => ({ type: 'allAnnots', reqId }));
+  }
+
+  /** Form fields on a page (empty for documents without a form). */
+  fields(page: number): Promise<FieldInfo[]> {
+    return this.request<FieldInfo[]>((reqId) => ({ type: 'fields', reqId, page })).promise;
+  }
+
+  /** A copy with fields and annotations drawn into the pages, no longer editable. */
+  flatten(): Promise<ArrayBuffer> {
+    return this.request<ArrayBuffer>((reqId) => ({ type: 'flatten', reqId })).promise;
   }
 
   outline(): Promise<OutlineItem[]> {

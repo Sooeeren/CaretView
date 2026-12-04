@@ -18,6 +18,7 @@
   import type { DocState } from '../doc.svelte';
   import PageOverlay, { type OverlayActions } from './PageOverlay.svelte';
   import EditLayer, { type EditActions } from './EditLayer.svelte';
+  import FormLayer from './FormLayer.svelte';
 
   let {
     engine,
@@ -592,6 +593,7 @@
           ></canvas>
         {/each}
         <PageOverlay {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} {actions} />
+        <FormLayer {doc} page={i} width={layout.w[i]} {hand} />
         <EditLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={editActions} />
       </div>
     {/each}

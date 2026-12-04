@@ -133,6 +133,37 @@ export interface AnnotInfo {
   spec?: AnnotSpec;
 }
 
+export type FieldKind = 'text' | 'checkbox' | 'radio' | 'combo' | 'list';
+
+/** One widget of a form field on a page. A field can have several, on several pages. */
+export interface FieldInfo {
+  /** Object number of the widget. */
+  id: number;
+  /** Full field name; widgets sharing it share a value. */
+  name: string;
+  kind: FieldKind;
+  rect: PdfRect;
+  /** The text, the chosen option's stored value, or a button group's on value ('Off' if none). */
+  value: string;
+  /** checkbox, radio: this widget is on, and the value that turns it on. */
+  checked: boolean;
+  onValue: string;
+  /** combo, list: option labels and which are chosen. */
+  options: string[];
+  selected: number[];
+  readOnly: boolean;
+  multiline: boolean;
+  password: boolean;
+  /** combo: accepts typed text as well. */
+  custom: boolean;
+  /** list: several options can be chosen. */
+  multiple: boolean;
+  maxLength: number; // 0 = no limit
+}
+
+/** A field's new value: text (or a button's on value), or the chosen option indices. */
+export type FieldValue = string | number[];
+
 export type PagePattern = 'blank' | 'lines' | 'grid' | 'dots';
 
 /** Document edits. Applying one returns its inverse (see src/lib/edit/history.ts). */
@@ -147,6 +178,8 @@ export type EditOp =
     }
   /** Replace an annotation with a new description (move, resize, restyle, edit text). */
   | { type: 'setAnnot'; page: number; id: string; annot: AnnotSpec }
+  /** Fill in a form field, wherever its widgets are. */
+  | { type: 'setField'; name: string; value: FieldValue }
   // ---- pages ----
   | { type: 'rotatePages'; pages: number[]; quarterTurns: 1 | 2 | 3 }
   /** order[i] is the current index of the page that should end up at position i. */
@@ -155,6 +188,8 @@ export type EditOp =
   /** Put back pages kept by deletePages (`trash` ids), each at its old index. */
   | { type: 'restorePages'; items: { trash: number; at: number }[] }
   | { type: 'duplicatePages'; pages: number[] }
+  /** Undo of deletePages in a document with a form: go back to the whole saved document. */
+  | { type: 'restoreSnapshot'; id: number; deleted: number[] }
   | { type: 'insertBlankPages'; at: number; count: number; width: number; height: number; pattern: PagePattern }
   /** Insert pages from a document loaded with loadSource. */
   | { type: 'insertPages'; at: number; source: number; pages: number[] }
@@ -167,6 +202,7 @@ export const PAGE_OPS = new Set<EditOp['type']>([
   'reorderPages',
   'deletePages',
   'restorePages',
+  'restoreSnapshot',
   'duplicatePages',
   'insertBlankPages',
   'insertPages',
@@ -193,6 +229,9 @@ export type ToWorker =
   | { type: 'pageData'; reqId: number; page: number }
   | { type: 'annots'; reqId: number; page: number }
   | { type: 'allAnnots'; reqId: number }
+  | { type: 'fields'; reqId: number; page: number }
+  /** A copy of the document with fields and annotations baked into the pages. */
+  | { type: 'flatten'; reqId: number }
   | { type: 'outline'; reqId: number }
   | { type: 'search'; reqId: number; query: string; caseSensitive: boolean; limit: number }
   | { type: 'apply'; reqId: number; op: EditOp }
@@ -210,6 +249,7 @@ export type FromWorker =
   | { type: 'pageData'; reqId: number; data: PageData }
   | { type: 'annots'; reqId: number; annots: AnnotInfo[] }
   | { type: 'outline'; reqId: number; items: OutlineItem[] }
+  | { type: 'fields'; reqId: number; fields: FieldInfo[] }
   /** Search streams results; `done` marks the last message. */
   | { type: 'searchProgress'; reqId: number; matches: SearchMatch[]; pagesDone: number; done: boolean }
   /** `layout` is present when pages were added, removed, reordered or resized. */

@@ -3,7 +3,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { CancelledError, type PdfEngine } from './pdf/engine';
-import type { AnnotInfo, EditOp, PageData, PageSize, SearchMatch } from './pdf/protocol';
+import type { AnnotInfo, EditOp, FieldInfo, PdfRect, PageData, PageSize, SearchMatch } from './pdf/protocol';
 import { rectsFromQuads, textBetween, type TextLayer } from './pdf/text';
 import { boundsOf } from './edit/geometry';
 
@@ -18,6 +18,12 @@ export class DocState {
   pages = $state.raw<PageSize[]>([]);
   readonly pageData = new SvelteMap<number, PageData>();
   readonly annots = new SvelteMap<number, AnnotInfo[]>();
+  /** Form fields per page, loaded with the annotations. */
+  readonly fields = new SvelteMap<number, FieldInfo[]>();
+  /** A field the form layer should focus as soon as it is on screen. */
+  focusField = $state<{ page: number; id: number } | null>(null);
+  /** Set by the app: scroll a rectangle of a page into view. */
+  reveal: (page: number, rect: PdfRect) => void = () => {};
   selection = $state<Selection | null>(null);
   selectedAnnot = $state<{ page: number; id: string } | null>(null);
   /** Several annotations picked with the lasso (all on one page). */
@@ -85,6 +91,8 @@ export class DocState {
     this.selectedGroup = null;
     this.pageData.clear();
     this.annots.clear();
+    this.fields.clear();
+    this.focusField = null;
     this.loadingData.clear();
     this.loadingAnnots.clear();
     this.selection = null;
@@ -124,6 +132,10 @@ export class DocState {
   private refreshAnnots(page: number) {
     this.loadingAnnots.add(page);
     const gen = this.generation;
+    this.engine.fields(page).then(
+      (list) => gen === this.generation && this.fields.set(page, list),
+      (e) => !(e instanceof CancelledError) && console.error(e),
+    );
     this.engine.annots(page).then(
       (list) => {
         if (gen !== this.generation) return;
@@ -160,6 +172,26 @@ export class DocState {
         if (!(e instanceof CancelledError)) console.error(e);
       },
     );
+  }
+
+  /** Move to the next (or previous) fillable field in page order, wrapping around. */
+  async stepField(from: { page: number; id: number } | null, step: 1 | -1) {
+    const count = this.pages.length;
+    const gen = this.generation;
+    const start = from?.page ?? 0;
+    for (let i = 0; i <= count; i++) {
+      const page = (((start + i * step) % count) + count) % count;
+      const list = (this.fields.get(page) ?? (await this.engine.fields(page))).filter((f) => !f.readOnly);
+      if (gen !== this.generation) return false;
+      if (step < 0) list.reverse();
+      // On the page we start from, only what comes after the current field.
+      const next = i === 0 && from ? list[list.findIndex((f) => f.id === from.id) + 1] : list[0];
+      if (!next) continue;
+      this.focusField = { page, id: next.id };
+      this.reveal(page, next.rect);
+      return true;
+    }
+    return false;
   }
 
   findAnnot(page: number, id: string) {

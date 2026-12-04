@@ -13,6 +13,9 @@ import type {
   AnnotSubtype,
   EditableSubtype,
   EditOp,
+  FieldInfo,
+  FieldKind,
+  FieldValue,
   FontFamily,
   FontSpec,
   FromWorker,
@@ -58,6 +61,12 @@ let doc = 0;
 let docPtr = 0; // PDFium reads from this buffer for the document's lifetime
 let pendingBytes: Uint8Array | null = null; // kept while waiting for a password
 const textCache = new Map<number, string>();
+let docPassword = '';
+/** PDFium's form environment, set up only for documents that have a form. */
+let form = 0;
+let formInfo = 0;
+/** Field name to the pages holding its widgets; rebuilt after page changes. */
+let fieldPages: Map<string, number[]> | null = null;
 
 const ready = (async () => {
   const wasmBinary = await (await fetch(wasmUrl)).arrayBuffer();
@@ -126,9 +135,11 @@ function readAscii(fn: (buf: number, len: number) => number): string {
 function withPage<T>(index: number, fn: (page: number) => T): T {
   const page = M().FPDF_LoadPage(doc, index);
   if (!page) throw new Error(`Couldn't load page ${index + 1}`);
+  if (form) M().FORM_OnAfterLoadPage(page, form);
   try {
     return fn(page);
   } finally {
+    if (form) M().FORM_OnBeforeClosePage(page, form);
     M().FPDF_ClosePage(page);
   }
 }
@@ -138,6 +149,7 @@ function withPage<T>(index: number, fn: (page: number) => T): T {
 function closeDoc() {
   if (!lib) return;
   closeExtras();
+  closeForm();
   if (doc) lib.FPDF_CloseDocument(doc);
   if (docPtr) free(docPtr);
   doc = 0;
@@ -150,11 +162,13 @@ function closeDoc() {
 function load(bytes: Uint8Array, password: string): PageSize[] {
   const m = M();
   closeExtras();
+  closeForm();
   if (doc) m.FPDF_CloseDocument(doc);
   if (docPtr) free(docPtr);
   docPtr = malloc(bytes.length);
   heap().set(bytes, docPtr);
   doc = m.FPDF_LoadMemDocument(docPtr, bytes.length, password);
+  docPassword = password;
   if (!doc) {
     const code = m.FPDF_GetLastError();
     free(docPtr);
@@ -175,6 +189,7 @@ function load(bytes: Uint8Array, password: string): PageSize[] {
   }
   pendingBytes = null;
   textCache.clear();
+  openForm();
   return layout();
 }
 
@@ -188,12 +203,11 @@ function render(job: Extract<ToWorker, { type: 'render' }>): ImageBitmap {
     try {
       m.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
       const flags = FPDF_ANNOT | FPDF_LCD_TEXT | FPDF_REVERSE_BYTE_ORDER;
-      if (region) {
-        // Draw the full-size page shifted so only this tile lands in the bitmap.
-        m.FPDF_RenderPageBitmap(bmp, page, -region.x, -region.y, region.fullWidth, region.fullHeight, 0, flags);
-      } else {
-        m.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, flags);
-      }
+      // For tiles, draw the full-size page shifted so only this tile lands in the bitmap.
+      const at = region ? ([-region.x, -region.y, region.fullWidth, region.fullHeight] as const) : ([0, 0, w, h] as const);
+      m.FPDF_RenderPageBitmap(bmp, page, ...at, 0, flags);
+      // Form widgets are only drawn by the form environment.
+      if (form) m.FPDF_FFLDraw(form, bmp, page, ...at, 0, flags);
       const ptr = m.FPDFBitmap_GetBuffer(bmp);
       const pixels = new Uint8ClampedArray(w * h * 4);
       pixels.set(heap().subarray(ptr, ptr + pixels.length));
@@ -829,6 +843,177 @@ function replaceAnnot(pageIndex: number, page: number, id: string, next: AnnotSp
   return removed.subtype === 'stamp' ? { ...removed, image: undefined } : removed;
 }
 
+// ---- forms ------------------------------------------------------------------------------------------
+//
+// Values are typed into DOM controls on the main thread and written here when committed,
+// so undo stays in the app's history rather than PDFium's.
+
+const FORM_ACROFORM = 1;
+const FORM_XFA_FOREGROUND = 3; // XFA with an AcroForm underneath, which is what we fill
+const FIELD_KINDS: Record<number, FieldKind> = { 2: 'checkbox', 3: 'radio', 4: 'combo', 5: 'list', 6: 'text' };
+const FIELD_READONLY = 1;
+const FIELD_MULTILINE = 1 << 12;
+const FIELD_PASSWORD = 1 << 13;
+const FIELD_CUSTOM = 1 << 18;
+const FIELD_MULTISELECT = 1 << 21;
+
+function openForm() {
+  const m = M();
+  const type = m.FPDF_GetFormType(doc);
+  if (type !== FORM_ACROFORM && type !== FORM_XFA_FOREGROUND) return;
+  formInfo = m.PDFiumExt_OpenFormFillInfo();
+  form = m.PDFiumExt_InitFormFillEnvironment(doc, formInfo);
+}
+
+function closeForm() {
+  const m = M();
+  if (form) m.PDFiumExt_ExitFormFillEnvironment(form);
+  if (formInfo) m.PDFiumExt_CloseFormFillInfo(formInfo);
+  form = 0;
+  formInfo = 0;
+  fieldPages = null;
+}
+
+function eachAnnot(page: number, fn: (annot: number) => void) {
+  const m = M();
+  const n = m.FPDFPage_GetAnnotCount(page);
+  for (let i = 0; i < n; i++) {
+    const annot = m.FPDFPage_GetAnnot(page, i);
+    if (!annot) continue;
+    try {
+      fn(annot);
+    } finally {
+      m.FPDFPage_CloseAnnot(annot);
+    }
+  }
+}
+
+const fieldName = (annot: number) => readWide((b, l) => M().FPDFAnnot_GetFormFieldName(form, annot, b, l));
+
+function readField(annot: number): FieldInfo | null {
+  const m = M();
+  const kind = FIELD_KINDS[m.FPDFAnnot_GetFormFieldType(form, annot)];
+  if (!kind) return null;
+  const flags = m.FPDFAnnot_GetFormFieldFlags(form, annot);
+  const options: string[] = [];
+  const selected: number[] = [];
+  if (kind === 'combo' || kind === 'list') {
+    const n = m.FPDFAnnot_GetOptionCount(form, annot);
+    for (let k = 0; k < n; k++) {
+      options.push(readWide((b, l) => m.FPDFAnnot_GetOptionLabel(form, annot, k, b, l)));
+      if (m.FPDFAnnot_IsOptionSelected(form, annot, k)) selected.push(k);
+    }
+  }
+  const isButton = kind === 'checkbox' || kind === 'radio';
+  return {
+    id: m.EPDFAnnot_GetObjectNumber(annot),
+    name: fieldName(annot),
+    kind,
+    rect: getRect(annot),
+    value: readWide((b, l) => m.FPDFAnnot_GetFormFieldValue(form, annot, b, l)),
+    checked: isButton && m.FPDFAnnot_IsChecked(form, annot),
+    onValue: isButton ? readWide((b, l) => m.FPDFAnnot_GetFormFieldExportValue(form, annot, b, l)) : '',
+    options,
+    selected,
+    readOnly: !!(flags & FIELD_READONLY),
+    multiline: kind === 'text' && !!(flags & FIELD_MULTILINE),
+    password: kind === 'text' && !!(flags & FIELD_PASSWORD),
+    custom: kind === 'combo' && !!(flags & FIELD_CUSTOM),
+    multiple: kind === 'list' && !!(flags & FIELD_MULTISELECT),
+    maxLength: kind === 'text' ? scratch(4, (p) => (m.FPDFAnnot_GetNumberValue(annot, 'MaxLen', p) ? f32(p, 1)[0] : 0)) : 0,
+  };
+}
+
+function pageFields(index: number): FieldInfo[] {
+  if (!form) return [];
+  const out: FieldInfo[] = [];
+  withPage(index, (page) =>
+    eachAnnot(page, (annot) => {
+      const field = readField(annot);
+      if (field) out.push(field);
+    }),
+  );
+  return out;
+}
+
+function pagesWithField(name: string): number[] {
+  if (!fieldPages) {
+    fieldPages = new Map();
+    const count = M().FPDF_GetPageCount(doc);
+    for (let p = 0; p < count; p++)
+      for (const f of pageFields(p)) {
+        const list = fieldPages.get(f.name) ?? [];
+        if (!list.includes(p)) fieldPages.set(f.name, [...list, p]);
+      }
+  }
+  return fieldPages.get(name) ?? [];
+}
+
+/** Write a value into a field and redraw its widgets; returns the old value and the pages touched. */
+function setField(name: string, value: FieldValue): { old: FieldValue; pages: number[] } {
+  const m = M();
+  const pages = form ? pagesWithField(name) : [];
+  if (!pages.length) throw new Error(`The form field "${name}" is no longer there`);
+  const widgets = pages.flatMap(pageFields).filter((f) => f.name === name);
+  const first = widgets[0];
+  // Choice fields are undone by index, unless they hold typed text that matches no option.
+  const old: FieldValue =
+    first.kind === 'checkbox' || first.kind === 'radio'
+      ? (widgets.find((w) => w.checked)?.onValue ?? 'Off')
+      : (first.kind === 'list' || first.kind === 'combo') && (first.selected.length || !first.value)
+        ? first.selected
+        : first.value;
+  const text = (annot: number, s: string) => {
+    if (!withWide(s, (p) => m.EPDFAnnot_SetFormFieldValue(form, annot, p))) throw new Error("Couldn't fill in that field");
+  };
+
+  withPage(pages[0], (page) => {
+    let done = false;
+    eachAnnot(page, (annot) => {
+      if (done || fieldName(annot) !== name) return;
+      done = true;
+      if (typeof value === 'string') return text(annot, value);
+      // PDFium clears a combo box only by value, and a list box only by deselecting.
+      if (!value.length && first.kind === 'combo') return text(annot, '');
+      // Selecting by index keeps stored values that differ from the labels.
+      m.FORM_SetFocusedAnnot(form, annot);
+      for (let k = 0; k < first.options.length; k++)
+        if (value.includes(k) || first.multiple || !value.length) m.FORM_SetIndexSelected(form, page, k, value.includes(k));
+      m.FORM_ForceToKillFocus(form);
+    });
+  });
+  for (const p of pages)
+    withPage(p, (page) =>
+      eachAnnot(page, (annot) => {
+        if (fieldName(annot) === name) m.EPDFAnnot_GenerateFormFieldAP(annot);
+      }),
+    );
+  return { old, pages };
+}
+
+function flatten(): ArrayBuffer {
+  const m = M();
+  // Work on a copy: the open document stays editable.
+  const bytes = new Uint8Array(saveDoc(doc));
+  const ptr = malloc(bytes.length);
+  heap().set(bytes, ptr);
+  const copy = m.FPDF_LoadMemDocument(ptr, bytes.length, '');
+  try {
+    if (!copy) throw new Error("Password-protected PDFs can't be flattened yet");
+    const count = m.FPDF_GetPageCount(copy);
+    for (let i = 0; i < count; i++) {
+      const page = m.FPDF_LoadPage(copy, i);
+      const result = m.FPDFPage_Flatten(page, 1); // 1: as it would print; returns 0 on failure
+      m.FPDF_ClosePage(page);
+      if (result === 0) throw new Error(`Couldn't flatten page ${i + 1}`);
+    }
+    return saveDoc(copy);
+  } finally {
+    if (copy) m.FPDF_CloseDocument(copy);
+    free(ptr);
+  }
+}
+
 // ---- pages ------------------------------------------------------------------------------------------
 
 /** Deleted pages live on here so undo can put them back, annotations and all. */
@@ -936,6 +1121,7 @@ function contentBox(index: number): PdfRect | null {
     try {
       m.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
       m.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, FPDF_ANNOT);
+      if (form) m.FPDF_FFLDraw(form, bmp, page, 0, 0, w, h, 0, FPDF_ANNOT);
       const ptr = m.FPDFBitmap_GetBuffer(bmp);
       const stride = m.FPDFBitmap_GetStride(bmp);
       const px = heap();
@@ -1021,8 +1207,41 @@ function loadSource(bytes: Uint8Array): { id: number; pages: number } {
   return { id, pages: m.FPDF_GetPageCount(d) };
 }
 
+// Importing a page back doesn't reconnect its widgets to the form (radio buttons stop
+// working and other apps no longer see fields), so documents with forms undo a page
+// delete from a copy of the whole file.
+const snapshots = new Map<number, Uint8Array>();
+let nextSnapshot = 1;
+
+function takeSnapshot(): number {
+  snapshots.set(nextSnapshot, new Uint8Array(saveDoc(doc)));
+  return nextSnapshot++;
+}
+
+/** Swap in a snapshot. Unlike load(), keeps what other undo steps rely on. */
+function restoreSnapshot(id: number) {
+  const m = M();
+  const bytes = snapshots.get(id);
+  if (!bytes) throw new Error("That page can't be brought back any more");
+  const ptr = malloc(bytes.length);
+  heap().set(bytes, ptr);
+  const next = m.FPDF_LoadMemDocument(ptr, bytes.length, docPassword);
+  if (!next) {
+    free(ptr);
+    throw new Error("Couldn't bring the page back");
+  }
+  closeForm();
+  m.FPDF_CloseDocument(doc);
+  free(docPtr);
+  doc = next;
+  docPtr = ptr;
+  openForm();
+  snapshots.delete(id);
+}
+
 function closeExtras() {
   const m = M();
+  snapshots.clear();
   for (const s of sources.values()) {
     m.FPDF_CloseDocument(s.doc);
     free(s.ptr);
@@ -1043,6 +1262,7 @@ function apply(op: EditOp): Applied {
   // After page operations every page may have moved: report the new layout.
   const all = () => {
     textCache.clear();
+    fieldPages = null;
     const l = layout();
     return { pages: l.map((_, i) => i), layout: l };
   };
@@ -1098,6 +1318,10 @@ function apply(op: EditOp): Applied {
         }
         return { inverse, pages: [op.page] };
       });
+    case 'setField': {
+      const { old, pages } = setField(op.name, op.value);
+      return { inverse: { type: 'setField', name: op.name, value: old }, pages };
+    }
     case 'rotatePages':
       for (const p of op.pages) withPage(p, (page) => m.FPDFPage_SetRotation(page, (m.FPDFPage_GetRotation(page) + op.quarterTurns) % 4));
       return { inverse: { type: 'rotatePages', pages: op.pages, quarterTurns: (4 - op.quarterTurns) as 1 | 2 | 3 }, ...all() };
@@ -1118,8 +1342,17 @@ function apply(op: EditOp): Applied {
       op.order.forEach((orig, i) => (inverse[orig] = i));
       return { inverse: { type: 'reorderPages', order: inverse }, ...all() };
     }
-    case 'deletePages':
-      return { inverse: { type: 'restorePages', items: deletePages(op.pages) }, ...all() };
+    case 'deletePages': {
+      const snapshot = form ? takeSnapshot() : 0;
+      const items = deletePages(op.pages);
+      const inverse: EditOp = snapshot
+        ? { type: 'restoreSnapshot', id: snapshot, deleted: items.map((i) => i.at) }
+        : { type: 'restorePages', items };
+      return { inverse, ...all() };
+    }
+    case 'restoreSnapshot':
+      restoreSnapshot(op.id);
+      return { inverse: { type: 'deletePages', pages: op.deleted }, ...all() };
     case 'restorePages': {
       const items = [...op.items].sort((a, b) => a.at - b.at);
       for (const it of items) importPages(doc, trash, [it.trash], it.at);
@@ -1127,6 +1360,8 @@ function apply(op: EditOp): Applied {
     }
     case 'duplicatePages': {
       const list = [...new Set(op.pages)].sort((a, b) => a - b);
+      // The copies' widgets would look like fields but not work as ones.
+      if (list.some((p) => pageFields(p).length)) throw new Error("Pages with form fields can't be duplicated yet");
       // Copy via the trash document: importing a document into itself isn't reliable.
       for (let k = list.length - 1; k >= 0; k--) {
         const t = toTrash(list[k]);
@@ -1304,6 +1539,19 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
       });
       break;
     }
+    case 'fields':
+      enqueue({
+        reqId: msg.reqId,
+        priority: -2e9,
+        run: () => post({ type: 'fields', reqId: msg.reqId, fields: pageFields(msg.page) }),
+      });
+      break;
+    case 'flatten':
+      now(msg.reqId, () => {
+        const data = flatten();
+        post({ type: 'saved', reqId: msg.reqId, data }, [data]);
+      });
+      break;
     case 'outline':
       now(msg.reqId, () => post({ type: 'outline', reqId: msg.reqId, items: doc ? outline() : [] }));
       break;

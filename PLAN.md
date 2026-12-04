@@ -217,7 +217,7 @@ The look combines CaretFlow's and Acrobat's. **CaretFlow** supplies the custom t
 │ …  │                                        │ ＋ │ │                  │    │
 │    │                                        └────┘ │                  │    │
 ├────┴───────────────────────────────────────────────┴──────────────────┴────┤
-│ C:\Docseport.pdf                     Letter · 8.5 × 11 in · Page 3 · 125% ☾ │
+│ C:\Docs\report.pdf                Letter · 8.5 × 11 in · Page 3 · 125% ☾ │
 └────────────────────────────────────────────────────────────────────────────┘
 ```
 

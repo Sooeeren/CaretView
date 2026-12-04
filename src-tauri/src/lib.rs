@@ -58,7 +58,11 @@ async fn write_file(request: Request<'_>) -> Result<(), String> {
 // Files are named by a key the frontend derives from the document's path.
 
 fn recovery_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("recovery");
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("recovery");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir)
 }
@@ -94,17 +98,28 @@ struct RecoveryInfo {
 
 /// Is there a recovery copy for this document that is newer than the file itself?
 #[tauri::command]
-fn recovery_info(app: AppHandle, key: String, original: Option<String>) -> Result<Option<RecoveryInfo>, String> {
+fn recovery_info(
+    app: AppHandle,
+    key: String,
+    original: Option<String>,
+) -> Result<Option<RecoveryInfo>, String> {
     let path = recovery_path(&app, &key)?;
-    let Some(saved_ms) = modified_ms(&path) else { return Ok(None) };
+    let Some(saved_ms) = modified_ms(&path) else {
+        return Ok(None);
+    };
     let original_ms = original.and_then(|p| modified_ms(&PathBuf::from(p)));
-    Ok(Some(RecoveryInfo { saved_ms, original_ms }))
+    Ok(Some(RecoveryInfo {
+        saved_ms,
+        original_ms,
+    }))
 }
 
 #[tauri::command]
 async fn recovery_read(app: AppHandle, key: String) -> Result<Response, String> {
     let path = recovery_path(&app, &key)?;
-    std::fs::read(path).map(Response::new).map_err(|e| e.to_string())
+    std::fs::read(path)
+        .map(Response::new)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -119,7 +134,9 @@ fn recovery_clear(app: AppHandle, key: String) -> Result<(), String> {
 /// The Windows (or Unix) account name, used as the author of new annotations.
 #[tauri::command]
 fn user_name() -> String {
-    std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default()
+    std::env::var("USERNAME")
+        .or_else(|_| std::env::var("USER"))
+        .unwrap_or_default()
 }
 
 // ---- opening files from Windows --------------------------------------------------------------
@@ -146,7 +163,11 @@ fn take_open_requests(requests: State<'_, OpenRequests>) -> Vec<String> {
 }
 
 fn queue_open(requests: &OpenRequests, paths: Vec<String>) {
-    requests.0.lock().unwrap_or_else(|e| e.into_inner()).extend(paths);
+    requests
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .extend(paths);
 }
 
 /// Windows doesn't let an app make itself the default, so open the page where the user can.
@@ -225,7 +246,10 @@ mod tests {
         std::fs::write(dir.join("a.PDF"), b"x").unwrap();
         std::fs::write(dir.join("b.txt"), b"x").unwrap();
         let args = ["app.exe", "a.PDF", "b.txt", "missing.pdf", "--flag"].map(OsString::from);
-        assert_eq!(pdf_args(args, &dir), vec![dir.join("a.PDF").to_string_lossy().into_owned()]);
+        assert_eq!(
+            pdf_args(args, &dir),
+            vec![dir.join("a.PDF").to_string_lossy().into_owned()]
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

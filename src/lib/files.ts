@@ -160,8 +160,7 @@ export async function onOpenRequests(handler: (path: string) => void): Promise<(
   if (!isTauri) return () => {};
   const { listen } = await import('@tauri-apps/api/event');
   const drain = async () => {
-    const path = (await invoke<string[]>('take_open_requests')).pop();
-    if (path) handler(path);
+    for (const path of await invoke<string[]>('take_open_requests')) handler(path);
   };
   // Listen before the first look, so nothing slips in between.
   const unlisten = await listen('open-requested', drain);

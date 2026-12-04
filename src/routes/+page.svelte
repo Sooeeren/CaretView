@@ -31,8 +31,8 @@
   import { THEMES, applyTheme, isDarkTheme, savedTheme, type ThemeChoice } from '$lib/ui/theme';
   import { CATEGORIES, type Milestone } from '$lib/features';
   import { tools, SWATCHES } from '$lib/tools.svelte';
-  import { DocState } from '$lib/doc.svelte';
-  import { CancelledError, PasswordError, PdfEngine } from '$lib/pdf/engine';
+  import type { DocState } from '$lib/doc.svelte';
+  import { CancelledError, PasswordError } from '$lib/pdf/engine';
   import type { AnnotInfo, AnnotSpec, EditOp, PageSize, PdfRect, RGB } from '$lib/pdf/protocol';
   import { lineRects, quadsFromRects } from '$lib/pdf/text';
   import {
@@ -54,29 +54,24 @@
     pickFiles,
     mimeOf,
   } from '$lib/files';
-  import { latestOnly } from '$lib/latest';
-  import { History, type HistoryState } from '$lib/edit/history';
+  import { findByPath, neighbour, serial, step } from '$lib/tabs';
+  import { Tab, NO_DOC } from '$lib/tab.svelte';
+  import TabStrip from '$lib/ui/TabStrip.svelte';
 
-  const engine = new PdfEngine();
-  const doc = new DocState(engine);
-  const history = new History<EditOp>((op) => engine.apply(op));
-  let hist = $state<HistoryState>(history.state);
-  // Edits often carry values read from reactive state (colours, strokes); the worker
-  // needs plain data it can clone, so snapshot them here, once, for every caller.
-  doc.reveal = (p, rect) => {
-    // The page may not be on screen yet: go there first, then bring the spot into view.
-    viewer?.goToPage(p);
-    doc.loadPage(p).then(() => viewer?.revealRect(p, rect));
-  };
-  doc.edit = (label, op, mergeKey) => history.do(label, $state.snapshot(op) as EditOp | EditOp[], mergeKey).catch(report);
+  // Replaced, never mutated, so the strip updates. Each tab keeps its own reactive state.
+  let tabs = $state.raw<Tab[]>([]);
+  let active = $state.raw<Tab | null>(null);
+  // What the menus and chrome read. Anything that awaits must hold on to its own tab:
+  // the active one may be another by the time it resumes.
+  const doc = $derived(active?.doc ?? NO_DOC);
+  const fileName = $derived(active?.fileName ?? '');
+  const filePath = $derived(active?.filePath ?? null);
+  const page = $derived(active?.page ?? 0);
+  const zoom = $derived(active?.zoom ?? 1);
+  const hist = $derived(active?.hist ?? { canUndo: false, canRedo: false, undoLabel: null, redoLabel: null, dirty: false });
 
   let viewer: Viewer | undefined = $state();
   let searchFocus = $state(0);
-  let fileName = $state('');
-  let filePath = $state<string | null>(null);
-  let page = $state(0);
-  let zoom = $state(1);
-  let fitWidth = $state(true);
   let error = $state('');
   let notice = $state('');
   let loading = $state(false);
@@ -98,12 +93,10 @@
   let panelTab = $state<PanelId>('pages');
   let theme = $state<ThemeChoice>(savedTheme());
   let dark = $state(false);
-  /** Unsaved changes that came from a recovery file rather than this session's history. */
-  let restoredDirty = $state(false);
 
   const pages = $derived(doc.pages);
   const hasDoc = $derived(pages.length > 0);
-  const dirty = $derived(hist.dirty || restoredDirty);
+  const dirty = $derived(active?.dirty ?? false);
   const title = $derived(fileName ? `${dirty ? '• ' : ''}${fileName} — PDF Reader` : 'PDF Reader');
   $effect(() => {
     setWindowTitle(title);
@@ -135,40 +128,116 @@
     setTimeout(() => notice === msg && (notice = ''), 2200);
   }
 
+  // ---- tabs -----------------------------------------------------------------------------
+
+  function createTab() {
+    const t = new Tab(report);
+    t.doc.reveal = (p, rect) => {
+      if (active !== t) return;
+      // The page may not be on screen yet: go there first, then bring the spot into view.
+      viewer?.goToPage(p);
+      t.doc.loadPage(p).then(() => active === t && viewer?.revealRect(p, rect));
+    };
+    return t;
+  }
+
+  async function activate(t: Tab) {
+    if (active === t) return;
+    commitTyping();
+    organizerOpen = false;
+    // Read before showing: the new viewer reports its own starting position.
+    const view = { page: t.page, zoom: t.fitWidth ? undefined : t.zoom };
+    active = t;
+    await tick();
+    if (active === t) viewer?.restore(view);
+  }
+
+  function stepTab(by: 1 | -1) {
+    if (active && tabs.length > 1) activate(step(tabs, active, by));
+  }
+
+  const closing = new Set<Tab>();
+  async function closeTab(t: Tab) {
+    if (closing.has(t)) return;
+    closing.add(t);
+    try {
+      if (t === active) commitTyping();
+      await t.history.idle();
+      if (t.dirty) await activate(t);
+      const answer = await confirmUnsaved(t);
+      if (answer === 'cancel') return;
+      if (answer === 'discard') await recovery.clear(t.recoveryKey);
+      savePosition(t);
+      if (t === active) {
+        const next = neighbour(tabs, t);
+        if (next) await activate(next);
+        else {
+          organizerOpen = false;
+          active = null;
+        }
+      }
+      tabs = tabs.filter((x) => x !== t);
+      await tick();
+      t.destroy();
+    } finally {
+      closing.delete(t);
+    }
+  }
+
+  /** Before closing the window: ask about every unsaved document, discarding nothing until all are answered. */
+  async function confirmAll(): Promise<boolean> {
+    commitTyping();
+    const discarded: Tab[] = [];
+    for (const t of tabs) {
+      await t.history.idle();
+      if (!t.dirty) continue;
+      await activate(t);
+      const answer = await confirmUnsaved(t);
+      if (answer === 'cancel') return false;
+      if (answer === 'discard') discarded.push(t);
+    }
+    for (const t of discarded) await recovery.clear(t.recoveryKey);
+    return true;
+  }
+
   // ---- opening ------------------------------------------------------------------------
 
-  const docKey = () => (filePath ? recoveryKey(filePath) : recoveryKey(`untitled:${fileName}`));
-
+  /** Open a document in a new tab. */
   async function open(name: string, path: string | null, data: ArrayBuffer, opts: { restored?: boolean } = {}) {
     loading = true;
     error = '';
+    const t = createTab();
     try {
       let sizes: PageSize[];
       try {
-        sizes = await engine.open(data);
+        sizes = await t.engine.open(data);
       } catch (e) {
         if (!(e instanceof PasswordError)) throw e;
-        sizes = await unlock(name, e.message);
+        sizes = await unlock(t, name, e.message);
       }
-      doc.reset(sizes);
-      fileName = name;
-      filePath = path;
+      t.doc.reset(sizes);
+      t.fileName = name;
+      t.filePath = path;
+      t.restoredDirty = !!opts.restored;
       if (path) setRecent(addRecent(recent, path));
-      page = 0;
-      history.reset();
-      restoredDirty = !!opts.restored;
+      const pos = loadPosition(t);
+      if (pos) {
+        t.page = pos.page;
+        t.fitWidth = pos.fit;
+        t.zoom = pos.zoom;
+      }
+      tabs = [...tabs, t];
       tools.select('select');
-      await tick();
-      const pos = loadPosition();
-      if (pos) viewer?.restore({ page: pos.page, zoom: pos.fit ? undefined : pos.zoom });
+      await activate(t);
     } catch (e) {
+      t.destroy();
       if (!(e instanceof CancelledError)) error = `Couldn't open ${name}: ${(e as Error).message}`;
     } finally {
       loading = false;
     }
   }
 
-  async function unlock(name: string, message: string): Promise<PageSize[]> {
+  async function unlock(t: Tab, name: string, message: string): Promise<PageSize[]> {
     let err = '';
     for (;;) {
       const r = await ask({
@@ -183,7 +252,7 @@
       });
       if (r.id !== 'ok') throw new CancelledError();
       try {
-        return await engine.unlock(r.value);
+        return await t.engine.unlock(r.value);
       } catch (e) {
         if (!(e instanceof PasswordError)) throw e;
         err = e.message;
@@ -191,9 +260,11 @@
     }
   }
 
-  async function openPath(path: string) {
-    if (!(await confirmUnsaved())) return;
-    const name = path.split(/[\\/]/).pop()!;
+  async function openFile(path: string) {
+    // One tab per file: two would overwrite each other's saves and recovery copies.
+    const already = findByPath(tabs, path);
+    if (already) return activate(already);
+    const name = nameOf(path);
     try {
       const key = recoveryKey(path);
       const info = await recovery.info(key, path).catch(() => null);
@@ -217,14 +288,11 @@
     }
   }
 
-  /** Open requests from outside run one at a time; while one waits on a question, the latest wins. */
-  const openLatest = latestOnly(openPath);
+  /** Files are opened one at a time, however they were asked for. */
+  const openPath = serial(openFile);
 
   async function openDialog() {
-    if (!isTauri) {
-      if (await confirmUnsaved()) fileInput.click();
-      return;
-    }
+    if (!isTauri) return fileInput.click();
     const path = await pickPdf();
     if (path) await openPath(path);
   }
@@ -238,40 +306,39 @@
 
   // ---- saving -----------------------------------------------------------------------------
 
-  let saving = false;
-  async function save(): Promise<boolean> {
-    if (!hasDoc || saving) return false;
-    commitTyping();
-    if (!isTauri || !filePath) return saveAs();
-    saving = true;
+  async function save(t = active): Promise<boolean> {
+    if (!t || t.saving) return false;
+    if (t === active) commitTyping();
+    if (!isTauri || !t.filePath) return saveAs(t);
+    t.saving = true;
     try {
-      await history.idle();
-      await writeFile(filePath, await engine.save());
-      afterSave();
+      await t.history.idle();
+      await writeFile(t.filePath, await t.engine.save());
+      afterSave(t);
       flash('Saved');
       return true;
     } catch (e) {
       report(e);
       return false;
     } finally {
-      saving = false;
+      t.saving = false;
     }
   }
 
-  async function saveAs(): Promise<boolean> {
-    if (!hasDoc) return false;
-    commitTyping();
+  async function saveAs(t = active): Promise<boolean> {
+    if (!t) return false;
+    if (t === active) commitTyping();
     try {
-      await history.idle();
-      const oldKey = docKey();
-      const path = await savePdfAs(await engine.save(), fileName, filePath);
+      await t.history.idle();
+      const oldKey = t.recoveryKey;
+      const path = await savePdfAs(await t.engine.save(), t.fileName, t.filePath);
       if (path === null) return false;
       await recovery.clear(oldKey);
       if (path) {
-        filePath = path;
-        fileName = path.split(/[\\/]/).pop()!;
+        t.filePath = path;
+        t.fileName = nameOf(path);
       }
-      afterSave();
+      afterSave(t);
       return true;
     } catch (e) {
       report(e);
@@ -279,75 +346,73 @@
     }
   }
 
-  function afterSave() {
-    history.markSaved();
-    restoredDirty = false;
-    recovery.clear(docKey());
+  function afterSave(t: Tab) {
+    t.history.markSaved();
+    t.restoredDirty = false;
+    recovery.clear(t.recoveryKey);
   }
 
-  /** Before closing or replacing the document. Resolves true when it's fine to go on. */
-  async function confirmUnsaved(): Promise<boolean> {
-    commitTyping();
-    await history.idle();
-    if (!dirty) return true;
+  /** Ask what to do with a document's unsaved changes before it goes away. */
+  async function confirmUnsaved(t: Tab): Promise<'ok' | 'discard' | 'cancel'> {
+    if (!t.dirty) return 'ok';
     const r = await ask({
       title: 'Save your changes?',
-      message: `${fileName} has changes that haven't been saved.`,
+      message: `${t.fileName} has changes that haven't been saved.`,
       buttons: [
         { id: 'discard', label: "Don't save", danger: true },
         { id: 'cancel', label: 'Cancel' },
         { id: 'save', label: 'Save', primary: true },
       ],
     });
-    if (r.id === 'save') return save();
-    if (r.id === 'discard') {
-      await recovery.clear(docKey());
-      history.reset();
-      restoredDirty = false;
-      return true;
-    }
-    return false;
+    if (r.id === 'save') return (await save(t)) ? 'ok' : 'cancel';
+    return r.id === 'discard' ? 'discard' : 'cancel';
   }
 
   // Autosave a recovery copy every 30 s while there are unsaved changes.
-  let changeCount = 0;
-  let autosavedAt = 0;
   async function autosave() {
-    if (!isTauri || !dirty || !hasDoc || changeCount === autosavedAt) return;
-    const count = changeCount;
-    try {
-      await recovery.write(docKey(), await engine.save());
-      autosavedAt = count;
-    } catch (e) {
-      console.warn('Autosave failed', e);
+    if (!isTauri) return;
+    for (const t of tabs) {
+      if (!t.dirty || t.changeCount === t.autosavedAt) continue;
+      const count = t.changeCount;
+      try {
+        await recovery.write(t.recoveryKey, await t.engine.save());
+        t.autosavedAt = count;
+      } catch (e) {
+        console.warn('Autosave failed', e);
+      }
     }
   }
 
   // ---- remembered position ------------------------------------------------------------------
 
   const POS_KEY = 'pdfreader.positions';
-  const posKey = () => filePath ?? `${fileName}:${pages.length}`;
-  function loadPosition(): { page: number; zoom: number; fit: boolean } | null {
+  function loadPosition(t: Tab): { page: number; zoom: number; fit: boolean } | null {
     try {
-      return JSON.parse(localStorage.getItem(POS_KEY) ?? '{}')[posKey()] ?? null;
+      return JSON.parse(localStorage.getItem(POS_KEY) ?? '{}')[t.positionKey] ?? null;
     } catch {
       return null;
     }
   }
-  let posTimer: ReturnType<typeof setTimeout> | undefined;
-  function savePosition() {
-    clearTimeout(posTimer);
-    posTimer = setTimeout(() => {
-      if (!hasDoc) return;
-      let all: Record<string, { page: number; zoom: number; fit: boolean; t: number }> = {};
-      try {
-        all = JSON.parse(localStorage.getItem(POS_KEY) ?? '{}');
-      } catch {}
-      all[posKey()] = { page, zoom, fit: fitWidth, t: Date.now() };
-      // Keep the 300 most recent.
-      const keep = Object.entries(all).sort((a, b) => b[1].t - a[1].t).slice(0, 300);
-      localStorage.setItem(POS_KEY, JSON.stringify(Object.fromEntries(keep)));
-    }, 400);
+  const posTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  function savePosition(t: Tab) {
+    if (!t.doc.pages.length) return;
+    // Taken now: the tab may be closed by the time the timer fires.
+    const key = t.positionKey;
+    const value = { page: t.page, zoom: t.zoom, fit: t.fitWidth, t: Date.now() };
+    clearTimeout(posTimers.get(t.id));
+    posTimers.set(
+      t.id,
+      setTimeout(() => {
+        let all: Record<string, typeof value> = {};
+        try {
+          all = JSON.parse(localStorage.getItem(POS_KEY) ?? '{}');
+        } catch {}
+        all[key] = value;
+        // Keep the 300 most recent.
+        const keep = Object.entries(all).sort((a, b) => b[1].t - a[1].t).slice(0, 300);
+        localStorage.setItem(POS_KEY, JSON.stringify(Object.fromEntries(keep)));
+      }, 400),
+    );
   }
 
   // ---- editing ------------------------------------------------------------------------------
@@ -359,15 +424,16 @@
       if (!rects.length) return;
       const id = crypto.randomUUID();
       const color = opts.color ?? tools.color(subtype);
-      doc
+      const d = doc;
+      d
         .edit(MARK_LABEL[subtype], {
           type: 'addAnnot',
           annot: { id, page: p, subtype, quads: quadsFromRects(rects), color, opacity: 1, contents: '', author },
         })
         .then(() => {
           if (!opts.openNote) return;
-          doc.focusNote = true;
-          doc.selectedAnnot = { page: p, id };
+          d.focusNote = true;
+          d.selectedAnnot = { page: p, id };
         });
     },
     async followLink(link) {
@@ -448,14 +514,16 @@
       return pictureFromCanvas(drawStamp(def.label, def.color, `${today()}${author ? ` · ${author}` : ''}`));
     },
     async snapshot(p, rect) {
+      const t = active;
+      if (!t) return;
       try {
-        const data = await doc.loadPage(p);
+        const data = await t.doc.loadPage(p);
         const s = 2.5; // pixels per point: sharp enough to paste into documents
         const r = pageRectToView(data.geometry, rect, s);
         const full = pageRectToView(data.geometry, data.geometry.box, s);
         const w = Math.max(1, Math.round(r.width));
         const h = Math.max(1, Math.round(r.height));
-        const bmp = await engine.render(p, w, h, -3e9, { x: Math.round(r.x), y: Math.round(r.y), fullWidth: Math.round(full.width), fullHeight: Math.round(full.height) }).promise;
+        const bmp = await t.engine.render(p, w, h, -3e9, { x: Math.round(r.x), y: Math.round(r.y), fullWidth: Math.round(full.width), fullHeight: Math.round(full.height) }).promise;
         const c = document.createElement('canvas');
         c.width = bmp.width;
         c.height = bmp.height;
@@ -473,10 +541,10 @@
   };
 
   /** Put a picture on a page as a stamp annotation, centred on a point. */
-  async function insertPicture(pic: Picture, at: { page: number; x: number; y: number } | null, label = 'Image') {
+  async function insertPicture(pic: Picture, at: { page: number; x: number; y: number } | null, label = 'Image', d: DocState = doc) {
     const target = at ?? (await viewer?.centerPoint());
     if (!target) return;
-    const data = await doc.loadPage(target.page);
+    const data = await d.loadPage(target.page);
     const spec: AnnotSpec = {
       id: crypto.randomUUID(),
       page: target.page,
@@ -488,16 +556,17 @@
       rect: rectAround(target.x, target.y, pic, Math.min(240, pic.width * 0.75), data.geometry.box),
       image: pic.image,
     };
-    await doc.edit(`Insert ${label.toLowerCase()}`, { type: 'addAnnot', annot: spec });
+    await d.edit(`Insert ${label.toLowerCase()}`, { type: 'addAnnot', annot: spec });
     tools.select('select');
-    doc.selectedAnnot = { page: target.page, id: spec.id };
+    d.selectedAnnot = { page: target.page, id: spec.id };
   }
 
   async function insertImageFiles(files: { data: ArrayBuffer | Blob; type: string }[], at: { page: number; x: number; y: number } | null) {
+    const d = doc; // every picture goes into the document they were dropped on
     for (const [i, f] of files.entries()) {
       try {
         const pic = await pictureFromBlob(f.data instanceof Blob ? f.data : new Blob([f.data], { type: f.type }));
-        await insertPicture(pic, at && { ...at, x: at.x + i * 18, y: at.y - i * 18 });
+        await insertPicture(pic, at && { ...at, x: at.x + i * 18, y: at.y - i * 18 }, 'Image', d);
       } catch (e) {
         report(e);
       }
@@ -518,12 +587,14 @@
   let organizerOpen = $state(false);
 
   async function insertPdfPages(at: number) {
+    const t = active;
+    if (!t) return;
     try {
       const files = await pickFiles('pdf', true);
       let pos = at;
       for (const f of files) {
-        const src = await engine.loadSource(f.data);
-        await doc.edit(`Insert ${f.name}`, { type: 'insertPages', at: pos, source: src.id, pages: Array.from({ length: src.pages }, (_, i) => i) });
+        const src = await t.engine.loadSource(f.data);
+        await t.doc.edit(`Insert ${f.name}`, { type: 'insertPages', at: pos, source: src.id, pages: Array.from({ length: src.pages }, (_, i) => i) });
         pos += src.pages;
       }
       if (files.length) flash(`Inserted ${pos - at} page${pos - at === 1 ? '' : 's'}`);
@@ -532,7 +603,7 @@
     }
   }
 
-  const baseName = () => fileName.replace(/\.pdf$/i, '');
+  const baseName = (t: Tab) => t.fileName.replace(/\.pdf$/i, '');
   const rangeName = (list: number[]) => {
     const a = list[0] + 1;
     const b = list[list.length - 1] + 1;
@@ -541,11 +612,12 @@
   };
 
   async function extractPages(list: number[]) {
-    if (!list.length) return;
+    const t = active;
+    if (!t || !list.length) return;
     try {
-      await history.idle();
-      const data = await engine.extract(list);
-      const path = await savePdfAs(data, `${baseName()} (${rangeName(list)}).pdf`, null);
+      await t.history.idle();
+      const data = await t.engine.extract(list);
+      const path = await savePdfAs(data, `${baseName(t)} (${rangeName(list)}).pdf`, null);
       if (path !== null) flash('Saved');
     } catch (e) {
       report(e);
@@ -553,10 +625,13 @@
   }
 
   async function splitDocument() {
+    const t = active;
+    if (!t) return;
+    const total = t.doc.pages.length;
     const r = await ask({
       title: 'Split document',
-      message: `Save ${fileName} as several PDFs, each with this many pages:`,
-      input: { value: String(Math.max(1, Math.ceil(pages.length / 2))), type: 'number', label: 'Pages per file' },
+      message: `Save ${t.fileName} as several PDFs, each with this many pages:`,
+      input: { value: String(Math.max(1, Math.ceil(total / 2))), type: 'number', label: 'Pages per file' },
       buttons: [
         { id: 'cancel', label: 'Cancel' },
         { id: 'ok', label: 'Split', primary: true },
@@ -565,19 +640,19 @@
     const n = Math.floor(Number(r.value));
     if (r.id !== 'ok' || !(n >= 1)) return;
     try {
-      await history.idle();
+      await t.history.idle();
       const parts: number[][] = [];
-      for (let i = 0; i < pages.length; i += n) parts.push(Array.from({ length: Math.min(n, pages.length - i) }, (_, k) => i + k));
+      for (let i = 0; i < total; i += n) parts.push(Array.from({ length: Math.min(n, total - i) }, (_, k) => i + k));
       let first: string | null = null;
       for (const [k, list] of parts.entries()) {
-        const data = await engine.extract(list);
-        const name = `${baseName()} (part ${k + 1}).pdf`;
+        const data = await t.engine.extract(list);
+        const name = `${baseName(t)} (part ${k + 1}).pdf`;
         if (k === 0 || !isTauri) {
           first = await savePdfAs(data, name, null);
           if (first === null) return;
         } else {
           // Further parts go next to the first, numbered.
-          await writeFile(first!.replace(/[^\\/]*$/, '') + name, data);
+          await writeFile(first!.replace(/[^\/]*$/, '') + name, data);
         }
       }
       flash(`Saved ${parts.length} files`);
@@ -598,10 +673,12 @@
   // ---- search and navigation ------------------------------------------------------------------
 
   async function revealMatch(i: number) {
-    const m = doc.search.matches[i];
+    const d = doc;
+    const m = d.search.matches[i];
     if (!m) return;
     viewer?.goToPage(m.page);
-    const data = await doc.loadPage(m.page);
+    const data = await d.loadPage(m.page);
+    if (d !== doc) return;
     const rects = lineRects(data, m.start, m.start + m.length);
     if (rects.length) viewer?.revealRect(m.page, rects[0]);
   }
@@ -614,8 +691,10 @@
   }
 
   async function revealAnnot(a: AnnotInfo) {
+    const d = doc;
     viewer?.goToPage(a.page);
-    await doc.loadPage(a.page);
+    await d.loadPage(a.page);
+    if (d !== doc) return;
     viewer?.revealRect(a.page, a.rect);
     doc.selection = null;
     doc.selectedAnnot = { page: a.page, id: a.id };
@@ -641,12 +720,13 @@
   }
 
   async function exportFlattened() {
-    if (!hasDoc) return;
+    const t = active;
+    if (!t) return;
     try {
       commitTyping();
-      await history.idle();
-      const data = await engine.flatten();
-      const path = await savePdfAs(data, `${fileName.replace(/\.pdf$/i, '')} (flattened).pdf`, null);
+      await t.history.idle();
+      const data = await t.engine.flatten();
+      const path = await savePdfAs(data, `${baseName(t)} (flattened).pdf`, null);
       if (path !== null) flash('Saved a flattened copy');
     } catch (e) {
       report(e);
@@ -654,25 +734,25 @@
   }
 
   async function exportHighlights() {
-    if (!hasDoc) return;
+    const t = active;
+    if (!t) return;
     try {
-      const all = (await engine.allAnnots().promise).filter((a) => a.subtype !== 'other');
+      const all = (await t.engine.allAnnots().promise).filter((a) => a.subtype !== 'other');
       if (!all.length) return flash('No highlights or notes to export');
-      const lines = [`# Highlights and notes: ${fileName}`, ''];
+      const lines = [`# Highlights and notes: ${t.fileName}`, ''];
       let lastPage = -1;
       for (const a of all) {
         if (a.page !== lastPage) {
           lines.push(`## Page ${a.page + 1}`, '');
           lastPage = a.page;
         }
-        await doc.loadPage(a.page);
-        const quote = doc.markedText(a);
+        await t.doc.loadPage(a.page);
+        const quote = t.doc.markedText(a);
         const label = `**${a.subtype[0].toUpperCase()}${a.subtype.slice(1)}**${a.color ? ` (${colorName(a.color)})` : ''}`;
         lines.push(`- ${label}${quote ? `: “${quote}”` : ''}`);
         if (a.contents) lines.push(...a.contents.split('\n').map((l) => `  > ${l}`));
       }
-      const base = fileName.replace(/\.pdf$/i, '');
-      if (await saveText(lines.join('\n') + '\n', `${base} highlights.md`, 'md', 'Markdown')) flash('Exported');
+      if (await saveText(lines.join('\n') + '\n', `${baseName(t)} highlights.md`, 'md', 'Markdown')) flash('Exported');
     } catch (e) {
       report(e);
     }
@@ -688,12 +768,15 @@
 
   const commands: Record<string, () => unknown> = {
     open: openDialog,
-    save,
-    save_as: saveAs,
+    save: () => save(),
+    save_as: () => saveAs(),
+    close_tab: () => active && closeTab(active),
+    next_tab: () => stepTab(1),
+    prev_tab: () => stepTab(-1),
     export_highlights: exportHighlights,
     exit: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().close(),
-    undo: () => history.undo().catch(report),
-    redo: () => history.redo().catch(report),
+    undo: () => active?.history.undo().catch(report),
+    redo: () => active?.history.redo().catch(report),
     copy: () => actions.copy(doc.selectedText()),
     find: () => openPanel('search'),
     find_next: () => stepSearch(1),
@@ -709,11 +792,12 @@
     extract_page: () => extractPages([page]),
     split: () => hasDoc && splitDocument(),
     trim_margins: async () => {
-      if (!hasDoc) return;
+      const t = active;
+      if (!t) return;
       const all = pages.map((_, i) => i);
-      const boxes = await engine.contentBoxes(all);
+      const boxes = await t.engine.contentBoxes(all);
       const keep = all.filter((_, i) => boxes[i]);
-      if (keep.length) doc.edit('Trim margins', { type: 'cropPages', pages: keep, boxes: keep.map((i) => boxes[i] as PdfRect) });
+      if (keep.length) t.doc.edit('Trim margins', { type: 'cropPages', pages: keep, boxes: keep.map((i) => boxes[i] as PdfRect) });
     },
     reset_crop: () => pageOp('Reset crop', { type: 'cropPages', pages: pages.map((_, i) => i), boxes: pages.map(() => null) }),
     merge: mergePdfs,
@@ -763,7 +847,9 @@
       label: 'File',
       items: [
         { id: 'open', label: 'Open…', kbd: 'Ctrl+O' },
-        soon('New Tab', 'M6'),
+        { id: 'close_tab', label: 'Close Tab', kbd: 'Ctrl+W', disabled: !hasDoc },
+        { id: 'next_tab', label: 'Next Tab', kbd: 'Ctrl+Tab', disabled: tabs.length < 2 },
+        { id: 'prev_tab', label: 'Previous Tab', kbd: 'Ctrl+Shift+Tab', disabled: tabs.length < 2 },
         ...(recent.length
           ? [
               { heading: 'Open recent' },
@@ -937,6 +1023,10 @@
     const k = e.key.toLowerCase();
     let id: string | undefined;
     if (k === 'k') id = 'palette';
+    else if (k === 'w') id = 'close_tab';
+    else if (k === 'tab') id = e.shiftKey ? 'prev_tab' : 'next_tab';
+    else if (k === 'pagedown') id = 'next_tab';
+    else if (k === 'pageup') id = 'prev_tab';
     else if (k === 'o' && !e.shiftKey) id = 'open';
     else if (k === 's') id = e.shiftKey ? 'save_as' : 'save';
     else if (k === 'f') id = 'find';
@@ -964,10 +1054,6 @@
     applyTheme(theme);
     dark = isDarkTheme();
     userName().then((n) => (author = n));
-    const unsubHistory = history.subscribe((s) => {
-      hist = s;
-      changeCount++;
-    });
     const timer = setInterval(autosave, 30_000);
     const offDrop = onFileDrop({
       over: (v) => (dragging = v),
@@ -979,24 +1065,23 @@
         insertImageFiles(files, point);
       },
     });
-    const offOpen = onOpenRequests(openLatest);
+    const offOpen = onOpenRequests(openPath);
     const offClose = onCloseRequested(async () => {
-      savePosition();
-      return confirmUnsaved();
+      if (active) savePosition(active);
+      return confirmAll();
     });
     // Browser fallback: warn before leaving with unsaved changes.
     const beforeUnload = (e: BeforeUnloadEvent) => {
-      if (!isTauri && dirty) e.preventDefault();
+      if (!isTauri && tabs.some((t) => t.dirty)) e.preventDefault();
     };
     window.addEventListener('beforeunload', beforeUnload);
     return () => {
-      unsubHistory();
       clearInterval(timer);
       offDrop.then((fn) => fn());
       offOpen.then((fn) => fn());
       offClose.then((fn) => fn());
       window.removeEventListener('beforeunload', beforeUnload);
-      engine.destroy();
+      for (const t of tabs) t.destroy();
     };
   });
 
@@ -1012,7 +1097,7 @@
       return insertImageFiles(images.map((f) => ({ data: f, type: f.type })), point);
     }
     const file = files.find((f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
-    if (file && (await confirmUnsaved())) open(file.name, null, await file.arrayBuffer());
+    if (file) open(file.name, null, await file.arrayBuffer());
   }
 </script>
 
@@ -1026,26 +1111,30 @@
   ondrop={onBrowserDrop}
 >
   <TitleBar {menus} {title} oncommand={command} />
+  {#if tabs.length}<TabStrip {tabs} {active} onselect={activate} onclose={closeTab} onopen={openDialog} />{/if}
 
   <div class="workspace">
     <ToolRail handOverride={spaceHand} />
 
     <main class="stage">
-      {#if hasDoc}
-        <Viewer
-          bind:this={viewer}
-          {engine}
-          {doc}
-          {actions}
-          {editActions}
-          hand={tools.active === 'hand' || spaceHand}
-          onstate={(s) => {
-            page = s.page;
-            zoom = s.zoom;
-            fitWidth = s.fitWidth;
-            savePosition();
-          }}
-        />
+      {#if active}
+        <!-- Only the shown tab is mounted; keyed, so each instance keeps its own tab. -->
+        {#each [active] as tab (tab.id)}
+          <Viewer
+            bind:this={viewer}
+            engine={tab.engine}
+            doc={tab.doc}
+            {actions}
+            {editActions}
+            hand={tools.active === 'hand' || spaceHand}
+            onstate={(s) => {
+              tab.page = s.page;
+              tab.zoom = s.zoom;
+              tab.fitWidth = s.fitWidth;
+              savePosition(tab);
+            }}
+          />
+        {/each}
         {#if !spaceHand}<OptionsBar category={tools.category} onnewsignature={newSignature} />{/if}
         <PageControls
           {page}
@@ -1078,9 +1167,9 @@
         </div>
       {/if}
 
-      {#if organizerOpen && hasDoc}
+      {#if organizerOpen && active}
         <PageOrganizer
-          {engine}
+          engine={active.engine}
           {doc}
           current={page}
           onclose={(p) => {
@@ -1100,15 +1189,17 @@
 
     <SidePanel bind:open={panelOpen} bind:tab={panelTab} hasDocument={hasDoc}>
       {#snippet content(id: PanelId)}
+        {#each [active] as tab (tab?.id)}
         {#if id === 'pages'}
-          <Thumbnails {engine} {pages} current={page} ongoto={(p) => viewer?.goToPage(p)} />
+          <Thumbnails engine={tab!.engine} {pages} current={page} ongoto={(p) => viewer?.goToPage(p)} />
         {:else if id === 'outline'}
-          <OutlinePanel {engine} {pages} current={page} ongo={(p, y) => viewer?.goToPoint(p, y)} />
+          <OutlinePanel engine={tab!.engine} {pages} current={page} ongo={(p, y) => viewer?.goToPoint(p, y)} />
         {:else if id === 'search'}
           <SearchPanel {doc} onreveal={revealMatch} focusToken={searchFocus} />
         {:else if id === 'comments'}
           <CommentsPanel {doc} onreveal={revealAnnot} onexport={exportHighlights} />
         {/if}
+        {/each}
       {/snippet}
     </SidePanel>
   </div>

@@ -1,0 +1,61 @@
+// Everything belonging to one open document. Each tab has its own PDFium worker, so
+// documents can't disturb each other and closing one frees its memory.
+
+import { DocState } from './doc.svelte';
+import { History, type HistoryState } from './edit/history';
+import { recoveryKey } from './files';
+import { PdfEngine } from './pdf/engine';
+import type { EditOp } from './pdf/protocol';
+
+let nextId = 1;
+
+export class Tab {
+  readonly id = nextId++;
+  readonly engine = new PdfEngine();
+  readonly doc = new DocState(this.engine);
+  readonly history = new History<EditOp>((op) => this.engine.apply(op));
+  hist = $state<HistoryState>(this.history.state);
+  fileName = $state('');
+  filePath = $state<string | null>(null);
+  /** Where the viewer was, to return there when the tab is shown again. */
+  page = $state(0);
+  zoom = $state(1);
+  fitWidth = $state(true);
+  /** Unsaved changes that came from a recovery file rather than this session's history. */
+  restoredDirty = $state(false);
+  changeCount = 0;
+  autosavedAt = 0;
+  saving = false;
+  private unsubscribe: () => void;
+
+  constructor(onError: (e: unknown) => void) {
+    // Edits often carry values read from reactive state (colours, strokes); the worker
+    // needs plain data it can clone, so snapshot them here, once, for every caller.
+    this.doc.edit = (label, op, mergeKey) => this.history.do(label, $state.snapshot(op) as EditOp | EditOp[], mergeKey).catch(onError);
+    this.unsubscribe = this.history.subscribe((s) => {
+      this.hist = s;
+      this.changeCount++;
+    });
+  }
+
+  get dirty() {
+    return this.hist.dirty || this.restoredDirty;
+  }
+
+  get recoveryKey() {
+    return recoveryKey(this.filePath ?? `untitled:${this.fileName}`);
+  }
+
+  /** Key for the remembered reading position. */
+  get positionKey() {
+    return this.filePath ?? `${this.fileName}:${this.doc.pages.length}`;
+  }
+
+  destroy() {
+    this.unsubscribe();
+    this.engine.destroy();
+  }
+}
+
+/** What the interface reads when no document is open. */
+export const NO_DOC = new DocState({ onChange: () => () => {} } as unknown as PdfEngine);

@@ -35,12 +35,6 @@ export async function savePdfAs(data: ArrayBuffer, name: string, currentPath: st
   return path;
 }
 
-/** Native menu bar clicks. Returns an unsubscribe function. */
-export async function onMenu(handler: (id: string) => void): Promise<() => void> {
-  if (!isTauri) return () => {};
-  const { listen } = await import('@tauri-apps/api/event');
-  return listen<string>('menu', (e) => handler(e.payload));
-}
 
 export async function setWindowTitle(title: string) {
   if (!isTauri) {

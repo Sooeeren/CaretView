@@ -30,7 +30,7 @@
 
   // One distinct hue per AI; human and template use neutral tones.
   const AI_COLORS = ['#4c8dff', '#a46bff', '#2fbf8f', '#f2a33a', '#e5577a'];
-  const HUMAN = '#d9dce1';
+  const HUMAN = '#9aa0a8';
   const TEMPLATE = '#6b7079';
 
   const pct = (n: number, d: number) => (d ? (n / d) * 100 : 0);
@@ -165,11 +165,11 @@
     width: min(640px, calc(100vw - 40px));
     max-height: calc(100vh - 60px);
     padding: 0;
-    border: 1px solid var(--chrome-line);
+    border: 1px solid var(--border);
     border-radius: 12px;
-    background: #1a1c20;
-    color: var(--chrome-fg);
-    box-shadow: 0 20px 60px rgb(0 0 0 / 0.5);
+    background: var(--bg);
+    color: var(--fg);
+    box-shadow: var(--shadow);
   }
   dialog::backdrop {
     background: rgb(0 0 0 / 0.45);
@@ -202,7 +202,7 @@
     font-size: 12px;
     text-transform: uppercase;
     letter-spacing: 0.08em;
-    color: var(--chrome-muted);
+    color: var(--muted);
     margin: 22px 0 10px;
   }
   h3 {
@@ -213,9 +213,12 @@
     margin: 0;
   }
   .muted {
-    color: var(--chrome-muted);
+    color: var(--muted);
   }
   .close {
+    background: none;
+    color: var(--muted);
+    border-radius: 6px;
     margin-left: auto;
     align-self: flex-start;
     border: none;
@@ -227,7 +230,7 @@
   }
   .headline strong {
     font-size: 22px;
-    color: #fff;
+    color: var(--fg-strong);
   }
   .bar,
   .mini {
@@ -268,13 +271,13 @@
   th {
     text-align: left;
     font-weight: 500;
-    color: var(--chrome-muted);
-    border-bottom: 1px solid var(--chrome-line);
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
     padding: 4px 6px;
   }
   td {
     padding: 5px 6px;
-    border-bottom: 1px solid #23262b;
+    border-bottom: 1px solid var(--chrome-2);
   }
   .num {
     text-align: right;
@@ -287,7 +290,7 @@
   .mini {
     height: 8px;
     border-radius: 4px;
-    background: #23262b;
+    background: var(--chrome-2);
   }
   .mini span {
     height: 100%;
@@ -295,12 +298,12 @@
   .note {
     margin-top: 12px;
     font-size: 12px;
-    color: var(--chrome-muted);
+    color: var(--muted);
     line-height: 1.5;
   }
   .warn {
     margin-top: 8px;
-    color: #f2c94c;
+    color: var(--warn);
   }
   code {
     font-family: 'Cascadia Code', Consolas, monospace;

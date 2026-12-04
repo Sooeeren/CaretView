@@ -203,15 +203,22 @@ One module converts between **PDF user space** (points, origin at bottom-left, a
 
 ## 4. Interface
 
+The look combines CaretFlow's and Acrobat's. **CaretFlow** supplies the custom title bar with the menus inside it, the centred title, the uppercase pill tabs, the quiet status bar, and the Paper, Ink, Sepia and Slate themes. **Acrobat-style readers** supply the layout: a tool rail on the left, a grey canvas behind the pages, floating page and zoom controls, and panels on the right with their own icon rail.
+
 ```
-┌ Tabs ───────────────────────────────────────────────────────────────┐
-│ Toolbar: Open Save | Undo Redo | [Read][Mark][Pen][Text][Image][Shape][Pages] | Search | Zoom │
-├──────────┬────────────────────────────────────────────┬─────────────┤
-│ Sidebar  │                                            │ Properties  │
-│ Thumbs   │              Document view                 │ (colour,    │
-│ Outline  │                                            │  width,     │
-│ Comments │                                            │  font, …)   │
-└──────────┴────────────────────────────────────────────┴─────────────┘
+┌ File Edit View Tools Help ──────── report.pdf — PDF Reader ────────── ─ ☐ ✕ ┐
+├────┬───────────────────────────────────────────────┬──────────────────┬────┤
+│ ↖  │                                               │ PAGES OUTLINE …  │ ▦  │
+│ ✋ │              grey canvas + pages              │                  │ ☰  │
+│ ── │                                               │   thumbnails     │ ⌕  │
+│ 🖍 │                                        ┌────┐ │                  │ 💬 │
+│ ✎  │                                        │ ▲  │ │                  │    │
+│ T  │                                        │3/42│ │                  │    │
+│ …  │                                        │ ＋ │ │                  │    │
+│    │                                        └────┘ │                  │    │
+├────┴───────────────────────────────────────────────┴──────────────────┴────┤
+│ C:\Docseport.pdf                     Letter · 8.5 × 11 in · Page 3 · 125% ☾ │
+└────────────────────────────────────────────────────────────────────────────┘
 ```
 
 - **Modes:** Read is the default. Each editing mode shows its own small sub-toolbar. Esc always returns to Read.

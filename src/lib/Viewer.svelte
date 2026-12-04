@@ -16,12 +16,41 @@
   let {
     engine,
     pages,
+    hand = false,
     onstate,
   }: {
     engine: PdfEngine;
     pages: PageSize[];
+    /** Drag to pan (hand tool, or Space held). */
+    hand?: boolean;
     onstate?: (s: { page: number; zoom: number }) => void;
   } = $props();
+
+  // ---- hand tool --------------------------------------------------------------------
+  let panning = $state(false);
+  function startPan(e: PointerEvent) {
+    if (!hand || e.button !== 0) return;
+    e.preventDefault();
+    panning = true;
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    const left0 = scroller.scrollLeft;
+    const top0 = scroller.scrollTop;
+    scroller.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      scroller.scrollLeft = left0 - (ev.clientX - x0);
+      scroller.scrollTop = top0 - (ev.clientY - y0);
+    };
+    const end = () => {
+      panning = false;
+      scroller.removeEventListener('pointermove', move);
+      scroller.removeEventListener('pointerup', end);
+      scroller.removeEventListener('pointercancel', end);
+    };
+    scroller.addEventListener('pointermove', move);
+    scroller.addEventListener('pointerup', end);
+    scroller.addEventListener('pointercancel', end);
+  }
 
   const PAD = 24; // space around the document, CSS px
   const GAP = 14; // space between pages, CSS px
@@ -316,10 +345,15 @@
 
 <div
   class="scroller"
+  role="region"
+  aria-label="Document"
   bind:this={scroller}
   bind:clientWidth={viewW}
   bind:clientHeight={viewH}
   onscroll={onScroll}
+  onpointerdown={startPan}
+  class:hand
+  class:panning
   tabindex="-1"
 >
   <div class="spacer" style:height="{layout.total}px" style:width="{layout.spacerW}px">
@@ -344,7 +378,13 @@
     overflow: auto;
     overscroll-behavior: contain;
     outline: none;
-    background: var(--canvas-bg);
+    background: var(--canvas);
+  }
+  .scroller.hand {
+    cursor: grab;
+  }
+  .scroller.panning {
+    cursor: grabbing;
   }
   .spacer {
     position: relative;
@@ -352,9 +392,7 @@
   .page {
     position: absolute;
     background: #fff;
-    box-shadow:
-      0 0 0 1px rgb(0 0 0 / 0.06),
-      0 2px 10px rgb(0 0 0 / 0.18);
+    box-shadow: var(--page-shadow);
     contain: strict;
   }
   canvas {

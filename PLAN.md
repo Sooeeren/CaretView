@@ -330,7 +330,8 @@ Each milestone ends with a usable app.
 - Pages with form fields can't be duplicated. Pages inserted or extracted from a form keep the look of their fields, but may not stay fillable.
 - Undoing a page delete in a form restores a copy of the whole document, because re-importing a page disconnects its fields.
 - The first value filled in scans every page for the field, which may pause rendering briefly on very large forms.
-- Still to check by hand: filled forms opening in Edge and Acrobat.
+- On a rotated page the box you type in isn't rotated with the field.
+- Still to check by hand: filled forms opening in Edge and Acrobat, and saving in place in the desktop app.
 - Recent files have no thumbnails yet.
 - Still to do: tabs, settings, file association, night reading, presentation mode and the other items marked *M6* in the menus.
 - Still to check by hand: recent files in the desktop app.

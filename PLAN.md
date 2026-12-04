@@ -321,6 +321,13 @@ Each milestone ends with a usable app.
 - Text boxes have edge handles as well as corner handles, grow to fit their text, and their popover sets size, font, bold, italic, box and alignment.
 - Still to check by hand: touch scrolling and tapping on a real touch screen.
 
+**Notes on M6 (in progress):**
+
+- Done: the themes, the command palette (Ctrl+K, every menu command that is available) and recent files (start screen and File menu, desktop app only).
+- Recent files have no thumbnails yet.
+- Still to do: forms and flatten, tabs, settings, file association, night reading, presentation mode and the other items marked *M6* in the menus.
+- Still to check by hand: recent files in the desktop app.
+
 ---
 
 ## 7. Quality bar

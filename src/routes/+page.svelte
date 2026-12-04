@@ -25,6 +25,9 @@
   import StatusBar from '$lib/ui/StatusBar.svelte';
   import Dialog, { type DialogSpec } from '$lib/ui/Dialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
+  import CommandPalette from '$lib/ui/CommandPalette.svelte';
+  import type { PaletteCommand } from '$lib/palette';
+  import { addRecent, loadRecent, removeRecent, storeRecent } from '$lib/recent';
   import { THEMES, applyTheme, isDarkTheme, savedTheme, type ThemeChoice } from '$lib/ui/theme';
   import { CATEGORIES, type Milestone } from '$lib/features';
   import { tools, SWATCHES } from '$lib/tools.svelte';
@@ -71,6 +74,14 @@
   let loading = $state(false);
   let dragging = $state(false);
   let aboutOpen = $state(false);
+  let paletteOpen = $state(false);
+  let recent = $state(loadRecent());
+  function setRecent(list: string[]) {
+    recent = list;
+    storeRecent(list);
+  }
+  const nameOf = (path: string) => path.split(/[\\/]/).pop()!;
+  const folderOf = (path: string) => path.slice(0, -nameOf(path).length - 1);
   let fileInput: HTMLInputElement;
   let author = '';
 
@@ -132,6 +143,7 @@
       doc.reset(sizes);
       fileName = name;
       filePath = path;
+      if (path) setRecent(addRecent(recent, path));
       page = 0;
       history.reset();
       restoredDirty = !!opts.restored;
@@ -189,6 +201,8 @@
       }
       await open(name, path, await readPdf(path));
     } catch (e) {
+      // Most likely moved or deleted: don't keep offering it.
+      setRecent(removeRecent(recent, path));
       report(e);
     }
   }
@@ -687,12 +701,15 @@
     toggle_panel: () => (panelOpen = !panelOpen),
     toggle_theme: () => setTheme(dark ? 'paper' : 'ink'),
     about: () => (aboutOpen = true),
+    palette: () => (paletteOpen = true),
+    clear_recent: () => setRecent([]),
   };
   for (const t of THEMES) commands[`theme_${t.id}`] = () => setTheme(t.id);
   for (const p of PANELS) commands[`panel_${p.id}`] = () => openPanel(p.id);
   for (const c of CATEGORIES) for (const v of c.variants) commands[`tool_${v.id}`] = () => tools.select(v.id);
 
   function command(id: string) {
+    if (id.startsWith('recent:')) return void openPath(id.slice('recent:'.length));
     commands[id]?.();
   }
 
@@ -703,8 +720,15 @@
       label: 'File',
       items: [
         { id: 'open', label: 'Open…', kbd: 'Ctrl+O' },
-        soon('Open Recent', 'M6'),
         soon('New Tab', 'M6'),
+        ...(recent.length
+          ? [
+              { heading: 'Open recent' },
+              ...recent.map((p): MenuItem => ({ id: `recent:${p}`, label: nameOf(p) })),
+              { id: 'clear_recent', label: 'Clear Recent Files' },
+              { sep: true } as const,
+            ]
+          : []),
         { sep: true },
         { id: 'save', label: 'Save', kbd: 'Ctrl+S', disabled: !hasDoc },
         { id: 'save_as', label: 'Save As…', kbd: 'Ctrl+Shift+S', disabled: !hasDoc },
@@ -783,7 +807,7 @@
         ]),
         { sep: true },
         { heading: 'More' },
-        soon('Command Palette', 'M6'),
+        { id: 'palette', label: 'Command Palette…', kbd: 'Ctrl+K' },
         soon('Recognize Text (OCR)', 'M7'),
         soon('Compare Two PDFs', 'M7'),
         soon('Read Aloud', 'M7'),
@@ -821,6 +845,17 @@
     },
   ]);
 
+  /** Everything the menus can do right now, for the command palette. */
+  const paletteCommands = $derived(
+    menus.flatMap((m) =>
+      m.items.flatMap((i): PaletteCommand[] =>
+        'id' in i && !i.disabled && !i.badge && i.id !== 'palette' && (i.id in commands || i.id.startsWith('recent:'))
+          ? [{ id: i.id, label: i.label, group: m.label, kbd: i.kbd }]
+          : [],
+      ),
+    ),
+  );
+
   // ---- keyboard -------------------------------------------------------------------------------
 
   function isTextField(t: EventTarget | null) {
@@ -832,7 +867,7 @@
   );
 
   function onKey(e: KeyboardEvent) {
-    if (dialog) return;
+    if (dialog || paletteOpen) return;
     const typing = isTextField(e.target);
     if (e.key === 'F4') return (e.preventDefault(), command('toggle_panel'));
     if (e.key === 'F3') return (e.preventDefault(), command(e.shiftKey ? 'find_prev' : 'find_next'));
@@ -857,7 +892,8 @@
     if (e.altKey) return;
     const k = e.key.toLowerCase();
     let id: string | undefined;
-    if (k === 'o' && !e.shiftKey) id = 'open';
+    if (k === 'k') id = 'palette';
+    else if (k === 'o' && !e.shiftKey) id = 'open';
     else if (k === 's') id = e.shiftKey ? 'save_as' : 'save';
     else if (k === 'f') id = 'find';
     else if (k === '=' || k === '+') id = 'zoom_in';
@@ -980,6 +1016,18 @@
             <p class="empty-title">Open a PDF to start reading</p>
             <p class="empty-hint">Press Ctrl+O, or drop a PDF anywhere in this window.</p>
             <button class="primary" onclick={openDialog}>Open PDF</button>
+            {#if recent.length}
+              <ul class="recent" aria-label="Recent files">
+                {#each recent as p (p)}
+                  <li>
+                    <button title={p} onclick={() => openPath(p)}>
+                      <span>{nameOf(p)}</span>
+                      <small>{folderOf(p)}</small>
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
           </div>
         </div>
       {/if}
@@ -1030,6 +1078,7 @@
   />
 
   <About bind:open={aboutOpen} />
+  <CommandPalette bind:open={paletteOpen} commands={paletteCommands} onrun={command} />
   <Dialog spec={dialog} onclose={closeDialog} />
   <SignaturePad bind:open={signatureOpen} onsave={onSignatureSaved} />
   <input bind:this={fileInput} type="file" accept="application/pdf,.pdf" hidden onchange={onPicked} />
@@ -1087,6 +1136,40 @@
   }
   .empty-hint {
     margin: 6px 0 18px;
+    color: var(--muted);
+  }
+  .recent {
+    width: 320px;
+    max-height: 30vh;
+    overflow: auto;
+    margin: 18px 0 0;
+    padding: 10px 0 0;
+    border-top: 1px solid var(--border);
+    list-style: none;
+    text-align: left;
+  }
+  .recent button {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--fg);
+    text-align: left;
+    cursor: default;
+  }
+  .recent button:hover {
+    background: var(--chrome-2);
+  }
+  .recent span,
+  .recent small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .recent small {
     color: var(--muted);
   }
   button.primary {

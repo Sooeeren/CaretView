@@ -114,6 +114,8 @@
   let dialog = $state<DialogSpec | null>(null);
   let resolveDialog: ((r: { id: string; value: string }) => void) | null = null;
   function ask(spec: DialogSpec) {
+    // Only one question at a time: an earlier one still open counts as cancelled.
+    resolveDialog?.({ id: 'cancel', value: '' });
     dialog = spec;
     return new Promise<{ id: string; value: string }>((r) => (resolveDialog = r));
   }

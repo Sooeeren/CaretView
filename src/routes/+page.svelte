@@ -726,7 +726,6 @@
               { heading: 'Open recent' },
               ...recent.map((p): MenuItem => ({ id: `recent:${p}`, label: nameOf(p) })),
               { id: 'clear_recent', label: 'Clear Recent Files' },
-              { sep: true } as const,
             ]
           : []),
         { sep: true },

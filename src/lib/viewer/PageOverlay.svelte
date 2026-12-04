@@ -114,7 +114,9 @@
     if (e.pointerType === 'touch' && tool === 'select') return;
     // Presses here are cancelled below, which would leave focus where it was: let go
     // of it, so a text box being edited is saved and shortcuts work again.
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    // Only text fields: the scroller keeps focus, so PageDown and the arrows still work.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && (focused.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName))) focused.blur();
     const v = local(e);
     const p = viewToPage(geo, v, scale);
     const clicks = countClick(e);
@@ -206,6 +208,8 @@
 
   /** A finger tap in the Select tool: pick an annotation or follow a link. */
   function onTap(e: MouseEvent) {
+    // Clicks bubbling up from the popover or toolbar are theirs, not taps on the page.
+    if (e.target !== el) return;
     if (hand || tool !== 'select' || !data || !geo || (e as PointerEvent).pointerType !== 'touch') return;
     const p = viewToPage(geo, local(e), scale);
     const a = annotAt(p.x, p.y);

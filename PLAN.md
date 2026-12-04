@@ -326,6 +326,7 @@ Each milestone ends with a usable app.
 - Done: the themes, the command palette (Ctrl+K, every menu command that is available) and recent files (start screen and File menu, desktop app only).
 - Recent files have no thumbnails yet.
 - Still to do: forms and flatten, tabs, settings, file association, night reading, presentation mode and the other items marked *M6* in the menus.
+- Forms look buildable: the EmbedPDF build exposes `FPDFDOC_InitFormFillEnvironment`, `PDFiumExt_OpenFormFillInfo`, `FPDF_FFLDraw`, the `FORM_*` input calls and `FPDFPage_Flatten`. Not yet tried.
 - Still to check by hand: recent files in the desktop app.
 
 ---

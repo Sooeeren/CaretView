@@ -65,9 +65,13 @@
   });
 
   const W = 260;
+  let pop: HTMLDivElement;
+  // While the popover is being used it stays put, even if a bigger font makes the box
+  // taller: otherwise the next click on the same button would hit something else.
+  let pinned = $state<number | null>(null);
   const pos = $derived.by(() => {
     const x = Math.min(Math.max(anchor.x, 0), Math.max(0, pageWidth - W));
-    const below = anchor.y + anchor.height + 10;
+    const below = anchor.y + (pinned ?? anchor.height) + 10;
     const h = isText ? 240 : 190;
     return below + h < pageHeight || anchor.y < h + 10 ? { x, y: below } : { x, y: Math.max(0, anchor.y - h - 10) };
   });
@@ -105,13 +109,19 @@
   const same = (a: RGB | null, b: RGB) => !!a && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 </script>
 
+<svelte:window onpointerdowncapture={(e) => !pop.contains(e.target as Node) && (pinned = null)} />
+
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
+  bind:this={pop}
   class="pop"
   style:left="{pos.x}px"
   style:top="{pos.y}px"
   style:width="{W}px"
-  onpointerdown={(e) => e.stopPropagation()}
+  onpointerdown={(e) => {
+    e.stopPropagation();
+    pinned ??= anchor.height;
+  }}
   onkeydown={(e) => e.stopPropagation()}
 >
   <header>

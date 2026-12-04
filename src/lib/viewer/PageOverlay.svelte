@@ -112,6 +112,9 @@
     // In the Select tool a finger scrolls (see .touch-scroll), so leave its presses to
     // the browser; a tap is still handled on release.
     if (e.pointerType === 'touch' && tool === 'select') return;
+    // Presses here are cancelled below, which would leave focus where it was: let go
+    // of it, so a text box being edited is saved and shortcuts work again.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     const v = local(e);
     const p = viewToPage(geo, v, scale);
     const clicks = countClick(e);

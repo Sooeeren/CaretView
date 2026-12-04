@@ -7,6 +7,8 @@
   import type { Rect } from '$lib/pdf/coords';
   import { swatchesFor, rgbCss, hexToRgb, rgbToHex, tint } from '$lib/tools.svelte';
   import Icon from '$lib/ui/Icon.svelte';
+  import { fitTextBox, measureText } from '$lib/edit/textfit';
+  import type { FontSpec } from '$lib/pdf/protocol';
 
   let {
     doc,
@@ -46,7 +48,15 @@
     doc.edit(label, { type: 'setAnnot', page: annot.page, id: annot.id, annot: { ...spec, ...patch } }, `style:${annot.id}`);
   }
   const setWidth = (d: number) => hasWidth && restyle('Line width', { width: Math.max(0.5, Math.min(30, Math.round(((spec!.width ?? 1) + d) * 2) / 2)) });
-  const setSize = (d: number) => isText && spec!.font && restyle('Font size', { font: { ...spec!.font, size: Math.max(6, Math.min(72, spec!.font.size + d)) } });
+  /** Change a text box's look, growing the box if the text no longer fits. */
+  function setFont(label: string, patch: Partial<FontSpec>) {
+    if (!spec?.font) return;
+    const next = { ...spec, font: { ...spec.font, ...patch } };
+    doc.edit(label, { type: 'setAnnot', page: annot.page, id: annot.id, annot: fitTextBox(spec, next, measureText) }, `style:${annot.id}`);
+  }
+  const setSize = (d: number) => spec?.font && setFont('Font size', { size: Math.max(6, Math.min(72, spec.font.size + d)) });
+  const boxed = $derived(!!spec?.fill);
+  const toggleBox = () => restyle(boxed ? 'Remove box' : 'Add box', { width: boxed ? 0 : 1, fill: boxed ? null : [255, 255, 255] });
 
   let note = $state('');
   let noteEl: HTMLTextAreaElement | undefined = $state();
@@ -58,7 +68,8 @@
   const pos = $derived.by(() => {
     const x = Math.min(Math.max(anchor.x, 0), Math.max(0, pageWidth - W));
     const below = anchor.y + anchor.height + 10;
-    return below + 190 < pageHeight || anchor.y < 200 ? { x, y: below } : { x, y: Math.max(0, anchor.y - 200) };
+    const h = isText ? 240 : 190;
+    return below + h < pageHeight || anchor.y < h + 10 ? { x, y: below } : { x, y: Math.max(0, anchor.y - h - 10) };
   });
 
   const when = $derived.by(() => {
@@ -140,6 +151,24 @@
         {/if}
       </div>
     {/if}
+    {#if isText && spec!.font}
+      <div class="props">
+        <select title="Font" value={spec!.font.family} onchange={(e) => setFont('Font', { family: e.currentTarget.value as FontSpec['family'] })}>
+          <option value="helvetica">Helvetica</option>
+          <option value="times">Times</option>
+          <option value="courier">Courier</option>
+        </select>
+        <button class="step" class:on={spec!.font.bold} title="Bold" onclick={() => setFont('Bold', { bold: !spec!.font!.bold })}><b>B</b></button>
+        <button class="step" class:on={spec!.font.italic} title="Italic" onclick={() => setFont('Italic', { italic: !spec!.font!.italic })}><i>I</i></button>
+        <button class="toggle" class:on={boxed} title="White background and border" onclick={toggleBox}>Box</button>
+      </div>
+      <div class="props">
+        <span class="label">Align</span>
+        {#each ['Left', 'Centre', 'Right'] as name, k (name)}
+          <button class="toggle align" class:on={(spec!.align ?? 0) === k} onclick={() => restyle('Align text', { align: k as 0 | 1 | 2 })}>{name}</button>
+        {/each}
+      </div>
+    {/if}
     {#if isText}
       <p class="hint">Double-click the text to edit it.</p>
     {:else}
@@ -200,6 +229,19 @@
     color: var(--fg);
     padding: 2px 9px;
   }
+  .props select {
+    min-width: 0;
+    flex: 1;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--chrome);
+    color: var(--fg);
+    padding: 2px 4px;
+  }
+  .props .toggle.align {
+    margin-left: 0;
+  }
+  .props .step.on,
   .props .toggle.on {
     background: var(--accent-soft);
     color: var(--accent);

@@ -50,6 +50,7 @@
     type Path,
   } from '$lib/edit/geometry';
   import { rectAround } from '$lib/edit/images';
+  import { fitTextBox, measureText, FONT_CSS, TEXT_PAD } from '$lib/edit/textfit';
   import { clickCounter } from './clicks';
   import { tools, rgbCss, tint, INK_SWATCHES } from '$lib/tools.svelte';
   import Icon from '$lib/ui/Icon.svelte';
@@ -380,13 +381,6 @@
 
   // ---- text boxes -------------------------------------------------------------------------------------------
 
-  const FONT_CSS: Record<string, string> = {
-    helvetica: 'Helvetica, Arial, sans-serif',
-    times: '"Times New Roman", Times, serif',
-    courier: '"Courier New", Courier, monospace',
-  };
-  const PAD_PT = 2;
-
   interface TextEditor {
     /** Editing an existing text box, or making a new one. */
     id?: string;
@@ -395,6 +389,8 @@
     y: number;
     /** Fixed width in view px, or null to grow with the text (typewriter). */
     w: number | null;
+    /** The box's current height in view px, so editing doesn't shrink it. */
+    h?: number;
     text: string;
     font: FontSpec;
     color: RGB;
@@ -496,6 +492,7 @@
       x: r.x,
       y: r.y,
       w: r.width,
+      h: r.height,
       text: s.contents,
       font: s.font ?? { family: 'helvetica', size: 12 },
       color: s.color,
@@ -562,7 +559,9 @@
   const isLine = $derived(selection.length === 1 && selection[0].spec!.subtype === 'line');
   const resizable = $derived(selection.length > 0 && !(selection.length === 1 && fixedSize(selection[0].spec!)));
 
-  type Handle = 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'p1' | 'p2';
+  type Handle = 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w' | 'p1' | 'p2';
+  /** A single text box also gets edge handles, to set its width or height alone. */
+  const isTextBox = $derived(selection.length === 1 && selection[0].spec!.subtype === 'freetext');
   let move = $state<{ handle: Handle; start: Point; from: PdfRect; to: PdfRect; line?: [number, number, number, number]; shift: boolean } | null>(null);
 
   function startMove(e: PointerEvent, handle: Handle) {
@@ -598,6 +597,28 @@
       l[i] = x;
       l[i + 1] = y;
       move.line = l;
+      return;
+    }
+    if (move.handle.length === 1) {
+      // Edge handles: move one side as seen on screen.
+      const r = rectToView(f);
+      const from = toView(move.start);
+      const v = local(e);
+      const MIN = 16;
+      let { x, y, width: w, height: h } = r;
+      if (move.handle === 'e') w = Math.max(MIN, w + v.x - from.x);
+      if (move.handle === 's') h = Math.max(MIN, h + v.y - from.y);
+      if (move.handle === 'w') {
+        const d = Math.min(v.x - from.x, w - MIN);
+        x += d;
+        w -= d;
+      }
+      if (move.handle === 'n') {
+        const d = Math.min(v.y - from.y, h - MIN);
+        y += d;
+        h -= d;
+      }
+      move.to = viewRectToPage(geo!, { x, y, width: w, height: h }, scale);
       return;
     }
     // Corner handles. Which corner is "north" depends on page rotation, so work from
@@ -640,7 +661,8 @@
     const ops = selection.map((a) => {
       const s = a.spec!;
       const next = fixedSize(s) ? translateSpec(s, m.to.left - m.from.left, m.to.top - m.from.top) : transformSpec(s, m.from, m.to);
-      return { type: 'setAnnot' as const, page, id: a.id, annot: next };
+      const fitted = s.subtype === 'freetext' && m.handle !== 'move' ? fitTextBox(s, next, measureText) : next;
+      return { type: 'setAnnot' as const, page, id: a.id, annot: fitted };
     });
     commit(m.handle === 'move' ? 'Move' : 'Resize', ops);
   }
@@ -666,7 +688,9 @@
       const l = move?.line ?? selection[0].spec!.line!;
       return toView(h === 'p1' ? { x: l[0], y: l[1] } : { x: l[2], y: l[3] });
     }
-    return { x: h.endsWith('w') ? r.x : r.x + r.width, y: h.startsWith('n') ? r.y : r.y + r.height };
+    const x = h.endsWith('w') ? r.x : h.endsWith('e') ? r.x + r.width : r.x + r.width / 2;
+    const y = h.startsWith('n') ? r.y : h.startsWith('s') ? r.y + r.height : r.y + r.height / 2;
+    return { x, y };
   }
 
   // Arrow keys nudge the selection (Shift: 10 points). Undo folds a run of nudges into one step.
@@ -954,7 +978,7 @@
           <div class="handle round" style:left="{p.x}px" style:top="{p.y}px" onpointerdown={(e) => startMove(e, h as Handle)}></div>
         {/each}
       {:else if resizable}
-        {#each ['nw', 'ne', 'sw', 'se'] as h (h)}
+        {#each isTextBox ? ['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w'] : ['nw', 'ne', 'sw', 'se'] as h (h)}
           {@const p = handlePos(h as Handle)}
           <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="handle {h}" style:left="{p.x}px" style:top="{p.y}px" onpointerdown={(e) => startMove(e, h as Handle)}></div>
@@ -998,7 +1022,8 @@
         style:font-weight={editor.font.bold ? 700 : 400}
         style:font-style={editor.font.italic ? 'italic' : 'normal'}
         style:color={rgbCss(editor.color)}
-        style:padding="{PAD_PT * scale}px"
+        style:padding="{TEXT_PAD * scale}px"
+        style:min-height={editor.h ? `${editor.h}px` : undefined}
         style:text-align={['left', 'center', 'right'][editor.align]}
         onblur={() => closeEditor(true)}
         onkeydown={editorKey}
@@ -1060,6 +1085,14 @@
   .handle.ne,
   .handle.sw {
     cursor: nesw-resize;
+  }
+  .handle.n,
+  .handle.s {
+    cursor: ns-resize;
+  }
+  .handle.e,
+  .handle.w {
+    cursor: ew-resize;
   }
   .group-tools {
     position: absolute;

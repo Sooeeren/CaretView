@@ -314,6 +314,13 @@ Each milestone ends with a usable app.
 - Crop has *Trim margins* (to the rendered content) and *Reset crop*. There's no drag-to-crop tool yet.
 - Checked in the browser build: pen, joining and undo, eraser, highlighter snapping, all shapes, moving and resizing, text box, typewriter, callout, editing text, sticky note, dropped images, signatures, stamps, date stamp, lasso with recolour/duplicate/delete, and the organizer (rotate, duplicate, delete, blank page, reorder, trim, undo). Still to check by hand: insert from PDF, extract, split and merge through the desktop file dialogs, and pen latency on a Surface.
 
+**Changes after testing M3–M5:**
+
+- In the Select tool a finger scrolls the document; a tap still picks annotations and links.
+- Double-clicking a word marks it in the marking tools.
+- Text boxes have edge handles as well as corner handles, grow to fit their text, and their popover sets size, font, bold, italic, box and alignment.
+- Still to check by hand: touch scrolling and tapping on a real touch screen.
+
 ---
 
 ## 7. Quality bar

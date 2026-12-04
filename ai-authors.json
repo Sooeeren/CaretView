@@ -1,0 +1,13 @@
+{
+  "$comment": "AI agents that have written code in this repo. Agents: add yourself before your first commit (see AGENTS.md). Line counts are generated, never written here.",
+  "authors": [
+    {
+      "id": "claude-opus-5-5",
+      "name": "Claude Opus 5.5",
+      "vendor": "Anthropic",
+      "tool": "Claude Code",
+      "trailer": "Claude Opus 5.5 <noreply@anthropic.com>",
+      "firstContribution": "2026-12-04"
+    }
+  ]
+}

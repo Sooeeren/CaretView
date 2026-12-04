@@ -1,0 +1,319 @@
+# PDF Reader & Editor: Full Plan
+
+This is the complete plan for turning the current viewer into a reader and editor. It covers what it does, how it's built, the order to build it in, and how we'll know each part is done.
+
+**Priority tags**
+- **P0**: required for the first real release.
+- **P1**: makes it great.
+- **P2**: nice to have, or needs research first.
+
+---
+
+## 1. Principles
+
+These rules decide the trade-offs further down.
+
+1. **Smooth first.** Scrolling, zooming and drawing never drop frames. Anything slow runs in the worker, and nothing on the UI thread may take more than about 4 ms per frame.
+2. **Edits are real PDF.** Highlights, ink, text and stamps are saved as standard PDF annotations with appearance streams. Other apps (Acrobat, Edge, Chrome, Preview, phone readers) must show them correctly.
+3. **Nothing is lost.** Every change can be undone. The app autosaves a recovery copy, never overwrites the original until you press Save, and offers "Save as copy" everywhere.
+4. **Pen-native.** It should feel as good with a Surface pen or drawing tablet as with a mouse. Pen pressure, tilt, palm rejection and the pen's eraser end all work.
+5. **Offline and private.** No accounts, no telemetry, and nothing is uploaded. OCR and every other feature run on the device.
+6. **Keyboard reachable.** Every tool has a shortcut, and a command palette (Ctrl+K) finds everything.
+
+---
+
+## 2. Feature catalogue
+
+### 2.1 Reading and navigation
+
+| Feature | Notes | Pri |
+|---|---|---|
+| Tiled rendering at high zoom | Render only the visible 512 px tiles once a page would exceed the 16 MP cap, so text stays sharp up to 800% | P0 |
+| Thumbnail sidebar | Virtualized and built from the preview bitmaps already in the cache | P0 |
+| Outline / bookmarks panel | Read from `FPDFBookmark_*`, click to jump | P0 |
+| Text selection and copy | Glyph boxes from `FPDFText_*`; double-click selects a word, triple-click a line | P0 |
+| Search | Find bar with live highlights of every hit, match count, and search running in the worker | P0 |
+| Internal and external links | Clickable link annotations. External URLs open in the system browser after a confirmation | P0 |
+| Remember position | Reopening a file returns to the same page and zoom | P0 |
+| Tabs | Several documents at once. Each tab has its own document in the shared worker | P1 |
+| Page layouts | Continuous, single page, two-page spread (with a cover-page option), and horizontal scroll | P1 |
+| Night reading | Inverts page colours but keeps images natural (smart invert), or applies a sepia tint | P1 |
+| Rotate view | Rotates the view only, leaving the file unchanged | P1 |
+| Presentation mode | Full screen, one page at a time, plus a laser pointer and temporary ink that fades out | P1 |
+| Minimap scrollbar | The scrollbar shows tick marks where highlights, comments and search hits are | P1 |
+| Magnifier loupe | Hold Z to see a 3× lens under the cursor | P2 |
+| Reading ruler | A dimmed overlay with a clear band that follows the cursor or the arrow keys, for focused reading | P2 |
+| Split view | The same document in two panes, to compare page 3 with page 40 | P2 |
+| Read aloud | Uses Windows speech synthesis and highlights the current sentence | P2 |
+
+### 2.2 Marking (text markup)
+
+| Feature | Notes | Pri |
+|---|---|---|
+| Highlight | Drag across text and the highlight snaps to the glyph boxes. Saved as `/Highlight` with QuadPoints | P0 |
+| Underline, strikeout, squiggly | Same selection logic as highlight, saved as their own annotation types | P0 |
+| Area highlight | Drag a rectangle, for scans and images that have no text layer | P0 |
+| Colour palette | Six preset colours plus custom ones. Each tool remembers its last colour | P0 |
+| Note on a mark | Click any mark to attach a comment. It appears in the Comments panel | P0 |
+| Quick-mark mode | With the highlighter active, every text selection is marked immediately, with no extra click | P1 |
+| Colour tags | Give each colour a meaning (for example yellow = important, red = question), then filter the Comments panel by tag | P1 |
+| Smart highlighter pen | A freehand highlighter that snaps to the line of text it crosses, so marks look neat even when drawn quickly | P1 |
+| Export highlights | Export every mark and comment to Markdown or plain text, with page numbers and the highlighted text quoted | P1 |
+
+### 2.3 Pen and drawing
+
+| Feature | Notes | Pri |
+|---|---|---|
+| Pen | Pressure-sensitive strokes, smoothed live, drawn on a GPU overlay canvas at full frame rate. Saved as `/Ink` | P0 |
+| Highlighter pen | Translucent and multiply-blended, so text stays readable underneath | P0 |
+| Eraser | Stroke eraser (removes whole strokes) and a precise eraser (splits strokes). The pen's eraser end switches to it automatically | P0 |
+| Pen presets | Three customizable pens with colour, width and opacity, plus a quick-switch row | P0 |
+| Lasso select | Circle strokes to move, resize, recolour, duplicate or delete them | P1 |
+| Shape recognition | Hold still at the end of a stroke and it snaps to a clean line, arrow, rectangle, ellipse or triangle | P1 |
+| Palm rejection | In pen-only mode touch input scrolls and only the pen draws | P1 |
+| Ruler and protractor | An on-page ruler to draw straight lines along, which can be rotated | P2 |
+| Tilt shading | Pencil-like strokes that use the pen's tilt angle | P2 |
+
+### 2.4 Text
+
+| Feature | Notes | Pri |
+|---|---|---|
+| Text box | Click to place, type, and edit in place. Font, size, colour, bold/italic, alignment, and optional background and border. Saved as `/FreeText` | P0 |
+| Typewriter mode | Click anywhere and type, with no visible box. Made for filling paper forms that have no fields | P0 |
+| Sticky notes | A small icon that opens a comment. Saved as `/Text` | P0 |
+| Callout | A text box with a leader arrow pointing at something | P1 |
+| Fonts | The 14 standard PDF fonts without embedding, plus any installed font, embedded as a subset so the file stays small | P1 |
+| Spellcheck | Uses WebView2's built-in spellchecker inside text boxes | P1 |
+| Date and auto-text | Insert today's date, the page number or the file name | P2 |
+
+### 2.5 Images, signatures and stamps
+
+| Feature | Notes | Pri |
+|---|---|---|
+| Insert image | From a file, the clipboard (Ctrl+V) or drag and drop. Move, resize with locked aspect, rotate. Saved as a page image object, so it's real page content | P0 |
+| Signatures | Draw with the pen, type in a script font, or import an image (background removed automatically). Saved to a signature library. Placing a signature takes one click | P0 |
+| Stamps | Built-in Approved, Draft, Confidential, Paid and Reviewed stamps, a date stamp, and custom stamps from any image | P1 |
+| Crop image | Crop images after inserting them | P1 |
+| Screenshot to image | Drag a region of any page to copy it as a PNG or paste it elsewhere in the document | P1 |
+| Image opacity | Watermark-style transparency | P2 |
+
+### 2.6 Shapes and measuring
+
+| Feature | Notes | Pri |
+|---|---|---|
+| Rectangle, ellipse, line, arrow | Stroke and fill colour, width, dash style and arrowheads. Saved as `/Square`, `/Circle`, `/Line` | P0 |
+| Polygon, polyline, cloud | The cloud shape is the classic markup used on plans and drawings | P1 |
+| Snapping and guides | Alignment guides to page edges, page centre and other objects. Shift keeps proportions | P1 |
+| Measure | Distance, perimeter and area, with scale calibration ("this line is 5 m") for floor plans | P2 |
+
+### 2.7 Pages
+
+| Feature | Notes | Pri |
+|---|---|---|
+| Page organizer | A full-screen grid of thumbnails. Drag to reorder and select several pages with Ctrl/Shift | P0 |
+| Rotate, delete, duplicate | Works on a single page or a selection | P0 |
+| Insert pages | A blank page (choosing size and lines/grid/dots), or pages from another PDF or from an image | P0 |
+| Extract and split | Save the selected pages as a new PDF, or split every N pages or by bookmarks | P1 |
+| Merge | Drop several PDFs and reorder them before saving | P1 |
+| Crop pages | Drag the crop box, or auto-trim white margins | P1 |
+| Page numbers and headers | Stamp "Page X of Y", a title and the date on every page | P2 |
+
+### 2.8 Forms
+
+| Feature | Notes | Pri |
+|---|---|---|
+| Fill AcroForm fields | Text, checkbox, radio, dropdown and list fields, with Tab order. Uses PDFium's form-fill environment | P0 |
+| Flatten | Bake fields and annotations into page content when exporting | P1 |
+| Remember entries | Offer values typed into earlier forms, such as name and address | P2 |
+| Create fields | Draw new text fields and checkboxes | P2 |
+
+### 2.9 Document tools
+
+| Feature | Notes | Pri |
+|---|---|---|
+| Comments panel | Lists every annotation by page with filters for type, colour and author. Click one to jump to it | P0 |
+| Annotation layers | Show or hide all annotations, or only ink, only highlights and so on | P1 |
+| Properties | View and edit the title, author, subject and keywords | P1 |
+| Edit bookmarks | Add, rename and drag bookmarks in the outline panel | P1 |
+| Export pages as images | PNG or JPEG at a chosen DPI | P1 |
+| OCR | `tesseract.js` (WASM) adds an invisible text layer to scanned pages so they can be searched and highlighted | P2 |
+| True redaction | Permanently removes the content under a box, not just covers it. Needs research (see §8) | P2 |
+| Compare two PDFs | A visual diff overlay that tints changed pixels | P2 |
+| Password open | Open encrypted PDFs (PDFium already supports this) | P1 |
+| Password protect | Needs a separate encryption library, because PDFium doesn't write encryption (see §8) | P2 |
+
+### 2.10 App and polish
+
+| Feature | Notes | Pri |
+|---|---|---|
+| Undo and redo | Unlimited, per document, including page operations. Ctrl+Z / Ctrl+Y | P0 |
+| Save, Save As, autosave recovery | Saves are incremental (only the changes are appended), so existing digital signatures stay valid. A recovery file is written every 30 s while there are unsaved edits | P0 |
+| Unsaved-changes guard | Warns before a tab or the window closes with unsaved edits | P0 |
+| Command palette | Ctrl+K searches every command and tool | P1 |
+| Default PDF app | `.pdf` file association, plus "Open with" from Explorer | P1 |
+| Recent files | Shown on the start screen with thumbnails | P1 |
+| Settings | Theme, default zoom, author name for comments, pen presets, and memory limits | P1 |
+| Light and dark app theme | Follows Windows by default | P1 |
+| Edit history timeline | Scrub back through the session's edits visually | P2 |
+| **About page** | See §5 | P0 |
+
+---
+
+## 3. Architecture for editing
+
+### 3.1 Layers on each page
+
+```
+┌──────────────────────────────┐
+│ Interaction layer (DOM)      │  handles, selection boxes, text-box editor, cursor
+│ Live ink layer (canvas)      │  the stroke being drawn, at full frame rate, never via PDFium
+│ Page bitmap (canvas)         │  PDFium render, including committed annotations
+└──────────────────────────────┘
+```
+
+While you draw or drag, only the top two layers change, which keeps it instant. When an edit is committed, the worker writes it into the PDF and re-renders only the area that changed. Until that render arrives, the overlay keeps showing the edit, so it never flickers.
+
+### 3.2 Edit operations
+
+Every change is a serializable **operation**, for example `AddAnnot`, `UpdateAnnot`, `DeleteAnnot`, `AddImage`, `MovePage` or `RotatePage`:
+
+- Undo and redo are a stack of operations, each paired with its inverse.
+- The worker applies operations to the PDFium document. The main thread never edits the PDF itself.
+- Autosave writes the operation log to the recovery file. Replaying it on the original rebuilds the session after a crash.
+- Each annotation gets a stable id stored in its `/NM` entry, so later operations can find it again.
+
+### 3.3 Coordinates
+
+One module converts between **PDF user space** (points, origin at bottom-left, affected by `/Rotate` and the crop box) and **CSS pixels** on screen. Page rotation is the classic source of bugs, so this module is unit-tested on its own.
+
+### 3.4 Worker additions
+
+- New messages: `applyOps`, `hitTest`, `getText`, `search`, `getAnnots` and `renderRegion` (for tiles and partial re-renders).
+- A pool of two or three workers for **rendering**. One "owner" worker holds the editable document. After each edit it sends the changes to the render workers so they stay in sync.
+- Every annotation gets an appearance stream built for it, so other PDF readers display it the same way.
+
+### 3.5 Saving
+
+- **Save** writes incrementally when the original allows it and keeps a `.bak` copy of the original from before the first save.
+- **Save As** writes a fresh copy.
+- **Export flattened** bakes annotations into the page content.
+- Files are written to a temporary file and then renamed into place, so a crash can never leave a half-written PDF.
+
+---
+
+## 4. Interface
+
+```
+┌ Tabs ───────────────────────────────────────────────────────────────┐
+│ Toolbar: Open Save | Undo Redo | [Read][Mark][Pen][Text][Image][Shape][Pages] | Search | Zoom │
+├──────────┬────────────────────────────────────────────┬─────────────┤
+│ Sidebar  │                                            │ Properties  │
+│ Thumbs   │              Document view                 │ (colour,    │
+│ Outline  │                                            │  width,     │
+│ Comments │                                            │  font, …)   │
+└──────────┴────────────────────────────────────────────┴─────────────┘
+```
+
+- **Modes:** Read is the default. Each editing mode shows its own small sub-toolbar. Esc always returns to Read.
+- **Properties panel:** shows the settings of the current tool, or of the selected object.
+- **Shortcuts:**
+
+  | Key | Action |
+  |---|---|
+  | V | Select |
+  | H | Highlight |
+  | U | Underline |
+  | P | Pen |
+  | Shift+P | Highlighter pen |
+  | E | Eraser |
+  | T | Text |
+  | N | Note |
+  | I | Image |
+  | S | Signature |
+  | R | Rectangle |
+  | O | Ellipse |
+  | L | Line / arrow |
+  | 1–6 | Colour |
+  | [ / ] | Pen width |
+
+- **Context menu** on an annotation: Edit, Colour, Comment, Duplicate, Bring to front, Delete.
+
+---
+
+## 5. About page
+
+Opened from **Help → About** in the menu or from the command palette. It shows:
+
+- The app name, version and a short description.
+- The tech stack: Tauri, Svelte, PDFium (via EmbedPDF), and other libraries with their licences.
+- **AI authorship:**
+  - The AI used: **Claude (model Opus 5.5, id `claude-opus-5-5`) by Anthropic, working through Claude Code**.
+  - **Lines written by AI** and **lines written by people**, as totals and as a share of the code.
+  - A breakdown by area (viewer, editor, worker, Rust, styles) and the date the numbers were generated.
+- Open-source licence notices (generated, see below).
+
+### How the line count works (so it stays honest)
+
+The numbers are measured from version control. Nobody types them in.
+
+1. **Put the project in git.** The first commit is the untouched `create-tauri-app` template, credited to a "template" author, so template code isn't counted as AI-written. Every commit Claude makes ends with the `Co-Authored-By: Claude …` line.
+2. **A script runs before every build.** `scripts/ai-stats.mjs` runs `git blame --line-porcelain` on every source file. A line counts as **AI** if the commit that last changed it carries the Claude trailer, and as **human** otherwise. The script writes `src/lib/about/stats.json`, which the About page reads.
+3. **Only hand-written source is counted.** Lockfiles, generated files, icons, the PDFium `.wasm` binary, `node_modules` and `target/` are excluded. Code and docs are reported separately.
+4. **Limitation:** blame credits the last person or AI to touch a line. If you edit a line Claude wrote, it becomes yours. That is intended.
+
+For scale: the current viewer is about **1,200 lines, all written by Claude**. That includes about 1,140 lines of code across Svelte, TypeScript and Rust, plus the README and the test-PDF script.
+
+Licence notices come from `license-checker` (npm) and `cargo-about` (Rust) at build time and are bundled into the About page.
+
+---
+
+## 6. Milestones
+
+Each milestone ends with a usable app.
+
+| # | Milestone | Contents | Done when |
+|---|---|---|---|
+| **M0** | Foundations | git setup with the template-first commit, the About page with live AI stats, the operation and undo system, the coordinate module, Vitest tests, a menu bar | The About page shows real numbers, and undo/redo works for a dummy operation |
+| **M1** | Reader complete | Tiles, thumbnails, outline, text selection, search, links, remembered position, password open | A 1,000-page PDF stays smooth, and search finds text in under 1 s |
+| **M2** | Marking and notes | Highlight, underline, strikeout, squiggly, area highlight, colours, notes, Comments panel, Save/Save As/autosave | Marks made here appear identically in Edge and Acrobat |
+| **M3** | Pen | Pen, highlighter pen, eraser, presets, pressure and smoothing, palm rejection, lasso | Writing with a Surface pen has no visible lag |
+| **M4** | Text, images, signatures | Text box, typewriter, sticky notes, image insert, signatures, stamps, callouts | A paper form can be filled in and signed in under a minute |
+| **M5** | Shapes and pages | Shapes, snapping, page organizer, insert/extract/merge/split, crop | 3 PDFs can be merged and reordered without leaving the app |
+| **M6** | Forms and polish | AcroForm fill and flatten, tabs, command palette, settings, file association, recent files, themes, night reading, presentation mode | Ready for daily use as the default PDF app |
+| **M7** | Extras | OCR, measuring, compare, read aloud, reading ruler, split view, redaction research, history timeline | Picked from based on what turns out most useful |
+
+---
+
+## 7. Quality bar
+
+- **Performance budgets**, checked automatically:
+  - main-thread work per scroll frame under 4 ms
+  - a preview appears within 50 ms of a page scrolling into view
+  - a sharp page within 150 ms of scrolling stopping
+  - pen input-to-pixel delay under 1 frame
+  - opening a 100 MB PDF in under 1.5 s
+- **Unit tests (Vitest):** coordinate maths for all four rotations, the operation log and undo, the bitmap cache, and the AI-stats script.
+- **Round-trip tests:** create every annotation type, save, reopen in PDFium and check it. Also check by hand in Edge and Acrobat once per milestone.
+- **Render snapshots:** a small set of tricky PDFs (rotated pages, odd crop boxes, CJK text, transparency, forms) compared against reference images.
+- **Memory:** caches are capped. A 2,000-page document must stay under 1.5 GB.
+
+---
+
+## 8. Risks and open questions
+
+| Risk | Plan |
+|---|---|
+| **Appearance streams.** Some PDF readers ignore annotations that have no appearance stream | PDFium creates them for most annotation types. For ink and free text we write our own and test in Edge and Acrobat at M2 |
+| **Fonts in text boxes.** Non-Latin text needs an embedded font | Use the standard fonts for Latin text, and embed a subset of the chosen system font otherwise (`FPDFText_LoadFont`) |
+| **True redaction.** PDFium has no ready-made "remove the content under this box" | Research in M7: remove text objects and clip images in that area, then re-check with text extraction. Until it's proven, the feature is labelled "cover only", never "redact" |
+| **Writing encryption.** PDFium can't write encrypted PDFs | P2: add `qpdf` (Apache-2.0) on the Rust side for password protection |
+| **WASM memory.** About 4 GB at most per worker | Load very large files from disk in pieces through a Rust command instead of copying the whole file into memory |
+| **Edits while several render workers run** | One owner worker holds the editable document and sends its changes to the render workers. Fall back to a single worker if they drift apart |
+
+---
+
+## 9. Not planned
+
+- **Editing the existing text of a PDF** (changing words already on the page, reflowing paragraphs). It is very hard to do well, and only commercial engines manage it. Covering the old text and adding a text box handles most real cases.
+- Cloud sync, accounts, collaboration.
+- Mobile apps. Tauri could target them later, but they aren't designed for here.

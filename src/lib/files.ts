@@ -155,6 +155,24 @@ export async function setWindowTitle(title: string) {
   await getCurrentWindow().setTitle(title);
 }
 
+/** PDFs that Windows asked the app to open: the file it was started with, and later launches. */
+export async function onOpenRequests(handler: (path: string) => void): Promise<() => void> {
+  if (!isTauri) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  const drain = async () => {
+    const path = (await invoke<string[]>('take_open_requests')).pop();
+    if (path) handler(path);
+  };
+  // Listen before the first look, so nothing slips in between.
+  const unlisten = await listen('open-requested', drain);
+  await drain();
+  return unlisten;
+}
+
+export async function openDefaultAppSettings() {
+  if (isTauri) await invoke('open_default_apps');
+}
+
 /** Native drag and drop. Returns an unsubscribe function. */
 export async function onFileDrop(handlers: {
   over: (active: boolean) => void;

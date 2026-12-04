@@ -1,9 +1,11 @@
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 /// Reads a file the user picked and returns its raw bytes.
 /// `Response` skips JSON encoding, so large PDFs arrive as an ArrayBuffer quickly.
@@ -120,6 +122,43 @@ fn user_name() -> String {
     std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default()
 }
 
+// ---- opening files from Windows --------------------------------------------------------------
+// Explorer passes the file to open as an argument. A second launch hands its arguments to
+// the running window and exits. Paths wait in a queue because on a cold start they arrive
+// before the page is listening.
+
+#[derive(Default)]
+struct OpenRequests(Mutex<Vec<String>>);
+
+/// The existing PDF files among a launch's arguments (the first one is the program).
+fn pdf_args(args: impl IntoIterator<Item = OsString>, cwd: &Path) -> Vec<String> {
+    args.into_iter()
+        .skip(1)
+        .map(|a| cwd.join(a)) // leaves absolute paths as they are
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) && p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect()
+}
+
+#[tauri::command]
+fn take_open_requests(requests: State<'_, OpenRequests>) -> Vec<String> {
+    std::mem::take(&mut *requests.0.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+fn queue_open(requests: &OpenRequests, paths: Vec<String>) {
+    requests.0.lock().unwrap_or_else(|e| e.into_inner()).extend(paths);
+}
+
+/// Windows doesn't let an app make itself the default, so open the page where the user can.
+#[tauri::command]
+fn open_default_apps() -> Result<(), String> {
+    std::process::Command::new("explorer.exe")
+        .arg("ms-settings:defaultapps")
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Couldn't open Windows settings: {e}"))
+}
+
 /// Headers are ASCII-only, so the frontend percent-encodes paths and keys.
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
@@ -141,7 +180,23 @@ fn percent_decode(s: &str) -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let requests = OpenRequests::default();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    queue_open(&requests, pdf_args(std::env::args_os(), &cwd));
+
     tauri::Builder::default()
+        // Must stay the first plugin, so a second launch exits before anything else starts.
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let paths = pdf_args(args.into_iter().map(OsString::from), Path::new(&cwd));
+            queue_open(&app.state::<OpenRequests>(), paths);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            let _ = app.emit("open-requested", ());
+        }))
+        .manage(requests)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -151,8 +206,26 @@ pub fn run() {
             recovery_info,
             recovery_read,
             recovery_clear,
-            user_name
+            user_name,
+            take_open_requests,
+            open_default_apps
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picks_existing_pdfs_and_resolves_relative_paths() {
+        let dir = std::env::temp_dir().join("pdfreader-args-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.PDF"), b"x").unwrap();
+        std::fs::write(dir.join("b.txt"), b"x").unwrap();
+        let args = ["app.exe", "a.PDF", "b.txt", "missing.pdf", "--flag"].map(OsString::from);
+        assert_eq!(pdf_args(args, &dir), vec![dir.join("a.PDF").to_string_lossy().into_owned()]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

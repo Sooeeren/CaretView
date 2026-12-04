@@ -47,11 +47,14 @@
     recovery,
     recoveryKey,
     onFileDrop,
+    onOpenRequests,
+    openDefaultAppSettings,
     onCloseRequested,
     setWindowTitle,
     pickFiles,
     mimeOf,
   } from '$lib/files';
+  import { latestOnly } from '$lib/latest';
   import { History, type HistoryState } from '$lib/edit/history';
 
   const engine = new PdfEngine();
@@ -211,6 +214,9 @@
       report(e);
     }
   }
+
+  /** Open requests from outside run one at a time; while one waits on a question, the latest wins. */
+  const openLatest = latestOnly(openPath);
 
   async function openDialog() {
     if (!isTauri) {
@@ -729,6 +735,7 @@
       if (!(await doc.stepField(null, 1))) flash('This document has no form fields to fill in');
     },
     flatten: exportFlattened,
+    default_app: () => openDefaultAppSettings().catch(report),
     palette: () => (paletteOpen = true),
     clear_recent: () => setRecent([]),
   };
@@ -874,7 +881,7 @@
     },
     {
       label: 'Help',
-      items: [soon('Keyboard Shortcuts', 'M6'), soon('Set as Default PDF App', 'M6'), { sep: true }, { id: 'about', label: 'About PDF Reader' }],
+      items: [soon('Keyboard Shortcuts', 'M6'), { id: 'default_app', label: 'Set as Default PDF App…', disabled: !isTauri }, { sep: true }, { id: 'about', label: 'About PDF Reader' }],
     },
   ]);
 
@@ -970,6 +977,7 @@
         insertImageFiles(files, point);
       },
     });
+    const offOpen = onOpenRequests(openLatest);
     const offClose = onCloseRequested(async () => {
       savePosition();
       return confirmUnsaved();
@@ -983,6 +991,7 @@
       unsubHistory();
       clearInterval(timer);
       offDrop.then((fn) => fn());
+      offOpen.then((fn) => fn());
       offClose.then((fn) => fn());
       window.removeEventListener('beforeunload', beforeUnload);
       engine.destroy();

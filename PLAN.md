@@ -324,6 +324,11 @@ Each milestone ends with a usable app.
 **Notes on M6 (in progress):**
 
 - Done: the themes, the command palette (Ctrl+K, every menu command that is available) and recent files (start screen and File menu, desktop app only).
+- Done: opening PDFs from Explorer and "Open with" (after installing), and Help → Set as Default PDF App, which opens the Windows setting. Launching the app again brings the running window forward.
+- Checked with the debug build: cold start with a path, second launches (also with a relative path), and launches while the unsaved-changes prompt is open.
+- Still to check by hand: building the installer, installing it and double-clicking a PDF, and the default-app menu item.
+- Until tabs exist, opening another PDF replaces the current one, after asking about unsaved changes.
+- The installed app and `tauri dev` share an identifier, so with the installed copy running, a dev launch hands over to it and exits.
 - Done: filling AcroForm fields (text, checkbox, radio, dropdown, list) with undo and Tab order, and exporting a flattened copy.
 - Fields are real controls over the page; a value is written when you leave the field, as one undo step.
 - JavaScript actions and calculations don't run, and XFA-only forms aren't supported.
@@ -333,7 +338,7 @@ Each milestone ends with a usable app.
 - On a rotated page the box you type in isn't rotated with the field.
 - Still to check by hand: filled forms opening in Edge and Acrobat, and saving in place in the desktop app.
 - Recent files have no thumbnails yet.
-- Still to do: tabs, settings, file association, night reading, presentation mode and the other items marked *M6* in the menus.
+- Still to do: tabs, settings, night reading, presentation mode and the other items marked *M6* in the menus.
 - Still to check by hand: recent files in the desktop app.
 
 ---

@@ -22,7 +22,9 @@
     square: 'Rectangle',
     circle: 'Ellipse',
     line: 'Line',
-    stamp: 'Stamp',
+    polygon: 'Polygon',
+    polyline: 'Polyline',
+    stamp: 'Picture',
     other: 'Other',
   };
 
@@ -66,7 +68,7 @@
         <button class="item" class:selected={isSelected(a)} onclick={() => onreveal(a)}>
           <span class="head">
             <i class="dot" style:background={rgbCss(a.color)}></i>
-            <span class="type">{LABELS[a.subtype]}</span>
+            <span class="type">{a.spec?.multiply ? 'Highlighter' : LABELS[a.subtype]}</span>
             <span class="pg">p. {a.page + 1}</span>
           </span>
           {#if quote}<span class="quote">“{quote}”</span>{/if}

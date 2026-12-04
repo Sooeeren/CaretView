@@ -1,11 +1,11 @@
 <script lang="ts">
-  // Popover for the selected annotation: colour, note and delete. Every change goes
-  // through doc.edit, so it can be undone.
+  // Popover for the selected annotation: colour, line width, fill, font size, note
+  // and delete. Every change goes through doc.edit, so it can be undone.
   import { onMount, tick } from 'svelte';
   import type { DocState } from '$lib/doc.svelte';
-  import type { AnnotInfo, RGB } from '$lib/pdf/protocol';
+  import type { AnnotInfo, AnnotSpec, RGB } from '$lib/pdf/protocol';
   import type { Rect } from '$lib/pdf/coords';
-  import { SWATCHES, rgbCss, hexToRgb, rgbToHex } from '$lib/tools.svelte';
+  import { swatchesFor, rgbCss, hexToRgb, rgbToHex, tint } from '$lib/tools.svelte';
   import Icon from '$lib/ui/Icon.svelte';
 
   let {
@@ -27,11 +27,26 @@
     square: 'Rectangle',
     circle: 'Ellipse',
     line: 'Line',
-    stamp: 'Stamp',
+    polygon: 'Polygon',
+    polyline: 'Polyline',
+    stamp: 'Picture',
     other: 'Annotation',
   };
-  // Which milestone lets this app edit annotation types it didn't create.
-  const EDITABLE_IN: Record<string, string> = { ink: 'M3', freetext: 'M4', text: 'M4', stamp: 'M4', square: 'M5', circle: 'M5', line: 'M5' };
+  // Which swatch set suits the type: bright for highlighting, dark for writing.
+  const swatchKey: Record<string, string> = { highlight: 'highlight', underline: 'underline', strikeout: 'strikeout', squiggly: 'squiggly', text: 'note' };
+  const swatches = $derived(swatchesFor(swatchKey[annot.subtype] ?? (annot.spec?.multiply ? 'highlighter' : 'pen')));
+  const spec = $derived(annot.spec);
+  const hasWidth = $derived(!!spec && ['ink', 'square', 'circle', 'line', 'polygon', 'polyline'].includes(spec.subtype));
+  const canFill = $derived(!!spec && ['square', 'circle', 'polygon'].includes(spec.subtype));
+  const isText = $derived(spec?.subtype === 'freetext');
+  const coloured = $derived(annot.subtype !== 'stamp');
+
+  function restyle(label: string, patch: Partial<AnnotSpec>) {
+    if (!spec) return;
+    doc.edit(label, { type: 'setAnnot', page: annot.page, id: annot.id, annot: { ...spec, ...patch } }, `style:${annot.id}`);
+  }
+  const setWidth = (d: number) => hasWidth && restyle('Line width', { width: Math.max(0.5, Math.min(30, Math.round(((spec!.width ?? 1) + d) * 2) / 2)) });
+  const setSize = (d: number) => isText && spec!.font && restyle('Font size', { font: { ...spec!.font, size: Math.max(6, Math.min(72, spec!.font.size + d)) } });
 
   let note = $state('');
   let noteEl: HTMLTextAreaElement | undefined = $state();
@@ -96,14 +111,38 @@
   </header>
 
   {#if annot.editable}
+    {#if coloured}
     <div class="swatches">
-      {#each SWATCHES as s (s.name)}
+      {#each swatches as s (s.name)}
         <button class="swatch" class:on={same(annot.color, s.rgb)} title={s.name} style:background={rgbCss(s.rgb)} onclick={() => setColor(s.rgb)}></button>
       {/each}
       <label class="swatch custom" title="Custom colour">
         <input type="color" value={annot.color ? rgbToHex(annot.color) : '#ffe24a'} onchange={(e) => setColor(hexToRgb(e.currentTarget.value))} />
       </label>
     </div>
+    {/if}
+    {#if hasWidth || canFill || isText}
+      <div class="props">
+        {#if hasWidth}
+          <span class="label">Width</span>
+          <button class="step" title="Thinner" onclick={() => setWidth(-0.5)}>−</button>
+          <span class="val">{spec!.width ?? 1}</span>
+          <button class="step" title="Thicker" onclick={() => setWidth(0.5)}>+</button>
+        {/if}
+        {#if isText && spec!.font}
+          <span class="label">Size</span>
+          <button class="step" title="Smaller" onclick={() => setSize(-1)}>−</button>
+          <span class="val">{spec!.font.size}</span>
+          <button class="step" title="Larger" onclick={() => setSize(1)}>+</button>
+        {/if}
+        {#if canFill}
+          <button class="toggle" class:on={!!spec!.fill} onclick={() => restyle(spec!.fill ? 'Remove fill' : 'Fill', { fill: spec!.fill ? null : tint(spec!.color) })}>Fill</button>
+        {/if}
+      </div>
+    {/if}
+    {#if isText}
+      <p class="hint">Double-click the text to edit it.</p>
+    {:else}
     <textarea
       bind:this={noteEl}
       bind:value={note}
@@ -115,17 +154,57 @@
         if (e.key === 'Escape') doc.selectedAnnot = null;
       }}
     ></textarea>
+    {/if}
     <footer>
-      <span class="hint">Ctrl+Enter to save</span>
+      <span class="hint">{isText ? '' : 'Ctrl+Enter to save'}</span>
       <button class="danger" onclick={remove}><Icon name="trash" size={14} /> Delete</button>
     </footer>
   {:else}
     {#if annot.contents}<p class="contents">{annot.contents}</p>{/if}
-    <p class="hint">Editing {LABELS[annot.subtype].toLowerCase()}s from other apps arrives in {EDITABLE_IN[annot.subtype] ?? 'M6'}.</p>
+    <p class="hint">This {LABELS[annot.subtype].toLowerCase()} was made in another app in a way this app can't recreate, so it can only be viewed.</p>
   {/if}
 </div>
 
 <style>
+  .props {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0 0 8px;
+  }
+  .props .label {
+    color: var(--muted);
+    margin-right: 2px;
+  }
+  .props .label:not(:first-child) {
+    margin-left: 10px;
+  }
+  .props .step {
+    width: 22px;
+    height: 22px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: none;
+    color: var(--fg);
+    line-height: 1;
+  }
+  .props .val {
+    min-width: 2em;
+    text-align: center;
+  }
+  .props .toggle {
+    margin-left: auto;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: none;
+    color: var(--fg);
+    padding: 2px 9px;
+  }
+  .props .toggle.on {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: var(--accent);
+  }
   .pop {
     position: absolute;
     z-index: 4;

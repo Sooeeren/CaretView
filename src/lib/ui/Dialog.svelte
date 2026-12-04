@@ -6,6 +6,8 @@
     detail?: string;
     /** Ask for a password. */
     password?: boolean;
+    /** Ask for a line of text (or a number). */
+    input?: { label?: string; value?: string; type?: 'text' | 'number' };
     error?: string;
     buttons: { id: string; label: string; primary?: boolean; danger?: boolean }[];
   }
@@ -24,7 +26,7 @@
 
   $effect(() => {
     if (spec && !dialog.open) {
-      value = '';
+      value = spec.input?.value ?? '';
       dialog.showModal();
       tick().then(() => (input ?? dialog.querySelector<HTMLButtonElement>('button.primary'))?.focus());
     } else if (!spec && dialog.open) dialog.close();
@@ -54,6 +56,9 @@
       {#if spec.detail}<p class="detail">{spec.detail}</p>{/if}
       {#if spec.password}
         <input bind:this={input} bind:value type="password" placeholder="Password" autocomplete="off" />
+      {/if}
+      {#if spec.input}
+        <input bind:this={input} bind:value type={spec.input.type ?? 'text'} aria-label={spec.input.label ?? spec.title} min="1" />
       {/if}
       {#if spec.error}<p class="error">{spec.error}</p>{/if}
       <div class="buttons">

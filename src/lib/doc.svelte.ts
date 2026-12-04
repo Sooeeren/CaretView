@@ -5,6 +5,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import { CancelledError, type PdfEngine } from './pdf/engine';
 import type { AnnotInfo, EditOp, PageData, PageSize, SearchMatch } from './pdf/protocol';
 import { rectsFromQuads, textBetween, type TextLayer } from './pdf/text';
+import { boundsOf } from './edit/geometry';
 
 export interface Selection {
   page: number;
@@ -19,10 +20,20 @@ export class DocState {
   readonly annots = new SvelteMap<number, AnnotInfo[]>();
   selection = $state<Selection | null>(null);
   selectedAnnot = $state<{ page: number; id: string } | null>(null);
+  /** Several annotations picked with the lasso (all on one page). */
+  selectedGroup = $state<{ page: number; ids: string[] } | null>(null);
+  /** Bumped by the viewer each time a page's re-render after an edit reaches the screen. */
+  readonly painted = new SvelteMap<number, number>();
+  /** Ask a page's edit layer to open a text box for editing (double-click in Select). */
+  editText = $state<{ page: number; id: string } | null>(null);
+  /** Per page: start dragging the selected annotation(s); registered by the edit layer. */
+  readonly moveStarters = new Map<number, (e: PointerEvent) => void>();
+  /** Bumped when a new document opens (not when pages are reorganized). */
+  docGen = $state(0);
   /** Ask the annotation popover to focus its note field when it next opens. */
   focusNote = $state(false);
   /** Set by the app: applies an edit through the undo history. */
-  edit: (label: string, op: EditOp, mergeKey?: string) => Promise<void> = async () => {};
+  edit: (label: string, op: EditOp | EditOp[], mergeKey?: string) => Promise<void> = async () => {};
 
   search = $state({
     query: '',
@@ -43,14 +54,35 @@ export class DocState {
   private generation = 0;
 
   constructor(private engine: PdfEngine) {
-    engine.onChange((pages) => {
-      for (const p of pages) this.refreshAnnots(p);
+    engine.onChange((pages, layout) => {
+      if (layout) this.relayout(layout);
+      else for (const p of pages) this.refreshAnnots(p);
     });
   }
 
   reset(pages: PageSize[]) {
+    this.docGen++;
+    this.clearPages(pages);
+    this.cancelSearch();
+    this.search.matches = [];
+    this.search.current = -1;
+    this.search.query = '';
+  }
+
+  /** Pages were added, removed, moved, rotated or cropped: everything cached by index is stale. */
+  private relayout(pages: PageSize[]) {
+    const hadAll = !!this.allAnnots;
+    const query = this.search.query;
+    this.clearPages(pages);
+    if (hadAll) this.loadAllAnnots();
+    if (query) this.runSearch(query);
+  }
+
+  private clearPages(pages: PageSize[]) {
     this.generation++;
     this.pages = pages;
+    this.painted.clear();
+    this.selectedGroup = null;
     this.pageData.clear();
     this.annots.clear();
     this.loadingData.clear();
@@ -58,10 +90,7 @@ export class DocState {
     this.selection = null;
     this.selectedAnnot = null;
     this.allAnnots = null;
-    this.cancelSearch();
-    this.search.matches = [];
-    this.search.current = -1;
-    this.search.query = '';
+    this.allAnnotsLoading = false;
   }
 
   /** Load text, geometry and links for a page once. */
@@ -103,6 +132,11 @@ export class DocState {
         // Keep the Comments panel's full list in step.
         if (this.allAnnots) this.allAnnots = [...this.allAnnots.filter((a) => a.page !== page), ...list].sort(byPosition);
         if (this.selectedAnnot?.page === page && !list.some((a) => a.id === this.selectedAnnot!.id)) this.selectedAnnot = null;
+        const g = this.selectedGroup;
+        if (g?.page === page) {
+          const ids = g.ids.filter((id) => list.some((a) => a.id === id));
+          this.selectedGroup = ids.length ? { page, ids } : null;
+        }
       },
       (e) => {
         this.loadingAnnots.delete(page);
@@ -142,7 +176,14 @@ export class DocState {
   markedText(a: AnnotInfo): string | null {
     const d = this.pageData.get(a.page);
     if (!d) return null;
-    return textInRects(d, a.quads.length ? rectsFromQuads(a.quads) : [a.rect]);
+    if (a.quads.length) return textInRects(d, rectsFromQuads(a.quads));
+    // Highlighter strokes: the text under the stroke itself, not its padded box.
+    const s = a.spec;
+    if (s?.multiply && s.ink) {
+      const half = (s.width ?? 1) / 2;
+      return textInRects(d, s.ink.map((p) => boundsOf(p, half)));
+    }
+    return a.subtype === 'highlight' ? textInRects(d, [a.rect]) : null;
   }
 
   // ---- search -----------------------------------------------------------------------

@@ -49,6 +49,8 @@
     chevron: 'M9 6l6 6-6 6',
     ocr: 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h8M8 12h8M8 15h5',
     close: 'M6 6l12 12M18 6L6 18',
+    rotateLeft: 'M4 4v5h5M4.6 9A8 8 0 1 1 6 16.5',
+    rotateRight: 'M20 4v5h-5M19.4 9A8 8 0 1 0 18 16.5',
   } as const;
   export type IconName = keyof typeof PATHS;
 </script>

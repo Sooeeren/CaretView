@@ -13,21 +13,24 @@
   import { flushSync, onMount, tick } from 'svelte';
   import { CancelledError, type PdfEngine } from '../pdf/engine';
   import { BitmapCache, type CacheEntry } from '../pdf/cache';
-  import { pageRectToView, pageToView } from '../pdf/coords';
+  import { pageRectToView, pageToView, viewToPage } from '../pdf/coords';
   import type { PageSize, PdfRect } from '../pdf/protocol';
   import type { DocState } from '../doc.svelte';
   import PageOverlay, { type OverlayActions } from './PageOverlay.svelte';
+  import EditLayer, { type EditActions } from './EditLayer.svelte';
 
   let {
     engine,
     doc,
     actions,
+    editActions,
     hand = false,
     onstate,
   }: {
     engine: PdfEngine;
     doc: DocState;
     actions: OverlayActions;
+    editActions: EditActions;
     /** Drag to pan (hand tool, or Space held). */
     hand?: boolean;
     onstate?: (s: { page: number; zoom: number; fitWidth: boolean }) => void;
@@ -130,19 +133,24 @@
   }
   let tiles = $state.raw<Map<number, Tile[]>>(new Map());
 
-  // New document: drop everything and start at the top.
+  // New document: drop everything and start at the top. Pages reorganized (moved,
+  // deleted, rotated…): drop the bitmaps but stay where we are.
   let lastPages: PageSize[] | null = null;
+  let lastGen = -1;
   $effect(() => {
     if (pages === lastPages) return;
     lastPages = pages;
+    const newDoc = doc.docGen !== lastGen;
+    lastGen = doc.docGen;
     cancelAll();
     lo.clear();
     hi.clear();
     tileCache.clear();
+    editPending.clear();
     tiles = new Map();
-    fitWidth = true;
+    if (newDoc) fitWidth = true;
     tick().then(() => {
-      if (scroller) scroller.scrollTop = 0;
+      if (scroller && newDoc) scroller.scrollTop = 0;
       update(false);
     });
   });
@@ -213,6 +221,16 @@
     if (canvas && entry) blit(canvas, entry.bitmap);
   }
 
+  // Pages re-rendering after an edit. Their preview isn't shown (it would flash blurry
+  // over the sharp old pixels); the sharp render replaces the old one directly, and
+  // doc.painted tells the edit layer it can drop its stand-in drawing.
+  const editPending = new Set<number>();
+  const wantsHi = (page: number) => targetScale(page) > LO_SCALE * 1.05;
+  function settle(page: number) {
+    if (!editPending.delete(page)) return;
+    doc.painted.set(page, (doc.painted.get(page) ?? 0) + 1);
+  }
+
   function pageCanvas(node: HTMLCanvasElement, page: number) {
     canvases.set(page, node);
     paint(page);
@@ -246,7 +264,9 @@
       (bmp) => {
         loReq.delete(page);
         lo.set(page, bmp, LO_SCALE);
+        if (editPending.has(page) && wantsHi(page)) return;
         paint(page);
+        settle(page);
       },
       (e) => {
         if (loReq.get(page) === reqId) loReq.delete(page);
@@ -272,6 +292,7 @@
         hiReq.delete(page);
         hi.set(page, bmp, scale);
         paint(page);
+        settle(page);
       },
       (e) => {
         if (hiReq.get(page)?.reqId === reqId) hiReq.delete(page);
@@ -393,8 +414,10 @@
   }
 
   /** After an edit, re-render the changed pages (the old pixels stay until then). */
-  function invalidate(changed: number[]) {
+  function invalidate(changed: number[], layoutChanged?: PageSize[]) {
+    if (layoutChanged) return; // the pages effect above starts over
     for (const p of changed) {
+      editPending.add(p);
       lo.delete(p);
       hi.delete(p);
       tileCache.deleteWhere((k) => k.startsWith(`${p}:`));
@@ -477,6 +500,29 @@
       scroller.scrollLeft = left - viewW / 2 + r.width / 2;
   }
 
+  /** Which page (and where on it, in PDF space) is under a window position. */
+  export async function pagePointAt(clientX: number, clientY: number) {
+    if (!pages.length) return null;
+    const r = scroller.getBoundingClientRect();
+    const y = clientY - r.top + scroller.scrollTop;
+    const i = pageAt(y);
+    const x = clientX - r.left + scroller.scrollLeft - (layout.spacerW - layout.w[i]) / 2;
+    const vy = y - layout.tops[i];
+    if (x < 0 || x > layout.w[i] || vy < 0 || vy > layout.h[i]) return null;
+    const data = await doc.loadPage(i);
+    return { page: i, ...viewToPage(data.geometry, { x, y: vy }, zoom) };
+  }
+
+  /** The page in the middle of the window, and the PDF point at its centre on screen. */
+  export async function centerPoint() {
+    if (!pages.length) return null;
+    const i = pageAt(scroller.scrollTop + viewH / 2);
+    const data = await doc.loadPage(i);
+    const top = Math.max(scroller.scrollTop, layout.tops[i]);
+    const bottom = Math.min(scroller.scrollTop + viewH, layout.tops[i] + layout.h[i]);
+    return { page: i, ...viewToPage(data.geometry, { x: layout.w[i] / 2, y: (top + bottom) / 2 - layout.tops[i] }, zoom) };
+  }
+
   export function restore(state: { page: number; zoom?: number }) {
     if (state.zoom) setZoom(state.zoom);
     tick().then(() => goToPage(state.page));
@@ -546,6 +592,7 @@
           ></canvas>
         {/each}
         <PageOverlay {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} {actions} />
+        <EditLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={editActions} />
       </div>
     {/each}
   </div>
@@ -577,7 +624,7 @@
     contain: layout;
   }
   /* A page showing a popover or toolbar sits above its neighbours. */
-  .page:has(:global(.pop), :global(.seltools)) {
+  .page:has(:global(.pop), :global(.seltools), :global(.editing)) {
     z-index: 2;
   }
   canvas {

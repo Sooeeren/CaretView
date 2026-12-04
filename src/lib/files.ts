@@ -12,6 +12,54 @@ export async function pickPdf(): Promise<string | null> {
   return typeof path === 'string' ? path : null;
 }
 
+export interface PickedFile {
+  name: string;
+  data: ArrayBuffer;
+  /** MIME type, from the extension. */
+  type: string;
+}
+
+const MIME: Record<string, string> = {
+  pdf: 'application/pdf',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+};
+export const mimeOf = (name: string) => MIME[name.split('.').pop()?.toLowerCase() ?? ''] ?? '';
+export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'];
+
+/** Ask for files (PDFs or images) and read them. Call from a click so the browser allows it. */
+export async function pickFiles(kind: 'pdf' | 'image', multiple = false): Promise<PickedFile[]> {
+  if (isTauri) {
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const extensions = kind === 'pdf' ? ['pdf'] : IMAGE_EXTENSIONS;
+    const picked = await open({ multiple, filters: [{ name: kind === 'pdf' ? 'PDF' : 'Images', extensions }] });
+    const paths = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
+    return Promise.all(
+      paths.map(async (path) => {
+        const name = path.split(/[\\/]/).pop()!;
+        return { name, data: await readPdf(path), type: mimeOf(name) };
+      }),
+    );
+  }
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = kind === 'pdf' ? 'application/pdf,.pdf' : 'image/*';
+    input.multiple = multiple;
+    input.onchange = async () => {
+      const files = [...(input.files ?? [])];
+      resolve(await Promise.all(files.map(async (f) => ({ name: f.name, data: await f.arrayBuffer(), type: f.type || mimeOf(f.name) }))));
+    };
+    input.oncancel = () => resolve([]);
+    input.click();
+  });
+}
+
+/** Read any file the user chose (the Rust side reads whatever path it is given). */
 export async function readPdf(path: string): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>('read_file', { path });
 }
@@ -108,7 +156,12 @@ export async function setWindowTitle(title: string) {
 }
 
 /** Native drag and drop. Returns an unsubscribe function. */
-export async function onFileDrop(handlers: { over: (active: boolean) => void; drop: (path: string) => void }): Promise<() => void> {
+export async function onFileDrop(handlers: {
+  over: (active: boolean) => void;
+  drop: (path: string) => void;
+  /** Images dropped on the window, with the drop point in CSS pixels. */
+  images?: (paths: string[], at: { x: number; y: number }) => void;
+}): Promise<() => void> {
   if (!isTauri) return () => {};
   const { getCurrentWebview } = await import('@tauri-apps/api/webview');
   return getCurrentWebview().onDragDropEvent((e) => {
@@ -118,7 +171,9 @@ export async function onFileDrop(handlers: { over: (active: boolean) => void; dr
     else if (p.type === 'drop') {
       handlers.over(false);
       const pdf = p.paths.find((x) => x.toLowerCase().endsWith('.pdf'));
+      const images = p.paths.filter((x) => IMAGE_EXTENSIONS.includes(x.split('.').pop()?.toLowerCase() ?? ''));
       if (pdf) handlers.drop(pdf);
+      else if (images.length) handlers.images?.(images, { x: p.position.x / devicePixelRatio, y: p.position.y / devicePixelRatio });
     }
   });
 }

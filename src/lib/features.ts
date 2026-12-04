@@ -46,10 +46,10 @@ export const CATEGORIES: Category[] = [
     icon: 'pen',
     colors: true,
     variants: [
-      { id: 'pen', label: 'Pen', icon: 'pen', key: 'P', comingIn: 'M3' },
-      { id: 'highlighter', label: 'Highlighter pen', icon: 'marker', comingIn: 'M3' },
-      { id: 'eraser', label: 'Eraser', icon: 'eraser', key: 'E', comingIn: 'M3' },
-      { id: 'lasso', label: 'Lasso select', icon: 'lasso', comingIn: 'M3' },
+      { id: 'pen', label: 'Pen', icon: 'pen', key: 'P' },
+      { id: 'highlighter', label: 'Highlighter pen', icon: 'marker' },
+      { id: 'eraser', label: 'Eraser', icon: 'eraser', key: 'E' },
+      { id: 'lasso', label: 'Lasso select', icon: 'lasso' },
     ],
   },
   {
@@ -58,10 +58,10 @@ export const CATEGORIES: Category[] = [
     icon: 'text',
     colors: true,
     variants: [
-      { id: 'textbox', label: 'Text box', icon: 'text', key: 'T', comingIn: 'M4' },
-      { id: 'typewriter', label: 'Typewriter', icon: 'typewriter', comingIn: 'M4' },
-      { id: 'note', label: 'Sticky note', icon: 'note', key: 'N', comingIn: 'M4' },
-      { id: 'callout', label: 'Callout', icon: 'callout', comingIn: 'M4' },
+      { id: 'textbox', label: 'Text box', icon: 'text', key: 'T' },
+      { id: 'typewriter', label: 'Typewriter', icon: 'typewriter' },
+      { id: 'note', label: 'Sticky note', icon: 'note', key: 'N' },
+      { id: 'callout', label: 'Callout', icon: 'callout' },
       { id: 'autotext', label: 'Date and page number', icon: 'calendar', comingIn: 'M7' },
     ],
   },
@@ -70,8 +70,8 @@ export const CATEGORIES: Category[] = [
     label: 'Images',
     icon: 'image',
     variants: [
-      { id: 'image', label: 'Insert image', icon: 'image', key: 'I', comingIn: 'M4' },
-      { id: 'snapshot', label: 'Snapshot of a region', icon: 'crop', comingIn: 'M4' },
+      { id: 'image', label: 'Insert image', icon: 'image', key: 'I' },
+      { id: 'snapshot', label: 'Snapshot of a region', icon: 'crop' },
     ],
   },
   {
@@ -79,9 +79,9 @@ export const CATEGORIES: Category[] = [
     label: 'Sign and stamp',
     icon: 'signature',
     variants: [
-      { id: 'signature', label: 'Signature', icon: 'signature', key: 'S', comingIn: 'M4' },
-      { id: 'stamp', label: 'Stamp', icon: 'stamp', comingIn: 'M4' },
-      { id: 'datestamp', label: 'Date stamp', icon: 'calendar', comingIn: 'M4' },
+      { id: 'signature', label: 'Signature', icon: 'signature', key: 'S' },
+      { id: 'stamp', label: 'Stamp', icon: 'stamp' },
+      { id: 'datestamp', label: 'Date stamp', icon: 'calendar' },
     ],
   },
   {
@@ -90,12 +90,12 @@ export const CATEGORIES: Category[] = [
     icon: 'shape',
     colors: true,
     variants: [
-      { id: 'rect', label: 'Rectangle', icon: 'shape', key: 'R', comingIn: 'M5' },
-      { id: 'ellipse', label: 'Ellipse', icon: 'ellipse', key: 'O', comingIn: 'M5' },
-      { id: 'line', label: 'Line', icon: 'line', key: 'L', comingIn: 'M5' },
-      { id: 'arrow', label: 'Arrow', icon: 'arrow', comingIn: 'M5' },
-      { id: 'polygon', label: 'Polygon', icon: 'polygon', comingIn: 'M5' },
-      { id: 'cloud', label: 'Cloud', icon: 'cloud', comingIn: 'M5' },
+      { id: 'rect', label: 'Rectangle', icon: 'shape', key: 'R' },
+      { id: 'ellipse', label: 'Ellipse', icon: 'ellipse', key: 'O' },
+      { id: 'line', label: 'Line', icon: 'line', key: 'L' },
+      { id: 'arrow', label: 'Arrow', icon: 'arrow' },
+      { id: 'polygon', label: 'Polygon', icon: 'polygon' },
+      { id: 'cloud', label: 'Cloud', icon: 'cloud' },
     ],
   },
   {

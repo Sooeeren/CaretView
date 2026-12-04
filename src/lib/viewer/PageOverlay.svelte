@@ -13,7 +13,9 @@
   // Interaction layer over one rendered page: text selection, links, search hits,
   // annotation picking, and the marking tools. Everything is in view space (CSS px
   // inside the page); conversions go through coords.ts.
+  import { tick } from 'svelte';
   import type { DocState } from '$lib/doc.svelte';
+  import { distanceTo, isMovable } from '$lib/edit/geometry';
   import { displaySize, pageRectToView, viewRectToPage, viewToPage } from '$lib/pdf/coords';
   import { caretAt, charUnder, lineAt, lineRects, rectContains, rectsFromQuads, wordAt } from '$lib/pdf/text';
   import { TEXT_MARKUP } from '$lib/features';
@@ -75,9 +77,15 @@
   }
 
   function annotAt(x: number, y: number) {
-    // Topmost first (last drawn).
+    // Topmost first (last drawn). Drawings and outlines are hit on their strokes, so
+    // text inside an empty rectangle can still be selected.
+    const slop = 4 / scale;
     for (let i = annots.length - 1; i >= 0; i--) {
       const a = annots[i];
+      if (a.spec && isMovable(a.spec)) {
+        if (distanceTo(a.spec, x, y) <= slop) return a;
+        continue;
+      }
       const areas = a.quads.length ? rectsFromQuads(a.quads) : [a.rect];
       if (areas.some((r) => rectContains(r, x, y, 1))) return a;
     }
@@ -103,6 +111,25 @@
     doc.selectedAnnot = null;
 
     if (tool === 'area') return startArea(e, v);
+
+    if (tool === 'select') {
+      // Press on a drawing, shape, text box or picture: select it and drag right away.
+      const hit = annotAt(p.x, p.y);
+      if (hit?.spec && isMovable(hit.spec)) {
+        e.preventDefault();
+        doc.selection = null;
+        doc.selectedGroup = null;
+        if (e.detail >= 2 && hit.subtype === 'freetext') {
+          doc.selectedAnnot = null;
+          doc.editText = { page, id: hit.id };
+          return;
+        }
+        doc.selectedAnnot = { page, id: hit.id };
+        tick().then(() => doc.moveStarters.get(page)?.(e));
+        return;
+      }
+    }
+    doc.selectedGroup = null;
 
     if (e.detail >= 2 && tool === 'select') {
       // Double-click: word. Triple-click: line.

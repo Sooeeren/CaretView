@@ -129,9 +129,21 @@
     };
   }
 
-  onMount(() => () => {
-    engine.cancel([...pending.values()]);
-    cache.clear();
+  onMount(() => {
+    // After an edit, re-render the changed pages' thumbnails.
+    const off = engine.onChange((changed) => {
+      for (const i of changed) {
+        cache.delete(i);
+        const id = pending.get(i);
+        if (id) engine.cancel([id]), pending.delete(i);
+        if (i >= range[0] && i <= range[1]) request(i);
+      }
+    });
+    return () => {
+      off();
+      engine.cancel([...pending.values()]);
+      cache.clear();
+    };
   });
 </script>
 

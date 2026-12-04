@@ -1,0 +1,225 @@
+<script lang="ts">
+  // Full-text search. Results stream in page by page; Enter / Shift+Enter (or F3 /
+  // Shift+F3 anywhere) step through them.
+  import { tick, untrack } from 'svelte';
+  import type { DocState } from '$lib/doc.svelte';
+  import Icon from './Icon.svelte';
+
+  let { doc, onreveal, focusToken = 0 }: { doc: DocState; onreveal: (index: number) => void; focusToken?: number } = $props();
+
+  let input: HTMLInputElement;
+  let query = $state(untrack(() => doc.search.query));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let list: HTMLDivElement;
+
+  // Ctrl+F focuses the box (the app bumps focusToken).
+  $effect(() => {
+    void focusToken;
+    tick().then(() => {
+      input?.focus();
+      input?.select();
+    });
+  });
+
+  function onInput() {
+    clearTimeout(timer);
+    timer = setTimeout(() => doc.runSearch(query), 180);
+  }
+
+  export function step(dir: 1 | -1) {
+    const n = doc.search.matches.length;
+    if (!n) return;
+    doc.search.current = (doc.search.current + dir + n) % n;
+    onreveal(doc.search.current);
+    tick().then(() => list?.querySelector('.hit.current')?.scrollIntoView({ block: 'nearest' }));
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      clearTimeout(timer);
+      if (query !== doc.search.query) {
+        doc.runSearch(query);
+        return;
+      }
+      step(e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Escape') {
+      query = '';
+      doc.runSearch('');
+    }
+  }
+
+  const total = $derived(doc.search.matches.length);
+  const status = $derived.by(() => {
+    if (!doc.search.query) return '';
+    if (doc.search.running && !total) return `Searching… page ${doc.search.pagesDone} of ${doc.pages.length}`;
+    if (!total) return 'No matches';
+    const pos = doc.search.current >= 0 ? `${doc.search.current + 1} of ` : '';
+    return `${pos}${total.toLocaleString()} match${total === 1 ? '' : 'es'}${doc.search.running ? '…' : ''}`;
+  });
+
+  // Group results by page for the list (cap the rendered rows; the count is exact).
+  const SHOW = 400;
+  const groups = $derived.by(() => {
+    const out: { page: number; items: { i: number; m: (typeof doc.search.matches)[number] }[] }[] = [];
+    doc.search.matches.slice(0, SHOW).forEach((m, i) => {
+      const g = out.at(-1);
+      if (g?.page === m.page) g.items.push({ i, m });
+      else out.push({ page: m.page, items: [{ i, m }] });
+    });
+    return out;
+  });
+</script>
+
+<div class="search">
+  <div class="box">
+    <span class="icon"><Icon name="search" size={15} /></span>
+    <input bind:this={input} bind:value={query} oninput={onInput} onkeydown={onKey} placeholder="Find in document" spellcheck="false" />
+    <button
+      class="opt"
+      class:on={doc.search.caseSensitive}
+      title="Match case"
+      aria-pressed={doc.search.caseSensitive}
+      onclick={() => doc.runSearch(query, !doc.search.caseSensitive)}>Aa</button
+    >
+  </div>
+  <div class="bar">
+    <span class="status">{status}</span>
+    <button title="Previous (Shift+F3)" disabled={!total} onclick={() => step(-1)}><Icon name="up" size={15} /></button>
+    <button title="Next (F3)" disabled={!total} onclick={() => step(1)}><Icon name="down" size={15} /></button>
+  </div>
+  <div class="results" bind:this={list}>
+    {#each groups as g (g.page)}
+      <div class="page">Page {g.page + 1}</div>
+      {#each g.items as { i, m } (i)}
+        <button class="hit" class:current={i === doc.search.current} onclick={() => ((doc.search.current = i), onreveal(i))}>
+          {m.context.slice(0, m.contextStart)}<mark>{m.context.slice(m.contextStart, m.contextStart + m.length)}</mark>{m.context.slice(m.contextStart + m.length)}
+        </button>
+      {/each}
+    {/each}
+    {#if total > SHOW}<p class="more">Showing the first {SHOW}. Use F3 to step through all {total.toLocaleString()}.</p>{/if}
+  </div>
+</div>
+
+<style>
+  .search {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .box {
+    display: flex;
+    align-items: center;
+    margin: 8px 8px 4px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--bg);
+  }
+  .box:focus-within {
+    border-color: var(--accent);
+  }
+  .icon {
+    display: grid;
+    place-items: center;
+    padding: 0 4px 0 8px;
+    color: var(--muted);
+  }
+  input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: none;
+    padding: 6px 2px;
+    outline: none;
+  }
+  .opt {
+    border: 0;
+    background: none;
+    margin: 2px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .opt.on {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 8px 6px 12px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .status {
+    flex: 1;
+  }
+  .bar button {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 22px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--fg);
+  }
+  .bar button:hover:not(:disabled) {
+    background: var(--chrome-2);
+  }
+  .bar button:disabled {
+    opacity: 0.4;
+  }
+  .results {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0 4px 20px;
+    border-top: 1px solid var(--border);
+  }
+  .page {
+    padding: 8px 8px 2px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .hit {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: none;
+    padding: 4px 8px;
+    border-radius: 5px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--fg);
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    cursor: default;
+  }
+  .hit:hover {
+    background: var(--chrome-2);
+  }
+  .hit.current {
+    background: var(--accent-soft);
+  }
+  mark {
+    background: rgb(255 200 0 / 0.55);
+    color: inherit;
+    border-radius: 2px;
+  }
+  .more {
+    margin: 10px 8px;
+    color: var(--muted);
+    font-size: 12px;
+  }
+</style>

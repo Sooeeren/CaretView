@@ -1,70 +1,41 @@
-<script lang="ts" module>
-  import type { IconName } from './Icon.svelte';
-
-  export type ToolId =
-    | 'select'
-    | 'hand'
-    | 'highlight'
-    | 'underline'
-    | 'pen'
-    | 'eraser'
-    | 'text'
-    | 'note'
-    | 'image'
-    | 'shape'
-    | 'signature';
-
-  export interface Tool {
-    id: ToolId;
-    icon: IconName;
-    label: string;
-    key?: string;
-    /** Milestone that brings the tool, while it isn't built yet. */
-    comingIn?: string;
-  }
-
-  // Keys follow PLAN.md §4. Hand is also available by holding Space.
-  export const TOOL_GROUPS: Tool[][] = [
-    [
-      { id: 'select', icon: 'select', label: 'Select', key: 'V' },
-      { id: 'hand', icon: 'hand', label: 'Hand (hold Space)' },
-    ],
-    [
-      { id: 'highlight', icon: 'highlight', label: 'Highlight', key: 'H', comingIn: 'M2' },
-      { id: 'underline', icon: 'underline', label: 'Underline', key: 'U', comingIn: 'M2' },
-      { id: 'pen', icon: 'pen', label: 'Pen', key: 'P', comingIn: 'M3' },
-      { id: 'eraser', icon: 'eraser', label: 'Eraser', key: 'E', comingIn: 'M3' },
-    ],
-    [
-      { id: 'text', icon: 'text', label: 'Text box', key: 'T', comingIn: 'M4' },
-      { id: 'note', icon: 'note', label: 'Sticky note', key: 'N', comingIn: 'M4' },
-      { id: 'image', icon: 'image', label: 'Image', key: 'I', comingIn: 'M4' },
-      { id: 'signature', icon: 'signature', label: 'Signature', key: 'S', comingIn: 'M4' },
-      { id: 'shape', icon: 'shape', label: 'Shapes', key: 'R', comingIn: 'M5' },
-    ],
-  ];
-</script>
-
 <script lang="ts">
-  // Acrobat-style vertical tool rail on the left edge of the document.
+  // Acrobat-style vertical tool rail: one button per tool category from features.ts.
+  // Categories that haven't shipped stay visible, greyed out, with their milestone.
+  import { CATEGORIES, categoryComingIn } from '$lib/features';
+  import { tools } from '$lib/tools.svelte';
   import Icon from './Icon.svelte';
 
-  let { tool, onselect }: { tool: ToolId; onselect: (t: ToolId) => void } = $props();
+  let { handOverride = false }: { handOverride?: boolean } = $props();
+
+  const groups = [['select', 'hand'], ['markup', 'draw', 'text'], ['image', 'sign', 'shapes', 'measure']];
+  const byId = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
+
+  const activeCategory = $derived(handOverride ? 'hand' : tools.category);
+
+  function tip(id: string) {
+    const c = byId[id];
+    const soon = categoryComingIn(c);
+    if (soon) return `${c.label}: coming in ${soon}`;
+    const keys = c.variants.filter((v) => v.key && !v.comingIn).map((v) => v.key);
+    return keys.length ? `${c.label} (${keys.join(', ')})` : c.id === 'hand' ? 'Hand (hold Space)' : c.label;
+  }
 </script>
 
 <div class="rail" role="toolbar" aria-orientation="vertical" aria-label="Tools">
-  {#each TOOL_GROUPS as group, g (g)}
+  {#each groups as group, g (g)}
     {#if g > 0}<div class="sep"></div>{/if}
-    {#each group as t (t.id)}
+    {#each group as id (id)}
+      {@const soon = categoryComingIn(byId[id])}
       <button
-        class:active={tool === t.id}
-        class:soon={!!t.comingIn}
-        aria-pressed={tool === t.id}
-        aria-disabled={!!t.comingIn}
-        title={t.comingIn ? `${t.label}: coming in ${t.comingIn}` : t.key ? `${t.label} (${t.key})` : t.label}
-        onclick={() => !t.comingIn && onselect(t.id)}
+        class:active={activeCategory === id}
+        class:soon={!!soon}
+        aria-pressed={activeCategory === id}
+        aria-disabled={!!soon}
+        title={tip(id)}
+        onclick={() => !soon && tools.selectCategory(id)}
       >
-        <Icon name={t.icon} size={19} />
+        <Icon name={byId[id].icon} size={19} />
+        {#if soon}<span class="badge">{soon}</span>{/if}
       </button>
     {/each}
   {/each}
@@ -84,6 +55,7 @@
     overflow-y: auto;
   }
   button {
+    position: relative;
     width: 34px;
     height: 34px;
     display: grid;
@@ -103,10 +75,24 @@
   }
   button.soon {
     color: var(--muted);
-    opacity: 0.55;
+  }
+  button.soon :global(svg) {
+    opacity: 0.5;
   }
   button.soon:hover {
     background: none;
+  }
+  .badge {
+    position: absolute;
+    right: -1px;
+    bottom: 0;
+    padding: 0 2px;
+    border-radius: 3px;
+    background: var(--chrome-2);
+    color: var(--muted);
+    font-size: 8.5px;
+    font-weight: 700;
+    line-height: 11px;
   }
   .sep {
     width: 22px;

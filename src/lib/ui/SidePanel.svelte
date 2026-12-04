@@ -1,11 +1,13 @@
 <script lang="ts" module>
   import type { IconName } from './Icon.svelte';
-  export type PanelId = 'pages' | 'outline' | 'search' | 'comments';
-  export const PANELS: { id: PanelId; label: string; icon: IconName; empty?: string }[] = [
+  import type { Milestone } from '$lib/features';
+  export type PanelId = 'pages' | 'outline' | 'search' | 'comments' | 'layers';
+  export const PANELS: { id: PanelId; label: string; icon: IconName; comingIn?: Milestone; railOnly?: boolean }[] = [
     { id: 'pages', label: 'Pages', icon: 'pages' },
-    { id: 'outline', label: 'Outline', icon: 'outline', empty: 'Bookmarks arrive in M1.' },
-    { id: 'search', label: 'Search', icon: 'search', empty: 'Full-text search arrives in M1.' },
-    { id: 'comments', label: 'Comments', icon: 'comments', empty: 'Highlights and notes will be listed here from M2.' },
+    { id: 'outline', label: 'Outline', icon: 'outline' },
+    { id: 'search', label: 'Search', icon: 'search' },
+    { id: 'comments', label: 'Comments', icon: 'comments' },
+    { id: 'layers', label: 'Layers', icon: 'layers', comingIn: 'M6', railOnly: true },
   ];
 </script>
 
@@ -19,8 +21,8 @@
     open = $bindable(true),
     tab = $bindable<PanelId>('pages'),
     hasDocument,
-    pagesPanel,
-  }: { open?: boolean; tab?: PanelId; hasDocument: boolean; pagesPanel: Snippet } = $props();
+    content,
+  }: { open?: boolean; tab?: PanelId; hasDocument: boolean; content: Snippet<[PanelId]> } = $props();
 
   function railClick(id: PanelId) {
     if (open && tab === id) open = false;
@@ -36,19 +38,22 @@
 {#if open}
   <aside class="panel">
     <div class="tabs" role="tablist">
-      {#each PANELS as p (p.id)}
+      {#each PANELS.filter((p) => !p.railOnly) as p (p.id)}
         <button role="tab" aria-selected={tab === p.id} class:active={tab === p.id} onclick={() => (tab = p.id)}>
           {p.label}
         </button>
       {/each}
     </div>
     <div class="body">
-      {#if !hasDocument}
+      {#if current.comingIn}
+        <div class="soon">
+          <strong>{current.label}</strong>
+          <p>Show or hide annotations by type. Coming in {current.comingIn}.</p>
+        </div>
+      {:else if !hasDocument}
         <p class="empty">Open a PDF to see its {current.label.toLowerCase()}.</p>
-      {:else if tab === 'pages'}
-        {@render pagesPanel()}
       {:else}
-        <p class="empty">{current.empty}</p>
+        {@render content(tab)}
       {/if}
     </div>
   </aside>
@@ -56,7 +61,13 @@
 
 <div class="rail" role="toolbar" aria-orientation="vertical" aria-label="Panels">
   {#each PANELS as p (p.id)}
-    <button class:active={open && tab === p.id} title={p.label} aria-pressed={open && tab === p.id} onclick={() => railClick(p.id)}>
+    <button
+      class:active={open && tab === p.id}
+      class:soon={!!p.comingIn}
+      title={p.comingIn ? `${p.label}: coming in ${p.comingIn}` : p.label}
+      aria-pressed={open && tab === p.id}
+      onclick={() => railClick(p.id)}
+    >
       <Icon name={p.icon} size={18} />
     </button>
   {/each}
@@ -64,7 +75,7 @@
 
 <style>
   .panel {
-    width: 236px;
+    width: 256px;
     flex: none;
     display: flex;
     flex-direction: column;
@@ -108,6 +119,17 @@
     color: var(--muted);
     line-height: 1.5;
   }
+  .soon {
+    margin: 18px 16px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .soon strong {
+    color: var(--fg-strong);
+  }
+  .soon p {
+    margin: 4px 0 0;
+  }
   .rail {
     width: 40px;
     flex: none;
@@ -136,5 +158,9 @@
   .rail button.active {
     background: var(--accent-soft);
     color: var(--accent);
+  }
+  .rail button.soon {
+    color: var(--muted);
+    opacity: 0.55;
   }
 </style>

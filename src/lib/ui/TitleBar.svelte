@@ -1,7 +1,8 @@
 <script lang="ts" module>
   export type MenuItem =
-    | { id: string; label: string; kbd?: string; disabled?: boolean; checked?: boolean }
-    | { sep: true };
+    | { id: string; label: string; kbd?: string; disabled?: boolean; checked?: boolean; badge?: string }
+    | { sep: true }
+    | { heading: string };
   export interface MenuDef {
     label: string;
     items: MenuItem[];
@@ -74,16 +75,20 @@
             {#each menu.items as item, j (j)}
               {#if 'sep' in item}
                 <div class="menu-sep"></div>
+              {:else if 'heading' in item}
+                <div class="menu-heading">{item.heading}</div>
               {:else}
                 <button
                   class="menu-item"
                   class:checked={item.checked}
-                  disabled={item.disabled}
+                  class:soon={!!item.badge}
+                  disabled={item.disabled || !!item.badge}
                   role="menuitem"
+                  title={item.badge ? `Coming in ${item.badge}` : undefined}
                   onclick={() => run(item.id)}
                 >
                   <span class="lbl">{item.label}</span>
-                  {#if item.kbd}<span class="kbd">{item.kbd}</span>{/if}
+                  {#if item.badge}<span class="badge">{item.badge}</span>{:else if item.kbd}<span class="kbd">{item.kbd}</span>{/if}
                 </button>
               {/if}
             {/each}
@@ -154,7 +159,9 @@
     position: absolute;
     top: calc(100% + 4px);
     left: 0;
-    min-width: 230px;
+    min-width: 250px;
+    max-height: calc(100vh - 60px);
+    overflow-y: auto;
     padding: 5px;
     background: var(--bg);
     border: 1px solid var(--border);
@@ -184,6 +191,26 @@
   }
   .menu-item:disabled {
     opacity: 0.45;
+  }
+  .menu-item.soon:disabled {
+    opacity: 1;
+    color: var(--muted);
+  }
+  .badge {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--chrome-2);
+    color: var(--muted);
+  }
+  .menu-heading {
+    padding: 6px 12px 2px 26px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
   }
   .menu-item.checked::before {
     content: '✓';

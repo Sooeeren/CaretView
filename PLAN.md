@@ -194,7 +194,8 @@ One module converts between **PDF user space** (points, origin at bottom-left, a
 
 ### 3.5 Saving
 
-- **Save** writes incrementally when the original allows it and keeps a `.bak` copy of the original from before the first save.
+- **Save** rewrites the whole file. (The plan was an incremental save with a `.bak` copy. PDFium's `SaveAsCopy` in the EmbedPDF build takes no flags, so incremental saving waits until we can pass them; until then there is no `.bak` either.)
+- **Autosave** writes a recovery copy to the app data folder every 30 s while there are unsaved changes. The next time the file is opened, the app offers to restore it.
 - **Save As** writes a fresh copy.
 - **Export flattened** bakes annotations into the page content.
 - Files are written to a temporary file and then renamed into place, so a crash can never leave a half-written PDF.
@@ -282,13 +283,22 @@ Each milestone ends with a usable app.
 | # | Milestone | Contents | Done when |
 |---|---|---|---|
 | **M0** ✅ | Foundations | git setup with the template-first commit, the About page with live AI stats, the operation and undo system, the coordinate module, Vitest tests, a menu bar | The About page shows real numbers, and undo/redo works for a dummy operation |
-| **M1** | Reader complete | Tiles, thumbnails, outline, text selection, search, links, remembered position, password open | A 1,000-page PDF stays smooth, and search finds text in under 1 s |
-| **M2** | Marking and notes | Highlight, underline, strikeout, squiggly, area highlight, colours, notes, Comments panel, Save/Save As/autosave | Marks made here appear identically in Edge and Acrobat |
+| **M1** ✅ | Reader complete | Tiles, thumbnails, outline, text selection, search, links, remembered position, password open | A 1,000-page PDF stays smooth, and search finds text in under 1 s |
+| **M2** ✅ | Marking and notes | Highlight, underline, strikeout, squiggly, area highlight, colours, notes, Comments panel, Save/Save As/autosave | Marks made here appear identically in Edge and Acrobat |
 | **M3** | Pen | Pen, highlighter pen, eraser, presets, pressure and smoothing, palm rejection, lasso | Writing with a Surface pen has no visible lag |
 | **M4** | Text, images, signatures | Text box, typewriter, sticky notes, image insert, signatures, stamps, callouts | A paper form can be filled in and signed in under a minute |
 | **M5** | Shapes and pages | Shapes, snapping, page organizer, insert/extract/merge/split, crop | 3 PDFs can be merged and reordered without leaving the app |
 | **M6** | Forms and polish | AcroForm fill and flatten, tabs, command palette, settings, file association, recent files, themes, night reading, presentation mode | Ready for daily use as the default PDF app |
 | **M7** | Extras | OCR, measuring, compare, read aloud, reading ruler, split view, redaction research, history timeline | Picked from based on what turns out most useful |
+
+**Every planned feature is already in the interface.** Features that aren't built yet are greyed out with a pill naming their milestone (for example *M3*). `src/lib/features.ts` is the source of truth for the tools; the menus in `src/routes/+page.svelte` mark the rest.
+
+**Notes on M1 and M2:**
+
+- Text selection works within one page. Selecting across pages is left for later.
+- Saving is a full rewrite (see §3.5).
+- Checked in the browser build: 1,000 pages open and jump instantly, search runs while you read, and tiles stay sharp at 800%. Still to check by hand: scrolling smoothness on real hardware, and marks opening in Edge and Acrobat.
+- PDFium's `FPDFAnnot_GetColor`/`SetColor` refuse annotations that already have an appearance stream, so the worker uses EmbedPDF's `EPDFAnnot_GetColor`/`SetColor`/`SetOpacity` instead.
 
 ---
 

@@ -1,79 +1,193 @@
 <script lang="ts">
   // App shell. Layout: CaretFlow's title bar, menus, status bar and themes, around an
-  // Acrobat-style workspace (tool rail, grey canvas, floating page controls, side panels).
-  import { onMount } from 'svelte';
-  import Viewer from '$lib/Viewer.svelte';
+  // Acrobat-style workspace (tool rail, options bar, grey canvas, floating page
+  // controls, side panels). Every planned feature appears in the UI; ones that haven't
+  // shipped carry their milestone ("M5") and are disabled.
+  import { onMount, tick } from 'svelte';
+  import Viewer from '$lib/viewer/Viewer.svelte';
+  import type { OverlayActions } from '$lib/viewer/PageOverlay.svelte';
   import About from '$lib/about/About.svelte';
-  import TitleBar, { type MenuDef } from '$lib/ui/TitleBar.svelte';
-  import ToolRail, { TOOL_GROUPS, type ToolId } from '$lib/ui/ToolRail.svelte';
-  import SidePanel, { type PanelId } from '$lib/ui/SidePanel.svelte';
+  import TitleBar, { type MenuDef, type MenuItem } from '$lib/ui/TitleBar.svelte';
+  import ToolRail from '$lib/ui/ToolRail.svelte';
+  import OptionsBar from '$lib/ui/OptionsBar.svelte';
+  import SidePanel, { PANELS, type PanelId } from '$lib/ui/SidePanel.svelte';
   import Thumbnails from '$lib/ui/Thumbnails.svelte';
+  import OutlinePanel from '$lib/ui/OutlinePanel.svelte';
+  import SearchPanel from '$lib/ui/SearchPanel.svelte';
+  import CommentsPanel from '$lib/ui/CommentsPanel.svelte';
   import PageControls from '$lib/ui/PageControls.svelte';
   import StatusBar from '$lib/ui/StatusBar.svelte';
+  import Dialog, { type DialogSpec } from '$lib/ui/Dialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import { THEMES, applyTheme, isDarkTheme, savedTheme, type ThemeChoice } from '$lib/ui/theme';
-  import { PdfEngine } from '$lib/pdf/engine';
-  import type { PageSize } from '$lib/pdf/protocol';
-  import { isTauri, pickPdf, readPdf, savePdfAs, onFileDrop, setWindowTitle } from '$lib/files';
+  import { CATEGORIES, type Milestone } from '$lib/features';
+  import { tools, SWATCHES } from '$lib/tools.svelte';
+  import { DocState } from '$lib/doc.svelte';
+  import { CancelledError, PasswordError, PdfEngine } from '$lib/pdf/engine';
+  import type { AnnotInfo, EditOp, PageSize, RGB } from '$lib/pdf/protocol';
+  import { lineRects, quadsFromRects } from '$lib/pdf/text';
+  import {
+    isTauri,
+    pickPdf,
+    readPdf,
+    writeFile,
+    savePdfAs,
+    saveText,
+    openExternal,
+    userName,
+    recovery,
+    recoveryKey,
+    onFileDrop,
+    onCloseRequested,
+    setWindowTitle,
+  } from '$lib/files';
   import { History, type HistoryState } from '$lib/edit/history';
 
   const engine = new PdfEngine();
-  // Edit operations arrive in M2 (annotations); until then nothing is ever applied.
-  const history = new History<never>(() => Promise.reject(new Error('No edit operations yet')));
+  const doc = new DocState(engine);
+  const history = new History<EditOp>((op) => engine.apply(op));
   let hist = $state<HistoryState>(history.state);
+  doc.edit = (label, op, mergeKey) => history.do(label, op, mergeKey).catch(report);
 
   let viewer: Viewer | undefined = $state();
-  let pages = $state.raw<PageSize[]>([]);
+  let searchFocus = $state(0);
   let fileName = $state('');
   let filePath = $state<string | null>(null);
   let page = $state(0);
   let zoom = $state(1);
+  let fitWidth = $state(true);
   let error = $state('');
+  let notice = $state('');
   let loading = $state(false);
   let dragging = $state(false);
   let aboutOpen = $state(false);
   let fileInput: HTMLInputElement;
+  let author = '';
 
-  let tool = $state<ToolId>('select');
   let spaceHand = $state(false);
   let panelOpen = $state(true);
   let panelTab = $state<PanelId>('pages');
   let theme = $state<ThemeChoice>(savedTheme());
   let dark = $state(false);
+  /** Unsaved changes that came from a recovery file rather than this session's history. */
+  let restoredDirty = $state(false);
 
-  const title = $derived(fileName ? `${hist.dirty ? '• ' : ''}${fileName} — PDF Reader` : 'PDF Reader');
+  const pages = $derived(doc.pages);
+  const hasDoc = $derived(pages.length > 0);
+  const dirty = $derived(hist.dirty || restoredDirty);
+  const title = $derived(fileName ? `${dirty ? '• ' : ''}${fileName} — PDF Reader` : 'PDF Reader');
   $effect(() => {
     setWindowTitle(title);
   });
 
-  // ---- files --------------------------------------------------------------------------
+  // ---- dialogs ------------------------------------------------------------------------
 
-  async function load(name: string, path: string | null, data: ArrayBuffer) {
+  let dialog = $state<DialogSpec | null>(null);
+  let resolveDialog: ((r: { id: string; value: string }) => void) | null = null;
+  function ask(spec: DialogSpec) {
+    dialog = spec;
+    return new Promise<{ id: string; value: string }>((r) => (resolveDialog = r));
+  }
+  function closeDialog(id: string, value: string) {
+    dialog = null;
+    resolveDialog?.({ id, value });
+    resolveDialog = null;
+  }
+
+  function report(e: unknown) {
+    if (e instanceof CancelledError) return;
+    error = String((e as Error)?.message ?? e);
+  }
+
+  function flash(msg: string) {
+    notice = msg;
+    setTimeout(() => notice === msg && (notice = ''), 2200);
+  }
+
+  // ---- opening ------------------------------------------------------------------------
+
+  const docKey = () => (filePath ? recoveryKey(filePath) : recoveryKey(`untitled:${fileName}`));
+
+  async function open(name: string, path: string | null, data: ArrayBuffer, opts: { restored?: boolean } = {}) {
     loading = true;
     error = '';
     try {
-      pages = await engine.open(data);
+      let sizes: PageSize[];
+      try {
+        sizes = await engine.open(data);
+      } catch (e) {
+        if (!(e instanceof PasswordError)) throw e;
+        sizes = await unlock(name, e.message);
+      }
+      doc.reset(sizes);
       fileName = name;
       filePath = path;
       page = 0;
       history.reset();
+      restoredDirty = !!opts.restored;
+      tools.select('select');
+      await tick();
+      const pos = loadPosition();
+      if (pos) viewer?.restore({ page: pos.page, zoom: pos.fit ? undefined : pos.zoom });
     } catch (e) {
-      error = `Couldn't open ${name}: ${(e as Error).message}`;
+      if (!(e instanceof CancelledError)) error = `Couldn't open ${name}: ${(e as Error).message}`;
     } finally {
       loading = false;
     }
   }
 
+  async function unlock(name: string, message: string): Promise<PageSize[]> {
+    let err = '';
+    for (;;) {
+      const r = await ask({
+        title: 'Password required',
+        message: `${name} is protected. ${message === 'This PDF is password-protected' ? 'Enter its password to open it.' : ''}`,
+        password: true,
+        error: err,
+        buttons: [
+          { id: 'cancel', label: 'Cancel' },
+          { id: 'ok', label: 'Open', primary: true },
+        ],
+      });
+      if (r.id !== 'ok') throw new CancelledError();
+      try {
+        return await engine.unlock(r.value);
+      } catch (e) {
+        if (!(e instanceof PasswordError)) throw e;
+        err = e.message;
+      }
+    }
+  }
+
   async function openPath(path: string) {
+    if (!(await confirmUnsaved())) return;
+    const name = path.split(/[\\/]/).pop()!;
     try {
-      await load(path.split(/[\\/]/).pop()!, path, await readPdf(path));
+      const key = recoveryKey(path);
+      const info = await recovery.info(key, path).catch(() => null);
+      if (info && (info.original_ms === null || info.saved_ms > info.original_ms)) {
+        const r = await ask({
+          title: 'Restore unsaved changes?',
+          message: `PDF Reader closed with unsaved changes to ${name} (autosaved ${new Date(info.saved_ms).toLocaleString()}).`,
+          buttons: [
+            { id: 'discard', label: 'Discard', danger: true },
+            { id: 'restore', label: 'Restore', primary: true },
+          ],
+        });
+        if (r.id === 'restore') return await open(name, path, await recovery.read(key), { restored: true });
+        if (r.id === 'discard') await recovery.clear(key);
+      }
+      await open(name, path, await readPdf(path));
     } catch (e) {
       report(e);
     }
   }
 
   async function openDialog() {
-    if (!isTauri) return fileInput.click();
+    if (!isTauri) {
+      if (await confirmUnsaved()) fileInput.click();
+      return;
+    }
     const path = await pickPdf();
     if (path) await openPath(path);
   }
@@ -82,28 +196,239 @@
     const input = e.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     input.value = '';
-    if (file) await load(file.name, null, await file.arrayBuffer());
+    if (file) await open(file.name, null, await file.arrayBuffer());
   }
 
-  async function saveAs() {
-    if (!pages.length) return;
+  // ---- saving -----------------------------------------------------------------------------
+
+  let saving = false;
+  async function save(): Promise<boolean> {
+    if (!hasDoc || saving) return false;
+    if (!isTauri || !filePath) return saveAs();
+    saving = true;
     try {
-      const path = await savePdfAs(await engine.save(), fileName, filePath);
-      if (path) {
-        filePath = path;
-        fileName = path.split(/[\\/]/).pop()!;
-        history.markSaved();
-      }
+      await history.idle();
+      await writeFile(filePath, await engine.save());
+      afterSave();
+      flash('Saved');
+      return true;
     } catch (e) {
-      error = `Save failed: ${(e as Error).message ?? e}`;
+      report(e);
+      return false;
+    } finally {
+      saving = false;
     }
   }
 
-  function report(e: unknown) {
-    error = String((e as Error)?.message ?? e);
+  async function saveAs(): Promise<boolean> {
+    if (!hasDoc) return false;
+    try {
+      await history.idle();
+      const oldKey = docKey();
+      const path = await savePdfAs(await engine.save(), fileName, filePath);
+      if (path === null) return false;
+      await recovery.clear(oldKey);
+      if (path) {
+        filePath = path;
+        fileName = path.split(/[\\/]/).pop()!;
+      }
+      afterSave();
+      return true;
+    } catch (e) {
+      report(e);
+      return false;
+    }
   }
 
-  // ---- commands (menus and shortcuts share these ids) ---------------------------------------
+  function afterSave() {
+    history.markSaved();
+    restoredDirty = false;
+    recovery.clear(docKey());
+  }
+
+  /** Before closing or replacing the document. Resolves true when it's fine to go on. */
+  async function confirmUnsaved(): Promise<boolean> {
+    if (!dirty) return true;
+    const r = await ask({
+      title: 'Save your changes?',
+      message: `${fileName} has changes that haven't been saved.`,
+      buttons: [
+        { id: 'discard', label: "Don't save", danger: true },
+        { id: 'cancel', label: 'Cancel' },
+        { id: 'save', label: 'Save', primary: true },
+      ],
+    });
+    if (r.id === 'save') return save();
+    if (r.id === 'discard') {
+      await recovery.clear(docKey());
+      history.reset();
+      restoredDirty = false;
+      return true;
+    }
+    return false;
+  }
+
+  // Autosave a recovery copy every 30 s while there are unsaved changes.
+  let changeCount = 0;
+  let autosavedAt = 0;
+  async function autosave() {
+    if (!isTauri || !dirty || !hasDoc || changeCount === autosavedAt) return;
+    const count = changeCount;
+    try {
+      await recovery.write(docKey(), await engine.save());
+      autosavedAt = count;
+    } catch (e) {
+      console.warn('Autosave failed', e);
+    }
+  }
+
+  // ---- remembered position ------------------------------------------------------------------
+
+  const POS_KEY = 'pdfreader.positions';
+  const posKey = () => filePath ?? `${fileName}:${pages.length}`;
+  function loadPosition(): { page: number; zoom: number; fit: boolean } | null {
+    try {
+      return JSON.parse(localStorage.getItem(POS_KEY) ?? '{}')[posKey()] ?? null;
+    } catch {
+      return null;
+    }
+  }
+  let posTimer: ReturnType<typeof setTimeout> | undefined;
+  function savePosition() {
+    clearTimeout(posTimer);
+    posTimer = setTimeout(() => {
+      if (!hasDoc) return;
+      let all: Record<string, { page: number; zoom: number; fit: boolean; t: number }> = {};
+      try {
+        all = JSON.parse(localStorage.getItem(POS_KEY) ?? '{}');
+      } catch {}
+      all[posKey()] = { page, zoom, fit: fitWidth, t: Date.now() };
+      // Keep the 300 most recent.
+      const keep = Object.entries(all).sort((a, b) => b[1].t - a[1].t).slice(0, 300);
+      localStorage.setItem(POS_KEY, JSON.stringify(Object.fromEntries(keep)));
+    }, 400);
+  }
+
+  // ---- editing ------------------------------------------------------------------------------
+
+  const MARK_LABEL = { highlight: 'Highlight', underline: 'Underline', strikeout: 'Strikeout', squiggly: 'Squiggly' };
+
+  const actions: OverlayActions = {
+    markup(p, subtype, rects, opts = {}) {
+      if (!rects.length) return;
+      const id = crypto.randomUUID();
+      const color = opts.color ?? tools.color(subtype);
+      doc
+        .edit(MARK_LABEL[subtype], {
+          type: 'addAnnot',
+          annot: { id, page: p, subtype, quads: quadsFromRects(rects), color, opacity: 1, contents: '', author },
+        })
+        .then(() => {
+          if (!opts.openNote) return;
+          doc.focusNote = true;
+          doc.selectedAnnot = { page: p, id };
+        });
+    },
+    async followLink(link) {
+      if (link.page !== undefined) return viewer?.goToPoint(link.page, link.y);
+      if (!link.uri) return;
+      const r = await ask({
+        title: 'Open this link?',
+        message: 'It will open in your web browser.',
+        detail: link.uri,
+        buttons: [
+          { id: 'cancel', label: 'Cancel' },
+          { id: 'open', label: 'Open link', primary: true },
+        ],
+      });
+      if (r.id === 'open') openExternal(link.uri).catch(report);
+    },
+    copy(text) {
+      if (!text) return;
+      navigator.clipboard.writeText(text).then(() => flash('Copied'), report);
+      doc.selection = null;
+    },
+  };
+
+  function deleteSelectedAnnot() {
+    const s = doc.selectedAnnot;
+    const a = s && doc.findAnnot(s.page, s.id);
+    if (!a?.editable) return;
+    doc.selectedAnnot = null;
+    doc.edit(`Delete ${a.subtype}`, { type: 'removeAnnot', page: a.page, id: a.id });
+  }
+
+  // ---- search and navigation ------------------------------------------------------------------
+
+  async function revealMatch(i: number) {
+    const m = doc.search.matches[i];
+    if (!m) return;
+    viewer?.goToPage(m.page);
+    const data = await doc.loadPage(m.page);
+    const rects = lineRects(data, m.start, m.start + m.length);
+    if (rects.length) viewer?.revealRect(m.page, rects[0]);
+  }
+
+  function stepSearch(dir: 1 | -1) {
+    const n = doc.search.matches.length;
+    if (!n) return openPanel('search');
+    doc.search.current = (doc.search.current + dir + n) % n;
+    revealMatch(doc.search.current);
+  }
+
+  async function revealAnnot(a: AnnotInfo) {
+    viewer?.goToPage(a.page);
+    await doc.loadPage(a.page);
+    viewer?.revealRect(a.page, a.rect);
+    doc.selection = null;
+    doc.selectedAnnot = { page: a.page, id: a.id };
+  }
+
+  function openPanel(id: PanelId) {
+    panelOpen = true;
+    panelTab = id;
+    if (id === 'search') searchFocus++;
+  }
+
+  // ---- export -------------------------------------------------------------------------------
+
+  function colorName(c: RGB | null) {
+    if (!c) return '';
+    let best = SWATCHES[0];
+    let bestD = Infinity;
+    for (const s of SWATCHES) {
+      const d = s.rgb.reduce((acc, v, i) => acc + (v - c[i]) ** 2, 0);
+      if (d < bestD) (bestD = d), (best = s);
+    }
+    return best.name.toLowerCase();
+  }
+
+  async function exportHighlights() {
+    if (!hasDoc) return;
+    try {
+      const all = (await engine.allAnnots().promise).filter((a) => a.subtype !== 'other');
+      if (!all.length) return flash('No highlights or notes to export');
+      const lines = [`# Highlights and notes: ${fileName}`, ''];
+      let lastPage = -1;
+      for (const a of all) {
+        if (a.page !== lastPage) {
+          lines.push(`## Page ${a.page + 1}`, '');
+          lastPage = a.page;
+        }
+        await doc.loadPage(a.page);
+        const quote = doc.markedText(a);
+        const label = `**${a.subtype[0].toUpperCase()}${a.subtype.slice(1)}**${a.color ? ` (${colorName(a.color)})` : ''}`;
+        lines.push(`- ${label}${quote ? `: “${quote}”` : ''}`);
+        if (a.contents) lines.push(...a.contents.split('\n').map((l) => `  > ${l}`));
+      }
+      const base = fileName.replace(/\.pdf$/i, '');
+      if (await saveText(lines.join('\n') + '\n', `${base} highlights.md`, 'md', 'Markdown')) flash('Exported');
+    } catch (e) {
+      report(e);
+    }
+  }
+
+  // ---- commands (menus and shortcuts share these ids) ------------------------------------------
 
   function setTheme(t: ThemeChoice) {
     theme = t;
@@ -113,31 +438,55 @@
 
   const commands: Record<string, () => unknown> = {
     open: openDialog,
+    save,
     save_as: saveAs,
+    export_highlights: exportHighlights,
     exit: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().close(),
     undo: () => history.undo().catch(report),
     redo: () => history.redo().catch(report),
+    copy: () => actions.copy(doc.selectedText()),
+    find: () => openPanel('search'),
+    find_next: () => stepSearch(1),
+    find_prev: () => stepSearch(-1),
+    delete_annot: deleteSelectedAnnot,
     zoom_in: () => viewer?.zoomBy(1.2),
     zoom_out: () => viewer?.zoomBy(1 / 1.2),
+    actual_size: () => viewer?.setZoom(1),
     fit_width: () => viewer?.fit(),
+    fit_page: () => viewer?.fitPage(),
     toggle_panel: () => (panelOpen = !panelOpen),
-    tool_select: () => (tool = 'select'),
-    tool_hand: () => (tool = 'hand'),
     toggle_theme: () => setTheme(dark ? 'paper' : 'ink'),
     about: () => (aboutOpen = true),
   };
   for (const t of THEMES) commands[`theme_${t.id}`] = () => setTheme(t.id);
+  for (const p of PANELS) commands[`panel_${p.id}`] = () => openPanel(p.id);
+  for (const c of CATEGORIES) for (const v of c.variants) commands[`tool_${v.id}`] = () => tools.select(v.id);
 
   function command(id: string) {
     commands[id]?.();
   }
+
+  const soon = (label: string, m: Milestone): MenuItem => ({ id: '', label, badge: m });
 
   const menus = $derived<MenuDef[]>([
     {
       label: 'File',
       items: [
         { id: 'open', label: 'Open…', kbd: 'Ctrl+O' },
-        { id: 'save_as', label: 'Save As…', kbd: 'Ctrl+Shift+S', disabled: !pages.length },
+        soon('Open Recent', 'M6'),
+        soon('New Tab', 'M6'),
+        { sep: true },
+        { id: 'save', label: 'Save', kbd: 'Ctrl+S', disabled: !hasDoc },
+        { id: 'save_as', label: 'Save As…', kbd: 'Ctrl+Shift+S', disabled: !hasDoc },
+        { sep: true },
+        { heading: 'Export' },
+        { id: 'export_highlights', label: 'Highlights and Notes to Markdown…', disabled: !hasDoc },
+        soon('Flattened PDF…', 'M6'),
+        soon('Pages as Images…', 'M6'),
+        { sep: true },
+        soon('Merge PDFs…', 'M5'),
+        soon('Password Protect…', 'M7'),
+        soon('Document Properties…', 'M6'),
         ...(isTauri ? [{ sep: true } as const, { id: 'exit', label: 'Exit' }] : []),
       ],
     },
@@ -146,62 +495,142 @@
       items: [
         { id: 'undo', label: hist.undoLabel ? `Undo ${hist.undoLabel}` : 'Undo', kbd: 'Ctrl+Z', disabled: !hist.canUndo },
         { id: 'redo', label: hist.redoLabel ? `Redo ${hist.redoLabel}` : 'Redo', kbd: 'Ctrl+Y', disabled: !hist.canRedo },
+        soon('Edit History…', 'M7'),
+        { sep: true },
+        { id: 'copy', label: 'Copy', kbd: 'Ctrl+C', disabled: !doc.selection },
+        { id: 'delete_annot', label: 'Delete Annotation', kbd: 'Del', disabled: !doc.selectedAnnot },
+        { sep: true },
+        { id: 'find', label: 'Find…', kbd: 'Ctrl+F', disabled: !hasDoc },
+        { id: 'find_next', label: 'Find Next', kbd: 'F3', disabled: !doc.search.matches.length },
+        { id: 'find_prev', label: 'Find Previous', kbd: 'Shift+F3', disabled: !doc.search.matches.length },
+        { sep: true },
+        soon('Preferences…', 'M6'),
       ],
     },
     {
       label: 'View',
       items: [
-        { id: 'zoom_in', label: 'Zoom In', kbd: 'Ctrl+=', disabled: !pages.length },
-        { id: 'zoom_out', label: 'Zoom Out', kbd: 'Ctrl+−', disabled: !pages.length },
-        { id: 'fit_width', label: 'Fit Width', kbd: 'Ctrl+0', disabled: !pages.length },
+        { id: 'zoom_in', label: 'Zoom In', kbd: 'Ctrl+=', disabled: !hasDoc },
+        { id: 'zoom_out', label: 'Zoom Out', kbd: 'Ctrl+−', disabled: !hasDoc },
+        { id: 'actual_size', label: 'Actual Size', kbd: 'Ctrl+1', disabled: !hasDoc },
+        { id: 'fit_width', label: 'Fit Width', kbd: 'Ctrl+0', disabled: !hasDoc },
+        { id: 'fit_page', label: 'Fit Page', kbd: 'Ctrl+2', disabled: !hasDoc },
+        { sep: true },
+        { heading: 'Page layout' },
+        { id: 'layout_continuous', label: 'Continuous', checked: true },
+        soon('Single Page', 'M6'),
+        soon('Two-Page Spread', 'M6'),
+        soon('Horizontal Scrolling', 'M6'),
+        soon('Rotate View', 'M6'),
         { sep: true },
         { id: 'toggle_panel', label: 'Side Panel', kbd: 'F4', checked: panelOpen },
+        ...PANELS.map((p) => (p.comingIn ? soon(p.label, p.comingIn) : { id: `panel_${p.id}`, label: p.label, checked: panelOpen && panelTab === p.id })),
         { sep: true },
+        soon('Night Reading', 'M6'),
+        soon('Presentation Mode', 'M6'),
+        soon('Annotation Scrollbar Marks', 'M6'),
+        soon('Reading Ruler', 'M7'),
+        soon('Magnifier', 'M7'),
+        soon('Split View', 'M7'),
+        { sep: true },
+        { heading: 'Theme' },
         ...THEMES.map((t) => ({ id: `theme_${t.id}`, label: t.label, checked: theme === t.id })),
       ],
     },
     {
       label: 'Tools',
-      items: TOOL_GROUPS.flatMap((group, g) => [
-        ...(g ? [{ sep: true } as const] : []),
-        ...group.map((t) => ({
-          id: `tool_${t.id}`,
-          label: t.comingIn ? `${t.label} (${t.comingIn})` : t.label,
-          kbd: t.id === 'hand' ? 'Space' : t.key,
-          checked: tool === t.id,
-          disabled: !!t.comingIn,
-        })),
-      ]),
+      items: [
+        ...CATEGORIES.flatMap((c, i): MenuItem[] => [
+          ...(i > 1 ? [{ heading: c.label }] : []),
+          ...c.variants.map(
+            (v): MenuItem =>
+              v.comingIn
+                ? soon(v.label, v.comingIn)
+                : { id: `tool_${v.id}`, label: v.label, kbd: v.id === 'hand' ? 'Space' : v.key, checked: tools.active === v.id },
+          ),
+        ]),
+        { sep: true },
+        { heading: 'More' },
+        soon('Command Palette', 'M6'),
+        soon('Recognize Text (OCR)', 'M7'),
+        soon('Compare Two PDFs', 'M7'),
+        soon('Read Aloud', 'M7'),
+        soon('Redact', 'M7'),
+      ],
     },
-    { label: 'Help', items: [{ id: 'about', label: 'About PDF Reader' }] },
+    {
+      label: 'Document',
+      items: [
+        { heading: 'Pages' },
+        soon('Organize Pages…', 'M5'),
+        soon('Rotate Pages', 'M5'),
+        soon('Insert Pages…', 'M5'),
+        soon('Delete Pages', 'M5'),
+        soon('Duplicate Pages', 'M5'),
+        soon('Extract Pages…', 'M5'),
+        soon('Split Document…', 'M5'),
+        soon('Crop Pages', 'M5'),
+        soon('Page Numbers and Headers…', 'M7'),
+        { heading: 'Forms' },
+        soon('Fill In Form', 'M6'),
+        soon('Flatten Form and Annotations', 'M6'),
+        soon('Create Form Fields', 'M7'),
+        { heading: 'Structure' },
+        soon('Edit Bookmarks', 'M6'),
+        soon('Annotation Layers', 'M6'),
+      ],
+    },
+    {
+      label: 'Help',
+      items: [soon('Keyboard Shortcuts', 'M6'), soon('Set as Default PDF App', 'M6'), { sep: true }, { id: 'about', label: 'About PDF Reader' }],
+    },
   ]);
 
-  // ---- keyboard ------------------------------------------------------------------------------
+  // ---- keyboard -------------------------------------------------------------------------------
 
   function isTextField(t: EventTarget | null) {
     return t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
   }
 
+  const TOOL_KEYS = Object.fromEntries(
+    CATEGORIES.flatMap((c) => c.variants.filter((v) => v.key && !v.comingIn).map((v) => [v.key!.toLowerCase(), v.id])),
+  );
+
   function onKey(e: KeyboardEvent) {
-    if (e.key === 'F4') return (e.preventDefault(), command('toggle_panel'));
+    if (dialog) return;
     const typing = isTextField(e.target);
+    if (e.key === 'F4') return (e.preventDefault(), command('toggle_panel'));
+    if (e.key === 'F3') return (e.preventDefault(), command(e.shiftKey ? 'find_prev' : 'find_next'));
     if (!(e.ctrlKey || e.metaKey)) {
       if (typing || e.altKey) return;
-      if (e.key === ' ' && pages.length) {
+      if (e.key === 'Escape') {
+        doc.selection = null;
+        doc.selectedAnnot = null;
+        if (tools.active !== 'select') tools.select('select');
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && doc.selectedAnnot) {
+        e.preventDefault();
+        deleteSelectedAnnot();
+      } else if (e.key === ' ' && hasDoc) {
         e.preventDefault(); // hold Space to pan, as in Acrobat
         spaceHand = true;
-      } else if (e.key.toLowerCase() === 'v') command('tool_select');
+      } else if (!e.shiftKey && TOOL_KEYS[e.key.toLowerCase()] && hasDoc) {
+        tools.select(TOOL_KEYS[e.key.toLowerCase()]);
+      }
       return;
     }
     if (e.altKey) return;
     const k = e.key.toLowerCase();
     let id: string | undefined;
     if (k === 'o') id = 'open';
-    else if (k === 's' && e.shiftKey) id = 'save_as';
+    else if (k === 's') id = e.shiftKey ? 'save_as' : 'save';
+    else if (k === 'f') id = 'find';
     else if (k === '=' || k === '+') id = 'zoom_in';
     else if (k === '-') id = 'zoom_out';
     else if (k === '0') id = 'fit_width';
-    // Inside text fields, let the field do its own text undo.
+    else if (k === '1') id = 'actual_size';
+    else if (k === '2') id = 'fit_page';
+    // Inside text fields, keep the field's own clipboard and text undo.
+    else if (k === 'c' && !typing && doc.selection) id = 'copy';
     else if ((k === 'z' || k === 'y') && !typing) id = k === 'z' && !e.shiftKey ? 'undo' : 'redo';
     if (!id) return;
     e.preventDefault();
@@ -215,25 +644,39 @@
   onMount(() => {
     applyTheme(theme);
     dark = isDarkTheme();
-    const unsubHistory = history.subscribe((s) => (hist = s));
-    const off = onFileDrop({
-      over: (v) => (dragging = v),
-      drop: (path) => openPath(path),
+    userName().then((n) => (author = n));
+    const unsubHistory = history.subscribe((s) => {
+      hist = s;
+      changeCount++;
     });
+    const timer = setInterval(autosave, 30_000);
+    const offDrop = onFileDrop({ over: (v) => (dragging = v), drop: (path) => openPath(path) });
+    const offClose = onCloseRequested(async () => {
+      savePosition();
+      return confirmUnsaved();
+    });
+    // Browser fallback: warn before leaving with unsaved changes.
+    const beforeUnload = (e: BeforeUnloadEvent) => {
+      if (!isTauri && dirty) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', beforeUnload);
     return () => {
       unsubHistory();
-      off.then((fn) => fn());
+      clearInterval(timer);
+      offDrop.then((fn) => fn());
+      offClose.then((fn) => fn());
+      window.removeEventListener('beforeunload', beforeUnload);
       engine.destroy();
     };
   });
 
   // Browser-only fallback for drag and drop (Tauri reports drops with real paths instead).
-  function onBrowserDrop(e: DragEvent) {
+  async function onBrowserDrop(e: DragEvent) {
     if (isTauri) return;
     e.preventDefault();
     dragging = false;
     const file = e.dataTransfer?.files[0];
-    if (file) file.arrayBuffer().then((d) => load(file.name, null, d));
+    if (file && (await confirmUnsaved())) open(file.name, null, await file.arrayBuffer());
   }
 </script>
 
@@ -249,17 +692,24 @@
   <TitleBar {menus} {title} oncommand={command} />
 
   <div class="workspace">
-    <ToolRail tool={spaceHand ? 'hand' : tool} onselect={(t) => (tool = t)} />
+    <ToolRail handOverride={spaceHand} />
 
     <main class="stage">
-      {#if pages.length}
+      {#if hasDoc}
         <Viewer
           bind:this={viewer}
           {engine}
-          {pages}
-          hand={tool === 'hand' || spaceHand}
-          onstate={(s) => ((page = s.page), (zoom = s.zoom))}
+          {doc}
+          {actions}
+          hand={tools.active === 'hand' || spaceHand}
+          onstate={(s) => {
+            page = s.page;
+            zoom = s.zoom;
+            fitWidth = s.fitWidth;
+            savePosition();
+          }}
         />
+        {#if !spaceHand}<OptionsBar category={tools.category} />{/if}
         <PageControls
           {page}
           count={pages.length}
@@ -280,13 +730,22 @@
       {/if}
 
       {#if loading}<div class="toast">Opening…</div>{/if}
+      {#if notice}<div class="toast">{notice}</div>{/if}
       {#if error}<button class="toast err" onclick={() => (error = '')} title="Dismiss">{error}</button>{/if}
       {#if dragging}<div class="drop">Drop to open</div>{/if}
     </main>
 
-    <SidePanel bind:open={panelOpen} bind:tab={panelTab} hasDocument={pages.length > 0}>
-      {#snippet pagesPanel()}
-        <Thumbnails {engine} {pages} current={page} ongoto={(p) => viewer?.goToPage(p)} />
+    <SidePanel bind:open={panelOpen} bind:tab={panelTab} hasDocument={hasDoc}>
+      {#snippet content(id: PanelId)}
+        {#if id === 'pages'}
+          <Thumbnails {engine} {pages} current={page} ongoto={(p) => viewer?.goToPage(p)} />
+        {:else if id === 'outline'}
+          <OutlinePanel {engine} {pages} current={page} ongo={(p, y) => viewer?.goToPoint(p, y)} />
+        {:else if id === 'search'}
+          <SearchPanel {doc} onreveal={revealMatch} focusToken={searchFocus} />
+        {:else if id === 'comments'}
+          <CommentsPanel {doc} onreveal={revealAnnot} onexport={exportHighlights} />
+        {/if}
       {/snippet}
     </SidePanel>
   </div>
@@ -302,6 +761,7 @@
   />
 
   <About bind:open={aboutOpen} />
+  <Dialog spec={dialog} onclose={closeDialog} />
   <input bind:this={fileInput} type="file" accept="application/pdf,.pdf" hidden onchange={onPicked} />
 </div>
 

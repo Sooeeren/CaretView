@@ -8,25 +8,51 @@
   // - Two quality levels: a cheap low-res bitmap appears first (and is all we request
   //   during fast flings); the sharp one is requested once scrolling slows or stops.
   // - Zooming just stretches existing bitmaps with CSS until sharp ones arrive.
+  // - Past the per-bitmap size cap, sharp 512 px tiles of the visible area are drawn
+  //   over a capped base bitmap, so text stays crisp at high zoom.
   import { flushSync, onMount, tick } from 'svelte';
-  import { CancelledError, type PdfEngine } from './pdf/engine';
-  import { BitmapCache, type CacheEntry } from './pdf/cache';
-  import type { PageSize } from './pdf/protocol';
+  import { CancelledError, type PdfEngine } from '../pdf/engine';
+  import { BitmapCache, type CacheEntry } from '../pdf/cache';
+  import { pageRectToView, pageToView } from '../pdf/coords';
+  import type { PageSize, PdfRect } from '../pdf/protocol';
+  import type { DocState } from '../doc.svelte';
+  import PageOverlay, { type OverlayActions } from './PageOverlay.svelte';
 
   let {
     engine,
-    pages,
+    doc,
+    actions,
     hand = false,
     onstate,
   }: {
     engine: PdfEngine;
-    pages: PageSize[];
+    doc: DocState;
+    actions: OverlayActions;
     /** Drag to pan (hand tool, or Space held). */
     hand?: boolean;
-    onstate?: (s: { page: number; zoom: number }) => void;
+    onstate?: (s: { page: number; zoom: number; fitWidth: boolean }) => void;
   } = $props();
 
-  // ---- hand tool --------------------------------------------------------------------
+  const pages = $derived(doc.pages);
+
+  const PAD = 24; // space around the document, CSS px
+  const GAP = 14; // space between pages, CSS px
+  const LO_SCALE = 0.5; // device px per PDF point for preview bitmaps
+  const MAX_PIXELS = 4096 * 4096; // cap per whole-page bitmap; tiles take over above it
+  const TILE = 512; // device px
+  const MIN_ZOOM = 0.1;
+  const MAX_ZOOM = 8;
+  const FAST_SCROLL = 3000; // px/s; above this only previews are requested
+  const IDLE_MS = 90;
+
+  let scroller: HTMLDivElement;
+  let viewW = $state(0);
+  let viewH = $state(0);
+  let zoom = $state(1); // CSS px per PDF point
+  let fitWidth = $state(true);
+  let visible = $state.raw<number[]>([]);
+
+  // ---- hand tool ----------------------------------------------------------------------
   let panning = $state(false);
   function startPan(e: PointerEvent) {
     if (!hand || e.button !== 0) return;
@@ -52,21 +78,7 @@
     scroller.addEventListener('pointercancel', end);
   }
 
-  const PAD = 24; // space around the document, CSS px
-  const GAP = 14; // space between pages, CSS px
-  const LO_SCALE = 0.5; // device px per PDF point for preview bitmaps
-  const MAX_PIXELS = 4096 * 4096; // cap per bitmap; very high zoom needs tiling (TODO)
-  const MIN_ZOOM = 0.1;
-  const MAX_ZOOM = 8;
-  const FAST_SCROLL = 3000; // px/s; above this only previews are requested
-  const IDLE_MS = 90;
-
-  let scroller: HTMLDivElement;
-  let viewW = $state(0);
-  let viewH = $state(0);
-  let zoom = $state(1); // CSS px per PDF point
-  let fitWidth = $state(true);
-  let visible = $state.raw<number[]>([]);
+  // ---- layout -------------------------------------------------------------------------
 
   const layout = $derived.by(() => {
     const w: number[] = [];
@@ -97,28 +109,50 @@
 
   const lo = new BitmapCache(160 * 1024 * 1024);
   const hi = new BitmapCache(384 * 1024 * 1024);
+  const tileCache = new BitmapCache<string>(256 * 1024 * 1024);
   const canvases = new Map<number, HTMLCanvasElement>();
+  const tileCanvases = new Map<string, HTMLCanvasElement>();
   const drawn = new WeakMap<HTMLCanvasElement, ImageBitmap>();
-  // In-flight requests, keyed by page.
+  // In-flight requests.
   const loReq = new Map<number, number>();
   const hiReq = new Map<number, { reqId: number; scale: number }>();
+  const tileReq = new Map<string, number>();
+
+  interface Tile {
+    key: string;
+    page: number;
+    x: number; // device px within the full-size page
+    y: number;
+    w: number;
+    h: number;
+    fullW: number;
+    fullH: number;
+  }
+  let tiles = $state.raw<Map<number, Tile[]>>(new Map());
 
   // New document: drop everything and start at the top.
   let lastPages: PageSize[] | null = null;
   $effect(() => {
     if (pages === lastPages) return;
     lastPages = pages;
-    engine.cancel([...loReq.values(), ...[...hiReq.values()].map((r) => r.reqId)]);
-    loReq.clear();
-    hiReq.clear();
+    cancelAll();
     lo.clear();
     hi.clear();
+    tileCache.clear();
+    tiles = new Map();
     fitWidth = true;
     tick().then(() => {
       if (scroller) scroller.scrollTop = 0;
       update(false);
     });
   });
+
+  function cancelAll() {
+    engine.cancel([...loReq.values(), ...[...hiReq.values()].map((r) => r.reqId), ...tileReq.values()]);
+    loReq.clear();
+    hiReq.clear();
+    tileReq.clear();
+  }
 
   function clampZoom(z: number) {
     return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
@@ -136,11 +170,17 @@
     return a;
   }
 
+  const fullScale = () => zoom * devicePixelRatio;
+
+  function needsTiles(page: number) {
+    const s = fullScale();
+    return pages[page].width * pages[page].height * s * s > MAX_PIXELS;
+  }
+
   function targetScale(page: number) {
-    const s = zoom * devicePixelRatio;
+    const s = fullScale();
     const p = pages[page];
-    const px = p.width * p.height * s * s;
-    return px > MAX_PIXELS ? Math.sqrt(MAX_PIXELS / (p.width * p.height)) : s;
+    return needsTiles(page) ? Math.sqrt(MAX_PIXELS / (p.width * p.height)) : s;
   }
 
   function pixelSize(page: number, scale: number) {
@@ -148,7 +188,7 @@
     return [Math.max(1, Math.round(p.width * scale)), Math.max(1, Math.round(p.height * scale))];
   }
 
-  // ---- painting ---------------------------------------------------------------
+  // ---- painting ---------------------------------------------------------------------
 
   function bestEntry(page: number): CacheEntry | undefined {
     const target = targetScale(page);
@@ -159,14 +199,18 @@
     return a ?? b;
   }
 
+  function blit(canvas: HTMLCanvasElement, bitmap: ImageBitmap) {
+    if (drawn.get(canvas) === bitmap) return;
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
+    drawn.set(canvas, bitmap);
+  }
+
   function paint(page: number) {
     const canvas = canvases.get(page);
     const entry = canvas && bestEntry(page);
-    if (!canvas || !entry || drawn.get(canvas) === entry.bitmap) return;
-    canvas.width = entry.bitmap.width;
-    canvas.height = entry.bitmap.height;
-    canvas.getContext('2d')!.drawImage(entry.bitmap, 0, 0);
-    drawn.set(canvas, entry.bitmap);
+    if (canvas && entry) blit(canvas, entry.bitmap);
   }
 
   function pageCanvas(node: HTMLCanvasElement, page: number) {
@@ -179,7 +223,18 @@
     };
   }
 
-  // ---- render scheduling --------------------------------------------------------
+  function tileCanvas(node: HTMLCanvasElement, key: string) {
+    tileCanvases.set(key, node);
+    const e = tileCache.peek(key);
+    if (e) blit(node, e.bitmap);
+    return {
+      destroy() {
+        if (tileCanvases.get(key) === node) tileCanvases.delete(key);
+      },
+    };
+  }
+
+  // ---- render scheduling ---------------------------------------------------------------
 
   function requestLo(page: number, priority: number) {
     lo.touch(page);
@@ -225,6 +280,55 @@
     );
   }
 
+  function requestTile(t: Tile, priority: number) {
+    tileCache.touch(t.key);
+    if (tileCache.peek(t.key) || tileReq.has(t.key)) return;
+    const { reqId, promise } = engine.render(t.page, t.w, t.h, priority, { x: t.x, y: t.y, fullWidth: t.fullW, fullHeight: t.fullH });
+    tileReq.set(t.key, reqId);
+    promise.then(
+      (bmp) => {
+        tileReq.delete(t.key);
+        tileCache.set(t.key, bmp, 0);
+        const c = tileCanvases.get(t.key);
+        if (c) blit(c, bmp);
+      },
+      (e) => {
+        if (tileReq.get(t.key) === reqId) tileReq.delete(t.key);
+        if (!(e instanceof CancelledError)) console.error(e);
+      },
+    );
+  }
+
+  /** Tiles covering the visible part of each on-screen page that needs them. */
+  function computeTiles(first: number, last: number, top: number, h: number) {
+    const next = new Map<number, Tile[]>();
+    const s = fullScale();
+    const d = devicePixelRatio;
+    const left = scroller.scrollLeft;
+    const right = left + scroller.clientWidth;
+    for (let i = first; i <= last; i++) {
+      if (!needsTiles(i)) continue;
+      const fullW = Math.round(pages[i].width * s);
+      const fullH = Math.round(pages[i].height * s);
+      const pageLeft = (layout.spacerW - layout.w[i]) / 2;
+      const x0 = Math.max(0, left - pageLeft) * d;
+      const x1 = Math.min(layout.w[i], right - pageLeft) * d;
+      const y0 = Math.max(0, top - layout.tops[i]) * d;
+      const y1 = Math.min(layout.h[i], top + h - layout.tops[i]) * d;
+      if (x1 <= x0 || y1 <= y0) continue;
+      const list: Tile[] = [];
+      for (let ty = Math.floor(y0 / TILE); ty * TILE < Math.min(y1, fullH); ty++) {
+        for (let tx = Math.floor(x0 / TILE); tx * TILE < Math.min(x1, fullW); tx++) {
+          const x = tx * TILE;
+          const y = ty * TILE;
+          list.push({ key: `${i}:${s.toFixed(4)}:${tx}:${ty}`, page: i, x, y, w: Math.min(TILE, fullW - x), h: Math.min(TILE, fullH - y), fullW, fullH });
+        }
+      }
+      next.set(i, list);
+    }
+    return next;
+  }
+
   let lastTop = 0;
   let lastTime = 0;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -263,23 +367,46 @@
     const centre = top + h / 2;
     const dist = (i: number) => Math.abs(layout.tops[i] + layout.h[i] / 2 - centre);
     for (const i of next) requestLo(i, -1e9 + dist(i));
+    const a = pageAt(top);
+    const b = pageAt(top + h);
     if (!fast) {
-      const a = pageAt(top - h / 2);
-      const b = pageAt(top + 1.5 * h);
-      for (let i = a; i <= b; i++) requestHi(i, dist(i));
+      for (let i = pageAt(top - h / 2); i <= pageAt(top + 1.5 * h); i++) requestHi(i, dist(i));
+      // Text, links and annotations for pages on screen.
+      for (let i = a; i <= b; i++) doc.ensurePage(i);
+      const t = computeTiles(a, b, top, h);
+      tiles = t;
+      for (const list of t.values()) for (const tile of list) requestTile(tile, dist(tile.page) - 1e6);
     }
 
-    // Cancel work for pages that scrolled far away.
+    // Cancel work for pages that scrolled far away, and tiles no longer shown.
     const stale: number[] = [];
     for (const [p, id] of loReq) if (p < first || p > last) (stale.push(id), loReq.delete(p));
     for (const [p, r] of hiReq)
       if (p < first || p > last || r.scale !== targetScale(p)) (stale.push(r.reqId), hiReq.delete(p));
+    if (!fast) {
+      const wanted = new Set([...tiles.values()].flat().map((t) => t.key));
+      for (const [k, id] of tileReq) if (!wanted.has(k)) (stale.push(id), tileReq.delete(k));
+    }
     engine.cancel(stale);
 
-    onstate?.({ page: pageAt(top + h / 3), zoom });
+    onstate?.({ page: pageAt(top + h / 3), zoom, fitWidth });
   }
 
-  // ---- zoom and navigation (also used by the toolbar) ------------------------------
+  /** After an edit, re-render the changed pages (the old pixels stay until then). */
+  function invalidate(changed: number[]) {
+    for (const p of changed) {
+      lo.delete(p);
+      hi.delete(p);
+      tileCache.deleteWhere((k) => k.startsWith(`${p}:`));
+      const r = hiReq.get(p);
+      if (r) engine.cancel([r.reqId]), hiReq.delete(p);
+      const l = loReq.get(p);
+      if (l) engine.cancel([l]), loReq.delete(p);
+    }
+    update(false);
+  }
+
+  // ---- zoom and navigation (also used by the app) ---------------------------------------
 
   export function setZoom(z: number, anchorX = viewW / 2, anchorY = viewH / 2) {
     if (!pages.length) return;
@@ -311,10 +438,48 @@
     tick().then(() => update(false));
   }
 
+  /** Zoom so a whole page fits in the window. */
+  export function fitPage() {
+    if (!pages.length) return;
+    const p = pages[pageAt(scroller.scrollTop + viewH / 3)];
+    setZoom(Math.min((viewW - PAD * 2) / p.width, (viewH - PAD * 2) / p.height));
+  }
+
   export function goToPage(i: number) {
     if (!pages.length) return;
     i = Math.max(0, Math.min(pages.length - 1, i));
     scroller.scrollTop = layout.tops[i] - PAD / 2;
+  }
+
+  /** Scroll to a point on a page (PDF user-space y), e.g. a bookmark destination. */
+  export function goToPoint(i: number, y?: number) {
+    if (!pages.length || i < 0 || i >= pages.length) return;
+    const geo = doc.pageData.get(i)?.geometry;
+    let offset = 0;
+    if (y !== undefined) {
+      offset = geo
+        ? pageToView(geo, { x: geo.box.left, y }, zoom).y
+        : (pages[i].height - y) * zoom; // assume an unrotated page at the origin
+    }
+    scroller.scrollTop = layout.tops[i] + Math.max(0, offset) - PAD;
+  }
+
+  /** Bring a rectangle on a page into view (centred if it was off screen). */
+  export function revealRect(i: number, rect: PdfRect) {
+    const geo = doc.pageData.get(i)?.geometry;
+    if (!geo) return goToPage(i);
+    const r = pageRectToView(geo, rect, zoom);
+    const top = layout.tops[i] + r.y;
+    const left = (layout.spacerW - layout.w[i]) / 2 + r.x;
+    if (top < scroller.scrollTop + 40 || top + r.height > scroller.scrollTop + viewH - 40)
+      scroller.scrollTop = top - viewH / 2 + r.height / 2;
+    if (left < scroller.scrollLeft || left + r.width > scroller.scrollLeft + viewW)
+      scroller.scrollLeft = left - viewW / 2 + r.width / 2;
+  }
+
+  export function restore(state: { page: number; zoom?: number }) {
+    if (state.zoom) setZoom(state.zoom);
+    tick().then(() => goToPage(state.page));
   }
 
   onMount(() => {
@@ -327,12 +492,16 @@
       setZoom(zoom * Math.exp(-delta * 0.0015), e.clientX - r.left, e.clientY - r.top);
     };
     scroller.addEventListener('wheel', onWheel, { passive: false });
+    const offChange = engine.onChange(invalidate);
     return () => {
       scroller.removeEventListener('wheel', onWheel);
+      offChange();
       cancelAnimationFrame(frame);
       clearTimeout(idleTimer);
+      cancelAll();
       lo.clear();
       hi.clear();
+      tileCache.clear();
     };
   });
 
@@ -366,6 +535,17 @@
         style:height="{layout.h[i]}px"
       >
         <canvas use:pageCanvas={i}></canvas>
+        {#each tiles.get(i) ?? [] as t (t.key)}
+          <canvas
+            class="tile"
+            use:tileCanvas={t.key}
+            style:left="{t.x / devicePixelRatio}px"
+            style:top="{t.y / devicePixelRatio}px"
+            style:width="{t.w / devicePixelRatio}px"
+            style:height="{t.h / devicePixelRatio}px"
+          ></canvas>
+        {/each}
+        <PageOverlay {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} {actions} />
       </div>
     {/each}
   </div>
@@ -393,11 +573,20 @@
     position: absolute;
     background: #fff;
     box-shadow: var(--page-shadow);
-    contain: strict;
+    /* Layout containment only: popovers may overflow the page edge. */
+    contain: layout;
+  }
+  /* A page showing a popover or toolbar sits above its neighbours. */
+  .page:has(:global(.pop), :global(.seltools)) {
+    z-index: 2;
   }
   canvas {
     display: block;
     width: 100%;
     height: 100%;
+  }
+  canvas.tile {
+    position: absolute;
+    pointer-events: none;
   }
 </style>

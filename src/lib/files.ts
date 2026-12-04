@@ -15,22 +15,31 @@ export async function readPdf(path: string): Promise<ArrayBuffer> {
   return invoke<ArrayBuffer>('read_file', { path });
 }
 
-export async function savePdfAs(data: ArrayBuffer, name: string, currentPath: string | null) {
+/** Returns the path written to, '' for a browser download, or null if cancelled. */
+export async function savePdfAs(data: ArrayBuffer, name: string, currentPath: string | null): Promise<string | null> {
   if (!isTauri) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([data], { type: 'application/pdf' }));
     a.download = name || 'document.pdf';
     a.click();
     URL.revokeObjectURL(a.href);
-    return;
+    return '';
   }
   const { save } = await import('@tauri-apps/plugin-dialog');
   const path = await save({
     defaultPath: currentPath ?? name,
     filters: [{ name: 'PDF', extensions: ['pdf'] }],
   });
-  if (!path) return;
+  if (!path) return null;
   await invoke('write_file', new Uint8Array(data), { headers: { 'x-path': encodeURIComponent(path) } });
+  return path;
+}
+
+/** Native menu bar clicks. Returns an unsubscribe function. */
+export async function onMenu(handler: (id: string) => void): Promise<() => void> {
+  if (!isTauri) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<string>('menu', (e) => handler(e.payload));
 }
 
 export async function setWindowTitle(title: string) {

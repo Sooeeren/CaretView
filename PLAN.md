@@ -256,12 +256,13 @@ Opened from **Help → About** in the menu or from the command palette. It shows
 
 The numbers are measured from version control. Nobody types them in.
 
-1. **Put the project in git.** The first commit is the untouched `create-tauri-app` template, credited to a "template" author, so template code isn't counted as AI-written. Every commit Claude makes ends with the `Co-Authored-By: Claude …` line.
-2. **A script runs before every build.** `scripts/ai-stats.mjs` runs `git blame --line-porcelain` on every source file. A line counts as **AI** if the commit that last changed it carries the Claude trailer, and as **human** otherwise. The script writes `src/lib/about/stats.json`, which the About page reads.
-3. **Only hand-written source is counted.** Lockfiles, generated files, icons, the PDFium `.wasm` binary, `node_modules` and `target/` are excluded. Code and docs are reported separately.
-4. **Limitation:** blame credits the last person or AI to touch a line. If you edit a line Claude wrote, it becomes yours. That is intended.
+1. **Every AI is listed.** `ai-authors.json` lists every AI that has contributed and the exact `Co-Authored-By` trailer each one uses. [AGENTS.md](AGENTS.md) requires every AI agent to commit with itself as co-author, push to GitHub, and add itself to that list before its first commit.
+2. **Put the project in git.** The first commit is the untouched `create-tauri-app` template, credited to a "template" author, so template code isn't counted as AI-written. Every commit Claude makes ends with the `Co-Authored-By: Claude …` line.
+3. **A script runs before every build.** `scripts/ai-stats.ts` runs `git blame --line-porcelain` on every source file. A line counts as **AI** if the commit that last changed it carries the Claude trailer, and as **human** otherwise. The script writes `src/lib/about/stats.json`, which the About page reads.
+4. **Only hand-written source is counted.** Lockfiles, generated files, icons, the PDFium `.wasm` binary, `node_modules` and `target/` are excluded. Code and docs are reported separately.
+5. **Limitation:** blame credits the last person or AI to touch a line. If you edit a line Claude wrote, it becomes yours. That is intended.
 
-For scale: the current viewer is about **1,200 lines, all written by Claude**. That includes about 1,140 lines of code across Svelte, TypeScript and Rust, plus the README and the test-PDF script.
+The About page always shows the current numbers. At the end of M0, Claude had written about 92% of the counted lines and the starter template the rest.
 
 Licence notices come from `license-checker` (npm) and `cargo-about` (Rust) at build time and are bundled into the About page.
 
@@ -273,7 +274,7 @@ Each milestone ends with a usable app.
 
 | # | Milestone | Contents | Done when |
 |---|---|---|---|
-| **M0** | Foundations | git setup with the template-first commit, the About page with live AI stats, the operation and undo system, the coordinate module, Vitest tests, a menu bar | The About page shows real numbers, and undo/redo works for a dummy operation |
+| **M0** ✅ | Foundations | git setup with the template-first commit, the About page with live AI stats, the operation and undo system, the coordinate module, Vitest tests, a menu bar | The About page shows real numbers, and undo/redo works for a dummy operation |
 | **M1** | Reader complete | Tiles, thumbnails, outline, text selection, search, links, remembered position, password open | A 1,000-page PDF stays smooth, and search finds text in under 1 s |
 | **M2** | Marking and notes | Highlight, underline, strikeout, squiggly, area highlight, colours, notes, Comments panel, Save/Save As/autosave | Marks made here appear identically in Edge and Acrobat |
 | **M3** | Pen | Pen, highlighter pen, eraser, presets, pressure and smoothing, palm rejection, lasso | Writing with a Surface pen has no visible lag |

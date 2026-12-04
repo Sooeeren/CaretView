@@ -4,9 +4,13 @@
   import About from '$lib/about/About.svelte';
   import { PdfEngine } from '$lib/pdf/engine';
   import type { PageSize } from '$lib/pdf/protocol';
-  import { isTauri, pickPdf, readPdf, savePdfAs, onFileDrop, setWindowTitle } from '$lib/files';
+  import { isTauri, pickPdf, readPdf, savePdfAs, onFileDrop, onMenu, setWindowTitle } from '$lib/files';
+  import { History, type HistoryState } from '$lib/edit/history';
 
   const engine = new PdfEngine();
+  // Edit operations arrive in M2 (annotations); until then nothing is ever applied.
+  const history = new History<never>(() => Promise.reject(new Error('No edit operations yet')));
+  let hist = $state<HistoryState>(history.state);
   let viewer: Viewer | undefined = $state();
   let pages = $state.raw<PageSize[]>([]);
   let fileName = $state('');
@@ -24,6 +28,11 @@
     pageInput = String(page + 1);
   });
 
+  // Window title: file name, with a dot while there are unsaved changes.
+  $effect(() => {
+    setWindowTitle(fileName ? `${hist.dirty ? '• ' : ''}${fileName} — PDF Reader` : 'PDF Reader');
+  });
+
   async function load(name: string, path: string | null, data: ArrayBuffer) {
     loading = true;
     error = '';
@@ -31,7 +40,7 @@
       pages = await engine.open(data);
       fileName = name;
       filePath = path;
-      setWindowTitle(`${name} — PDF Reader`);
+      history.reset();
     } catch (e) {
       error = `Could not open ${name}: ${(e as Error).message}`;
     } finally {
@@ -61,7 +70,12 @@
   async function saveAs() {
     if (!pages.length) return;
     try {
-      await savePdfAs(await engine.save(), fileName, filePath);
+      const path = await savePdfAs(await engine.save(), fileName, filePath);
+      if (path) {
+        filePath = path;
+        fileName = path.split(/[\\/]/).pop()!;
+        history.markSaved();
+      }
     } catch (e) {
       error = `Save failed: ${(e as Error).message ?? e}`;
     }
@@ -73,23 +87,52 @@
     if (!Number.isNaN(n)) viewer?.goToPage(n - 1);
   }
 
+  function report(e: unknown) {
+    error = String((e as Error)?.message ?? e);
+  }
+
+  // Every command, by the id the native menu uses. Keyboard shortcuts map onto these too.
+  const commands: Record<string, () => unknown> = {
+    open: openDialog,
+    save_as: saveAs,
+    undo: () => history.undo().catch(report),
+    redo: () => history.redo().catch(report),
+    zoom_in: () => viewer?.zoomBy(1.2),
+    zoom_out: () => viewer?.zoomBy(1 / 1.2),
+    fit_width: () => viewer?.fit(),
+    about: () => (aboutOpen = true),
+  };
+
+  function isTextField(t: EventTarget | null) {
+    return t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+  }
+
   function onKey(e: KeyboardEvent) {
-    const mod = e.ctrlKey || e.metaKey;
-    if (!mod) return;
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'o') (e.preventDefault(), openDialog());
-    else if (k === 's' && e.shiftKey) (e.preventDefault(), saveAs());
-    else if (k === '=' || k === '+') (e.preventDefault(), viewer?.zoomBy(1.2));
-    else if (k === '-') (e.preventDefault(), viewer?.zoomBy(1 / 1.2));
-    else if (k === '0') (e.preventDefault(), viewer?.fit());
+    let id: string | undefined;
+    if (k === 'o') id = 'open';
+    else if (k === 's' && e.shiftKey) id = 'save_as';
+    else if (k === '=' || k === '+') id = 'zoom_in';
+    else if (k === '-') id = 'zoom_out';
+    else if (k === '0') id = 'fit_width';
+    // Inside text fields, let the field do its own text undo.
+    else if ((k === 'z' || k === 'y') && !isTextField(e.target)) id = k === 'z' && !e.shiftKey ? 'undo' : 'redo';
+    if (!id) return;
+    e.preventDefault();
+    commands[id]();
   }
 
   onMount(() => {
+    const unsubHistory = history.subscribe((s) => (hist = s));
+    const offMenu = onMenu((id) => commands[id]?.());
     const off = onFileDrop({
       over: (v) => (dragging = v),
       drop: (path) => openPath(path),
     });
     return () => {
+      unsubHistory();
+      offMenu.then((fn) => fn());
       off.then((fn) => fn());
       engine.destroy();
     };

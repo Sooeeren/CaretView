@@ -11,7 +11,11 @@ npm install
 npm run tauri dev      # desktop app
 npm run dev            # browser only, at http://localhost:1420 (uses a file input instead of native dialogs)
 npm run tauri build    # installer in src-tauri/target/release/bundle
+npm test               # unit tests (Vitest)
+npm run check          # type-check
 ```
+
+AI agents: read [AGENTS.md](AGENTS.md) first. [PLAN.md](PLAN.md) has the full feature plan and milestones.
 
 ## How smooth scrolling works
 
@@ -31,7 +35,7 @@ npm run tauri build    # installer in src-tauri/target/release/bundle
 
 ## Shortcuts
 
-Ctrl+O open · Ctrl+Shift+S save a copy · Ctrl+= / Ctrl+− zoom · Ctrl+0 fit width · Ctrl+wheel zoom at the cursor
+Ctrl+O open · Ctrl+Shift+S save a copy · Ctrl+Z / Ctrl+Y undo/redo · Ctrl+= / Ctrl+− zoom · Ctrl+0 fit width · Ctrl+wheel zoom at the cursor
 
 ## Roadmap
 

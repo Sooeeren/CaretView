@@ -57,7 +57,7 @@ The About page lists every AI that has written code in this project, with how ma
 
 ### How the line counts are produced
 
-- `scripts/ai-stats.mjs` runs `git blame` on the files committed at `HEAD` and writes `src/lib/about/stats.json`.
+- `scripts/ai-stats.ts` runs `git blame` on the files committed at `HEAD` and writes `src/lib/about/stats.json`.
 - The script runs automatically before `dev`, `build`, `check` and `test`.
 - A line belongs to whoever last changed it:
   - **AI:** the commit's `Co-Authored-By` trailer matches an entry in `ai-authors.json`.

@@ -12,9 +12,9 @@
   "app": {
     "windows": [
       {
-        "title": "pdf-reader",
-        "width": 800,
-        "height": 600
+        "title": "PDF Reader",
+        "width": 1200,
+        "height": 900
       }
     ],
     "security": {

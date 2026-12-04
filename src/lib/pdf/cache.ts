@@ -1,0 +1,57 @@
+// LRU cache of rendered page bitmaps, bounded by memory rather than entry count.
+
+export interface CacheEntry {
+  bitmap: ImageBitmap;
+  /** Device pixels per PDF point the bitmap was rendered at. */
+  scale: number;
+}
+
+export class BitmapCache {
+  private map = new Map<number, CacheEntry>();
+  private bytes = 0;
+
+  constructor(private limitBytes: number) {}
+
+  /** Look up without changing LRU order. */
+  peek(page: number) {
+    return this.map.get(page);
+  }
+
+  /** Mark as recently used. */
+  touch(page: number) {
+    const e = this.map.get(page);
+    if (e) {
+      this.map.delete(page);
+      this.map.set(page, e);
+    }
+  }
+
+  set(page: number, bitmap: ImageBitmap, scale: number) {
+    this.delete(page);
+    this.map.set(page, { bitmap, scale });
+    this.bytes += size(bitmap);
+    // Evict least recently used, but always keep the entry just added.
+    for (const [key, e] of this.map) {
+      if (this.bytes <= this.limitBytes || key === page) break;
+      this.map.delete(key);
+      this.bytes -= size(e.bitmap);
+      e.bitmap.close();
+    }
+  }
+
+  delete(page: number) {
+    const e = this.map.get(page);
+    if (!e) return;
+    this.map.delete(page);
+    this.bytes -= size(e.bitmap);
+    e.bitmap.close();
+  }
+
+  clear() {
+    for (const e of this.map.values()) e.bitmap.close();
+    this.map.clear();
+    this.bytes = 0;
+  }
+}
+
+const size = (b: ImageBitmap) => b.width * b.height * 4;

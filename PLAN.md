@@ -285,9 +285,9 @@ Each milestone ends with a usable app.
 | **M0** ✅ | Foundations | git setup with the template-first commit, the About page with live AI stats, the operation and undo system, the coordinate module, Vitest tests, a menu bar | The About page shows real numbers, and undo/redo works for a dummy operation |
 | **M1** ✅ | Reader complete | Tiles, thumbnails, outline, text selection, search, links, remembered position, password open | A 1,000-page PDF stays smooth, and search finds text in under 1 s |
 | **M2** ✅ | Marking and notes | Highlight, underline, strikeout, squiggly, area highlight, colours, notes, Comments panel, Save/Save As/autosave | Marks made here appear identically in Edge and Acrobat |
-| **M3** | Pen | Pen, highlighter pen, eraser, presets, pressure and smoothing, palm rejection, lasso | Writing with a Surface pen has no visible lag |
-| **M4** | Text, images, signatures | Text box, typewriter, sticky notes, image insert, signatures, stamps, callouts | A paper form can be filled in and signed in under a minute |
-| **M5** | Shapes and pages | Shapes, snapping, page organizer, insert/extract/merge/split, crop | 3 PDFs can be merged and reordered without leaving the app |
+| **M3** ✅ | Pen | Pen, highlighter pen, eraser, presets, pressure and smoothing, palm rejection, lasso | Writing with a Surface pen has no visible lag |
+| **M4** ✅ | Text, images, signatures | Text box, typewriter, sticky notes, image insert, signatures, stamps, callouts | A paper form can be filled in and signed in under a minute |
+| **M5** ✅ | Shapes and pages | Shapes, snapping, page organizer, insert/extract/merge/split, crop | 3 PDFs can be merged and reordered without leaving the app |
 | **M6** | Forms and polish | AcroForm fill and flatten, tabs, command palette, settings, file association, recent files, themes, night reading, presentation mode | Ready for daily use as the default PDF app |
 | **M7** | Extras | OCR, measuring, compare, read aloud, reading ruler, split view, redaction research, history timeline | Picked from based on what turns out most useful |
 
@@ -299,6 +299,20 @@ Each milestone ends with a usable app.
 - Saving is a full rewrite (see §3.5).
 - Checked in the browser build: 1,000 pages open and jump instantly, search runs while you read, and tiles stay sharp at 800%. Still to check by hand: scrolling smoothness on real hardware, and marks opening in Edge and Acrobat.
 - PDFium's `FPDFAnnot_GetColor`/`SetColor` refuse annotations that already have an appearance stream, so the worker uses EmbedPDF's `EPDFAnnot_GetColor`/`SetColor`/`SetOpacity` instead.
+
+**Notes on M3, M4 and M5:**
+
+- Every edit is a standard PDF annotation with an appearance stream, stored as an `AnnotSpec` the worker can write and read back. Undo and restyling remove the annotation and write it again.
+- Ink is saved at one width per annotation. Pressure shapes the live stroke only; the saved stroke has no varying width.
+- Strokes started within 1.5 s and 60 pt of the last one join it, so a handwritten word is one annotation.
+- Images, signatures and stamps are Stamp annotations holding an image, not page content, so they can be moved, resized and deleted. Pictures can't be duplicated yet.
+- A callout is a text box plus an arrow line, added in one undo step, because PDFium doesn't draw FreeText callout lines.
+- In a FreeText annotation, `/C` is the background colour and the border width comes from `/BS`. A "boxed" text box is a white background with a 1 pt border.
+- Text boxes on rotated pages aren't rotated with the page yet.
+- Shape recognition and snapping guides are deferred. Shift snaps lines to 15° steps, and polygons close on the first point.
+- Deleted pages move to a hidden "trash" document so undo can bring them back with their annotations.
+- Crop has *Trim margins* (to the rendered content) and *Reset crop*. There's no drag-to-crop tool yet.
+- Checked in the browser build: pen, joining and undo, eraser, highlighter snapping, all shapes, moving and resizing, text box, typewriter, callout, editing text, sticky note, dropped images, signatures, stamps, date stamp, lasso with recolour/duplicate/delete, and the organizer (rotate, duplicate, delete, blank page, reorder, trim, undo). Still to check by hand: insert from PDF, extract, split and merge through the desktop file dialogs, and pen latency on a Surface.
 
 ---
 

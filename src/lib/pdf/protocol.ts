@@ -53,9 +53,66 @@ export interface SearchMatch {
 }
 
 export type MarkupSubtype = 'highlight' | 'underline' | 'strikeout' | 'squiggly';
-export type AnnotSubtype = MarkupSubtype | 'text' | 'freetext' | 'ink' | 'square' | 'circle' | 'line' | 'stamp' | 'other';
+export type ShapeSubtype = 'square' | 'circle' | 'line' | 'polygon' | 'polyline';
+export type AnnotSubtype = MarkupSubtype | ShapeSubtype | 'text' | 'freetext' | 'ink' | 'stamp' | 'other';
+export type EditableSubtype = Exclude<AnnotSubtype, 'other'>;
 
 export type RGB = [number, number, number]; // 0-255
+
+export type FontFamily = 'helvetica' | 'times' | 'courier';
+export interface FontSpec {
+  family: FontFamily;
+  size: number; // points
+  bold?: boolean;
+  italic?: boolean;
+}
+
+/** Image data for a stamp: encoded bytes as inserted, or raw pixels read back from a PDF. */
+export type StampImage =
+  | { kind: 'png' | 'jpeg'; bytes: Uint8Array }
+  | { kind: 'rgba'; pixels: Uint8Array; width: number; height: number };
+
+/**
+ * Everything needed to create an annotation, and what the worker reads back from one
+ * it understands. Coordinates are PDF user space. Which fields apply depends on the
+ * subtype; unused ones are left out.
+ */
+export interface AnnotSpec {
+  /** Stored as /NM. */
+  id: string;
+  page: number;
+  subtype: EditableSubtype;
+  /** Stroke or text colour. */
+  color: RGB;
+  opacity: number; // 0-1
+  contents: string;
+  author: string;
+  /** freetext, text (note), square, circle, stamp. Other types derive it. */
+  rect?: PdfRect;
+  /** Text markup: 8 numbers per quad (UL, UR, LL, LR). */
+  quads?: number[];
+  /** Ink: one flat [x, y, x, y, …] array per stroke. */
+  ink?: number[][];
+  /** Stroke width in points (ink, shapes, text box border). */
+  width?: number;
+  /** Interior colour of shapes, background of text boxes. */
+  fill?: RGB | null;
+  dash?: boolean;
+  /** Cloudy border (square, circle, polygon). */
+  cloud?: boolean;
+  /** line: x1, y1, x2, y2. */
+  line?: [number, number, number, number];
+  /** line: arrowheads at the start and end. */
+  arrows?: [boolean, boolean];
+  /** polygon, polyline: flat [x, y, …]. */
+  vertices?: number[];
+  font?: FontSpec;
+  align?: 0 | 1 | 2; // left, centre, right
+  /** Multiply blending, for the highlighter pen. */
+  multiply?: boolean;
+  /** stamp: the picture. Required to create one; never sent back with annotation lists. */
+  image?: StampImage;
+}
 
 export interface AnnotInfo {
   /** /NM if present, otherwise `obj:<object number>`. */
@@ -72,30 +129,49 @@ export interface AnnotInfo {
   modified: string; // PDF date string or ''
   /** Whether this app can delete and recreate it exactly (needed for undo). */
   editable: boolean;
+  /** The full description when editable (without stamp images). */
+  spec?: AnnotSpec;
 }
+
+export type PagePattern = 'blank' | 'lines' | 'grid' | 'dots';
 
 /** Document edits. Applying one returns its inverse (see src/lib/edit/history.ts). */
 export type EditOp =
-  | {
-      type: 'addAnnot';
-      annot: {
-        id: string;
-        page: number;
-        subtype: MarkupSubtype;
-        quads: number[];
-        color: RGB;
-        opacity: number;
-        contents: string;
-        author: string;
-      };
-    }
+  | { type: 'addAnnot'; annot: AnnotSpec }
   | { type: 'removeAnnot'; page: number; id: string }
   | {
       type: 'updateAnnot';
       page: number;
       id: string;
       changes: { color?: RGB; opacity?: number; contents?: string };
-    };
+    }
+  /** Replace an annotation with a new description (move, resize, restyle, edit text). */
+  | { type: 'setAnnot'; page: number; id: string; annot: AnnotSpec }
+  // ---- pages ----
+  | { type: 'rotatePages'; pages: number[]; quarterTurns: 1 | 2 | 3 }
+  /** order[i] is the current index of the page that should end up at position i. */
+  | { type: 'reorderPages'; order: number[] }
+  | { type: 'deletePages'; pages: number[] }
+  /** Put back pages kept by deletePages (`trash` ids), each at its old index. */
+  | { type: 'restorePages'; items: { trash: number; at: number }[] }
+  | { type: 'duplicatePages'; pages: number[] }
+  | { type: 'insertBlankPages'; at: number; count: number; width: number; height: number; pattern: PagePattern }
+  /** Insert pages from a document loaded with loadSource. */
+  | { type: 'insertPages'; at: number; source: number; pages: number[] }
+  /** Set (or with null, reset to the media box) each page's crop box. */
+  | { type: 'cropPages'; pages: number[]; boxes: (PdfRect | null)[] };
+
+/** Ops that change the number, order or size of pages. */
+export const PAGE_OPS = new Set<EditOp['type']>([
+  'rotatePages',
+  'reorderPages',
+  'deletePages',
+  'restorePages',
+  'duplicatePages',
+  'insertBlankPages',
+  'insertPages',
+  'cropPages',
+]);
 
 export type ToWorker =
   | { type: 'open'; reqId: number; data: ArrayBuffer }
@@ -120,7 +196,13 @@ export type ToWorker =
   | { type: 'outline'; reqId: number }
   | { type: 'search'; reqId: number; query: string; caseSensitive: boolean; limit: number }
   | { type: 'apply'; reqId: number; op: EditOp }
-  | { type: 'save'; reqId: number };
+  | { type: 'save'; reqId: number }
+  /** Load another PDF to insert pages from; replies with a source id. */
+  | { type: 'loadSource'; reqId: number; data: ArrayBuffer }
+  /** Copy pages into a new PDF and return its bytes (extract, split). */
+  | { type: 'extract'; reqId: number; pages: number[] }
+  /** The box around everything drawn on each page (for trimming margins); null if blank. */
+  | { type: 'contentBoxes'; reqId: number; pages: number[] };
 
 export type FromWorker =
   | { type: 'opened'; reqId: number; pages: PageSize[] }
@@ -130,6 +212,9 @@ export type FromWorker =
   | { type: 'outline'; reqId: number; items: OutlineItem[] }
   /** Search streams results; `done` marks the last message. */
   | { type: 'searchProgress'; reqId: number; matches: SearchMatch[]; pagesDone: number; done: boolean }
-  | { type: 'applied'; reqId: number; inverse: EditOp; pages: number[] }
+  /** `layout` is present when pages were added, removed, reordered or resized. */
+  | { type: 'applied'; reqId: number; inverse: EditOp; pages: number[]; layout?: PageSize[] }
+  | { type: 'source'; reqId: number; id: number; pages: number }
+  | { type: 'rects'; reqId: number; rects: (PdfRect | null)[] }
   | { type: 'saved'; reqId: number; data: ArrayBuffer }
   | { type: 'error'; reqId: number; message: string; code?: 'password' };

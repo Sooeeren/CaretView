@@ -1,7 +1,7 @@
 // Main-thread handle to the PDFium worker: promise-based, with cancellable requests,
 // streamed search results and a change signal after edits.
 
-import type { AnnotInfo, EditOp, FromWorker, OutlineItem, PageData, PageSize, SearchMatch, ToWorker } from './protocol';
+import type { AnnotInfo, EditOp, FromWorker, OutlineItem, PageData, PageSize, PdfRect, SearchMatch, ToWorker } from './protocol';
 import PdfiumWorker from './pdfium.worker?worker';
 
 type Pending = {
@@ -18,11 +18,14 @@ export class CancelledError extends Error {
 
 export class PasswordError extends Error {}
 
+/** Called after every edit with the pages that changed, and the new page sizes when pages were added, removed or moved. */
+export type ChangeListener = (pages: number[], layout?: PageSize[]) => void;
+
 export class PdfEngine {
   private worker = new PdfiumWorker();
   private nextId = 1;
   private pending = new Map<number, Pending>();
-  private changeListeners = new Set<(pages: number[]) => void>();
+  private changeListeners = new Set<ChangeListener>();
 
   constructor() {
     this.worker.onmessage = (ev: MessageEvent<FromWorker>) => {
@@ -46,9 +49,11 @@ export class PdfEngine {
         case 'outline': return p.resolve(msg.items);
         case 'searchProgress': return p.resolve(undefined);
         case 'applied':
-          for (const fn of this.changeListeners) fn(msg.pages);
+          for (const fn of this.changeListeners) fn(msg.pages, msg.layout);
           return p.resolve(msg.inverse);
         case 'saved': return p.resolve(msg.data);
+        case 'source': return p.resolve({ id: msg.id, pages: msg.pages });
+        case 'rects': return p.resolve(msg.rects);
         case 'error':
           return p.reject(msg.code === 'password' ? new PasswordError(msg.message) : new Error(msg.message));
       }
@@ -106,13 +111,28 @@ export class PdfEngine {
     return this.request<EditOp>((reqId) => ({ type: 'apply', reqId, op })).promise;
   }
 
-  onChange(fn: (pages: number[]) => void): () => void {
+  onChange(fn: ChangeListener): () => void {
     this.changeListeners.add(fn);
     return () => this.changeListeners.delete(fn);
   }
 
   save(): Promise<ArrayBuffer> {
     return this.request<ArrayBuffer>((reqId) => ({ type: 'save', reqId })).promise;
+  }
+
+  /** Copy pages into a new PDF (for extracting and splitting). */
+  extract(pages: number[]): Promise<ArrayBuffer> {
+    return this.request<ArrayBuffer>((reqId) => ({ type: 'extract', reqId, pages })).promise;
+  }
+
+  /** Open another PDF to insert pages from. */
+  loadSource(data: ArrayBuffer): Promise<{ id: number; pages: number }> {
+    return this.request<{ id: number; pages: number }>((reqId) => ({ type: 'loadSource', reqId, data }), [data]).promise;
+  }
+
+  /** The box around each page's visible content (null for blank pages). */
+  contentBoxes(pages: number[]): Promise<(PdfRect | null)[]> {
+    return this.request<(PdfRect | null)[]>((reqId) => ({ type: 'contentBoxes', reqId, pages })).promise;
   }
 
   cancel(reqIds: number[]) {

@@ -9,17 +9,22 @@ import { init, type WrappedPdfiumModule } from '@embedpdf/pdfium';
 import wasmUrl from '@embedpdf/pdfium/pdfium.wasm?url';
 import type {
   AnnotInfo,
+  AnnotSpec,
   AnnotSubtype,
+  EditableSubtype,
   EditOp,
+  FontFamily,
+  FontSpec,
   FromWorker,
   LinkInfo,
-  MarkupSubtype,
   OutlineItem,
+  PagePattern,
   PageData,
   PageSize,
   PdfRect,
   RGB,
   SearchMatch,
+  StampImage,
   ToWorker,
 } from './protocol';
 import type { Rotation } from './coords';
@@ -36,6 +41,8 @@ const SUBTYPE_CODES: Record<number, AnnotSubtype> = {
   4: 'line',
   5: 'square',
   6: 'circle',
+  7: 'polygon',
+  8: 'polyline',
   9: 'highlight',
   10: 'underline',
   11: 'squiggly',
@@ -43,7 +50,7 @@ const SUBTYPE_CODES: Record<number, AnnotSubtype> = {
   13: 'stamp',
   15: 'ink',
 };
-const MARKUP_CODES: Record<MarkupSubtype, number> = { highlight: 9, underline: 10, squiggly: 11, strikeout: 12 };
+const CREATE_CODES = Object.fromEntries(Object.entries(SUBTYPE_CODES).map(([code, name]) => [name, Number(code)])) as Record<EditableSubtype, number>;
 const HIDDEN_SUBTYPES = new Set([2, 16, 20]); // link, popup, form widget
 
 let lib: WrappedPdfiumModule | null = null;
@@ -130,6 +137,7 @@ function withPage<T>(index: number, fn: (page: number) => T): T {
 
 function closeDoc() {
   if (!lib) return;
+  closeExtras();
   if (doc) lib.FPDF_CloseDocument(doc);
   if (docPtr) free(docPtr);
   doc = 0;
@@ -141,6 +149,7 @@ function closeDoc() {
 
 function load(bytes: Uint8Array, password: string): PageSize[] {
   const m = M();
+  closeExtras();
   if (doc) m.FPDF_CloseDocument(doc);
   if (docPtr) free(docPtr);
   docPtr = malloc(bytes.length);
@@ -166,16 +175,7 @@ function load(bytes: Uint8Array, password: string): PageSize[] {
   }
   pendingBytes = null;
   textCache.clear();
-  const count = m.FPDF_GetPageCount(doc);
-  return scratch(8, (p) => {
-    const pages: PageSize[] = [];
-    for (let i = 0; i < count; i++) {
-      m.FPDF_GetPageSizeByIndexF(doc, i, p);
-      const [width, height] = f32(p, 2);
-      pages.push({ width, height });
-    }
-    return pages;
-  });
+  return layout();
 }
 
 // ---- rendering ---------------------------------------------------------------------------
@@ -358,10 +358,352 @@ function outline(): OutlineItem[] {
 }
 
 // ---- annotations -------------------------------------------------------------------------------
+//
+// Every annotation type this app makes is written from an AnnotSpec and read back into
+// one, so undo can recreate exactly what was removed and moves can rebuild it in place.
+
+/** EPDFAnnot_SetDefaultAppearance's standard fonts: each family in regular, bold, bold italic, italic. */
+const FONT_IDS: Record<FontFamily, number> = { courier: 0, helvetica: 4, times: 8 };
+const FONT_KEY = 'PDFReaderFont'; // a private number key: PDFium can't read most fonts back from /DA
+const BLEND_MULTIPLY = 1;
+const BORDER_SOLID = 1;
+const BORDER_DASHED = 2;
+const LINE_END_NONE = 0;
+const LINE_END_OPEN_ARROW = 4;
+const FPDF_ANNOT_FLAG_NOZOOM = 1 << 3;
+const FPDF_ANNOT_FLAG_NOROTATE = 1 << 4;
+const PAGEOBJ_IMAGE = 3;
+const BITMAP_BGR = 2;
+
+function fontId(f: FontSpec) {
+  return FONT_IDS[f.family] + (f.bold ? (f.italic ? 2 : 1) : f.italic ? 3 : 0);
+}
+
+function fontFromId(id: number, size: number): FontSpec {
+  const family: FontFamily = id >= 8 ? 'times' : id >= 4 ? 'helvetica' : 'courier';
+  const v = id - FONT_IDS[family];
+  return { family, size, bold: v === 1 || v === 2, italic: v === 2 || v === 3 };
+}
+
+/** Stamp images created this session, by annotation id, so undo restores the original bytes. */
+const imageCache = new Map<string, StampImage>();
 
 function pdfDate(d = new Date()) {
   const p = (n: number) => String(n).padStart(2, '0');
   return `D:${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+const normRect = (l: number, t: number, r: number, b: number): PdfRect => ({
+  left: Math.min(l, r),
+  bottom: Math.min(b, t),
+  right: Math.max(l, r),
+  top: Math.max(b, t),
+});
+
+function getRect(annot: number): PdfRect {
+  return scratch(16, (p) => {
+    M().FPDFAnnot_GetRect(annot, p);
+    const [l, t, r, b] = f32(p, 4);
+    return normRect(l, t, r, b);
+  });
+}
+
+function setRect(annot: number, r: PdfRect) {
+  scratch(16, (p) => {
+    f32(p, 4).set([r.left, r.top, r.right, r.bottom]); // FS_RECTF order
+    M().FPDFAnnot_SetRect(annot, p);
+  });
+}
+
+function getColor(annot: number, type: 0 | 1): RGB | null {
+  return scratch(12, (p) => (M().EPDFAnnot_GetColor(annot, type, p, p + 4, p + 8) ? ([...u32(p, 3)] as RGB) : null));
+}
+
+// Writes /C and /CA directly; FPDFAnnot_SetColor fails once an appearance exists.
+// Callers regenerate the appearance afterwards.
+function setColor(annot: number, color: RGB, opacity: number) {
+  const m = M();
+  m.EPDFAnnot_SetColor(annot, 0, color[0], color[1], color[2]);
+  m.EPDFAnnot_SetOpacity(annot, Math.round(Math.max(0, Math.min(1, opacity)) * 255));
+}
+
+function borderWidth(annot: number): number | undefined {
+  return scratch(12, (p) => (M().FPDFAnnot_GetBorder(annot, p, p + 4, p + 8) ? f32(p + 8, 1)[0] : undefined));
+}
+
+function writePoints(pts: number[], fn: (ptr: number, count: number) => void) {
+  scratch(pts.length * 4 + 4, (p) => {
+    f32(p, pts.length).set(pts);
+    fn(p, pts.length / 2);
+  });
+}
+
+function quadsBounds(q: number[]): PdfRect {
+  const xs = q.filter((_, i) => i % 2 === 0);
+  const ys = q.filter((_, i) => i % 2 === 1);
+  return { left: Math.min(...xs), bottom: Math.min(...ys), right: Math.max(...xs), top: Math.max(...ys) };
+}
+
+function pointsBounds(pts: number[], pad: number): PdfRect {
+  const b = quadsBounds(pts);
+  return { left: b.left - pad, bottom: b.bottom - pad, right: b.right + pad, top: b.top + pad };
+}
+
+/** Put a picture into a stamp annotation, scaled to fill its rect. */
+function appendImage(page: number, annot: number, img: StampImage, r: PdfRect) {
+  const m = M();
+  const obj = m.FPDFPageObj_NewImageObj(doc);
+  if (!obj) throw new Error("Couldn't create the image");
+  const ok = scratch(4, (pages) => {
+    u32(pages, 1)[0] = page;
+    if (img.kind === 'rgba') {
+      const { width: w, height: h } = img;
+      const bmp = m.FPDFBitmap_Create(w, h, 1);
+      try {
+        // PDFium bitmaps are BGRA.
+        const ptr = m.FPDFBitmap_GetBuffer(bmp);
+        const stride = m.FPDFBitmap_GetStride(bmp);
+        const dst = heap();
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const s = (y * w + x) * 4;
+            const d = ptr + y * stride + x * 4;
+            dst[d] = img.pixels[s + 2];
+            dst[d + 1] = img.pixels[s + 1];
+            dst[d + 2] = img.pixels[s];
+            dst[d + 3] = img.pixels[s + 3];
+          }
+        }
+        return m.FPDFImageObj_SetBitmap(pages, 1, obj, bmp);
+      } finally {
+        m.FPDFBitmap_Destroy(bmp);
+      }
+    }
+    return scratch(img.bytes.length, (buf) => {
+      heap().set(img.bytes, buf);
+      return img.kind === 'png'
+        ? m.EPDFImageObj_SetPng(pages, 1, obj, buf, img.bytes.length)
+        : m.EPDFImageObj_SetJpeg(pages, 1, obj, buf, img.bytes.length);
+    });
+  });
+  if (!ok) {
+    m.FPDFPageObj_Destroy(obj);
+    throw new Error("That image couldn't be read");
+  }
+  m.FPDFImageObj_SetMatrix(obj, r.right - r.left, 0, 0, r.top - r.bottom, r.left, r.bottom);
+  if (!m.FPDFAnnot_AppendObject(annot, obj)) throw new Error("Couldn't add the image");
+}
+
+/** Read a stamp's picture back as pixels, at its own resolution (capped). */
+function extractImage(annot: number, page: number): StampImage | null {
+  const m = M();
+  if (m.FPDFAnnot_GetObjectCount(annot) !== 1) return null;
+  const obj = m.FPDFAnnot_GetObject(annot, 0);
+  if (!obj || m.FPDFPageObj_GetType(obj) !== PAGEOBJ_IMAGE) return null;
+  const [pw, ph] = scratch(8, (p) => (m.FPDFImageObj_GetImagePixelSize(obj, p, p + 4) ? [...u32(p, 2)] : [0, 0]));
+  if (!pw || !ph) return null;
+  const k = Math.min(1, Math.sqrt((4096 * 4096) / (pw * ph)));
+  const w = Math.max(1, Math.round(pw * k));
+  const h = Math.max(1, Math.round(ph * k));
+  // Rendering at a 1:1 matrix gives the full-resolution pixels, alpha included.
+  m.FPDFImageObj_SetMatrix(obj, w, 0, 0, h, 0, 0);
+  const bmp = m.FPDFImageObj_GetRenderedBitmap(doc, page, obj);
+  if (!bmp) return null;
+  try {
+    const bw = m.FPDFBitmap_GetWidth(bmp);
+    const bh = m.FPDFBitmap_GetHeight(bmp);
+    const stride = m.FPDFBitmap_GetStride(bmp);
+    const bpp = m.FPDFBitmap_GetFormat(bmp) === BITMAP_BGR ? 3 : 4;
+    const ptr = m.FPDFBitmap_GetBuffer(bmp);
+    const src = heap();
+    const pixels = new Uint8Array(bw * bh * 4);
+    for (let y = 0; y < bh; y++) {
+      for (let x = 0; x < bw; x++) {
+        const s = ptr + y * stride + x * bpp;
+        const d = (y * bw + x) * 4;
+        pixels[d] = src[s + 2];
+        pixels[d + 1] = src[s + 1];
+        pixels[d + 2] = src[s];
+        pixels[d + 3] = bpp === 4 ? src[s + 3] : 255;
+      }
+    }
+    return { kind: 'rgba', pixels, width: bw, height: bh };
+  } finally {
+    m.FPDFBitmap_Destroy(bmp);
+  }
+}
+
+/** Create an annotation on a loaded page from its description. */
+function writeAnnot(page: number, s: AnnotSpec) {
+  const m = M();
+  const annot = m.FPDFPage_CreateAnnot(page, CREATE_CODES[s.subtype]);
+  if (!annot) throw new Error("Couldn't create the annotation");
+  try {
+    const date = pdfDate();
+    for (const [k, v] of [
+      ['NM', s.id],
+      ['Contents', s.contents],
+      ['T', s.author],
+      ['M', date],
+      ['CreationDate', date],
+    ])
+      if (v) withWide(v, (p) => m.FPDFAnnot_SetStringValue(annot, k, p));
+    m.FPDFAnnot_SetFlags(annot, FPDF_ANNOT_FLAG_PRINT | (s.subtype === 'text' ? FPDF_ANNOT_FLAG_NOZOOM | FPDF_ANNOT_FLAG_NOROTATE : 0));
+    const width = s.width ?? 1;
+    // A FreeText's /C is its background colour, not its text colour (that lives in
+    // /DA), so a black /C would fill the whole box. Its fill goes there instead.
+    if (s.subtype !== 'freetext') setColor(annot, s.color, s.opacity);
+    else m.EPDFAnnot_SetOpacity(annot, Math.round(s.opacity * 255));
+    if (s.fill) m.EPDFAnnot_SetColor(annot, s.subtype === 'freetext' ? 0 : 1, s.fill[0], s.fill[1], s.fill[2]);
+    if (s.dash) {
+      m.EPDFAnnot_SetBorderStyle(annot, BORDER_DASHED, width);
+      scratch(8, (p) => {
+        f32(p, 2).set([width * 3, width * 2]);
+        m.EPDFAnnot_SetBorderDashPattern(annot, p, 2);
+      });
+    }
+    if (s.cloud) m.EPDFAnnot_SetBorderEffect(annot, 1);
+
+    switch (s.subtype) {
+      case 'highlight':
+      case 'underline':
+      case 'strikeout':
+      case 'squiggly': {
+        const q = s.quads ?? [];
+        scratch(32, (p) => {
+          for (let i = 0; i + 8 <= q.length; i += 8) {
+            f32(p, 8).set(q.slice(i, i + 8));
+            m.FPDFAnnot_AppendAttachmentPoints(annot, p);
+          }
+        });
+        setRect(annot, quadsBounds(q));
+        break;
+      }
+      case 'ink':
+        for (const stroke of s.ink ?? []) writePoints(stroke, (p, n) => m.FPDFAnnot_AddInkStroke(annot, p, n));
+        m.FPDFAnnot_SetBorder(annot, 0, 0, width);
+        setRect(annot, pointsBounds((s.ink ?? []).flat(), width));
+        break;
+      case 'line': {
+        const [x1, y1, x2, y2] = s.line!;
+        scratch(16, (p) => {
+          f32(p, 4).set([x1, y1, x2, y2]);
+          m.EPDFAnnot_SetLine(annot, p, p + 8);
+        });
+        const [a, b] = s.arrows ?? [false, false];
+        m.EPDFAnnot_SetLineEndings(annot, a ? LINE_END_OPEN_ARROW : LINE_END_NONE, b ? LINE_END_OPEN_ARROW : LINE_END_NONE);
+        m.FPDFAnnot_SetBorder(annot, 0, 0, width);
+        setRect(annot, pointsBounds(s.line!, width * 5 + 4));
+        break;
+      }
+      case 'polygon':
+      case 'polyline':
+        writePoints(s.vertices!, (p, n) => m.EPDFAnnot_SetVertices(annot, p, n));
+        m.FPDFAnnot_SetBorder(annot, 0, 0, width);
+        setRect(annot, pointsBounds(s.vertices!, width + (s.cloud ? 8 : 0)));
+        break;
+      case 'freetext': {
+        const f = s.font ?? { family: 'helvetica', size: 12 };
+        const id = fontId(f);
+        m.EPDFAnnot_SetDefaultAppearance(annot, id, f.size, s.color[0], s.color[1], s.color[2]);
+        m.EPDFAnnot_SetNumberValue(annot, FONT_KEY, id);
+        m.EPDFAnnot_SetTextAlignment(annot, s.align ?? 0);
+        // The appearance takes the border width from /BS (default 1), not /Border, so set
+        // both: 0 draws no box. A "boxed" text box adds a 1 pt border and a white /C.
+        m.FPDFAnnot_SetBorder(annot, 0, 0, s.width ?? 0);
+        m.EPDFAnnot_SetBorderStyle(annot, BORDER_SOLID, s.width ?? 0);
+        setRect(annot, s.rect!);
+        break;
+      }
+      case 'stamp': {
+        setRect(annot, s.rect!);
+        if (!s.image) throw new Error('A stamp needs an image');
+        appendImage(page, annot, s.image, s.rect!);
+        imageCache.set(s.id, s.image);
+        return; // AppendObject already generated the appearance
+      }
+      default:
+        // text (sticky note), square, circle
+        if (s.subtype !== 'text') m.FPDFAnnot_SetBorder(annot, 0, 0, width);
+        setRect(annot, s.rect!);
+    }
+    if (s.multiply) m.EPDFAnnot_GenerateAppearanceWithBlend(annot, BLEND_MULTIPLY);
+    else m.EPDFAnnot_GenerateAppearance(annot);
+  } finally {
+    m.FPDFPage_CloseAnnot(annot);
+  }
+}
+
+/** Describe an annotation well enough to recreate it, or undefined if this app can't. */
+function readSpec(annot: number, code: number, base: Omit<AnnotSpec, 'subtype'>): AnnotSpec | undefined {
+  const m = M();
+  const subtype = SUBTYPE_CODES[code];
+  if (!subtype || subtype === 'other') return undefined;
+  const s: AnnotSpec = { ...base, subtype };
+  const width = borderWidth(annot);
+  const fill = getColor(annot, 1);
+  if (fill) s.fill = fill;
+  if (scratch(4, (p) => m.EPDFAnnot_GetBorderStyle(annot, p)) === BORDER_DASHED) s.dash = true;
+  if (scratch(4, (p) => m.EPDFAnnot_GetBorderEffect(annot, p) && f32(p, 1)[0] > 0)) s.cloud = true;
+  switch (subtype) {
+    case 'highlight':
+    case 'underline':
+    case 'strikeout':
+    case 'squiggly':
+      if (!s.quads?.length) return undefined;
+      break;
+    case 'ink': {
+      const ink: number[][] = [];
+      const n = m.FPDFAnnot_GetInkListCount(annot);
+      for (let i = 0; i < n; i++) {
+        const count = m.FPDFAnnot_GetInkListPath(annot, i, 0, 0);
+        if (count > 0) ink.push(scratch(count * 8, (p) => (m.FPDFAnnot_GetInkListPath(annot, i, p, count), [...f32(p, count * 2)])));
+      }
+      if (!ink.length) return undefined;
+      s.ink = ink;
+      s.width = width ?? 1;
+      if (m.EPDFAnnot_GetBlendMode(annot) === BLEND_MULTIPLY) s.multiply = true;
+      break;
+    }
+    case 'line': {
+      const line = scratch(16, (p) => (m.FPDFAnnot_GetLine(annot, p, p + 8) ? ([...f32(p, 4)] as [number, number, number, number]) : null));
+      if (!line) return undefined;
+      s.line = line;
+      s.width = width ?? 1;
+      s.arrows = scratch(8, (p) =>
+        m.EPDFAnnot_GetLineEndings(annot, p, p + 4) ? ([...u32(p, 2)].map((e) => e !== LINE_END_NONE) as [boolean, boolean]) : [false, false],
+      );
+      break;
+    }
+    case 'polygon':
+    case 'polyline': {
+      const n = m.FPDFAnnot_GetVertices(annot, 0, 0);
+      if (n < 2) return undefined;
+      s.vertices = scratch(n * 8, (p) => (m.FPDFAnnot_GetVertices(annot, p, n), [...f32(p, n * 2)]));
+      s.width = width ?? 1;
+      break;
+    }
+    case 'freetext': {
+      const da = scratch(20, (p) =>
+        m.EPDFAnnot_GetDefaultAppearance(annot, p, p + 4, p + 8, p + 12, p + 16) ? { size: f32(p + 4, 1)[0], color: [...u32(p + 8, 3)] as RGB } : null,
+      );
+      const stored = scratch(4, (p) => (m.FPDFAnnot_GetNumberValue(annot, FONT_KEY, p) ? f32(p, 1)[0] : -1));
+      s.font = fontFromId(stored >= 0 ? stored : 4, da?.size || 12);
+      s.fill = getColor(annot, 0) ?? null;
+      if (da) s.color = da.color;
+      s.align = (m.EPDFAnnot_GetTextAlignment(annot) as 0 | 1 | 2) || 0;
+      s.width = width ?? 0;
+      s.rect = getRect(annot);
+      break;
+    }
+    case 'stamp':
+      s.rect = getRect(annot);
+      break;
+    default:
+      s.rect = getRect(annot);
+      if (subtype !== 'text') s.width = width ?? 1;
+  }
+  return s;
 }
 
 function readAnnot(annot: number, pageIndex: number): AnnotInfo | null {
@@ -372,11 +714,7 @@ function readAnnot(annot: number, pageIndex: number): AnnotInfo | null {
   const str = (key: string) => readWide((b, l) => m.FPDFAnnot_GetStringValue(annot, key, b, l));
   const nm = str('NM');
   const id = nm || `obj:${m.EPDFAnnot_GetObjectNumber(annot)}`;
-  const rect = scratch(16, (p) => {
-    m.FPDFAnnot_GetRect(annot, p);
-    const [l, t, r, b] = f32(p, 4);
-    return { left: Math.min(l, r), bottom: Math.min(b, t), right: Math.max(l, r), top: Math.max(b, t) };
-  });
+  const rect = getRect(annot);
   const quads: number[] = [];
   if (m.FPDFAnnot_HasAttachmentPoints(annot)) {
     const n = m.FPDFAnnot_CountAttachmentPoints(annot);
@@ -386,12 +724,16 @@ function readAnnot(annot: number, pageIndex: number): AnnotInfo | null {
   }
   // FPDFAnnot_GetColor refuses annotations that already have an appearance stream
   // (that is, nearly all of them), so read /C and /CA with EmbedPDF's getters.
-  const { color, opacity } = scratch(12, (p) => {
-    const color = m.EPDFAnnot_GetColor(annot, 0, p, p + 4, p + 8) ? ([...u32(p, 3)] as RGB) : null;
-    const opacity = m.EPDFAnnot_GetOpacity(annot, p) ? u32(p, 1)[0] / 255 : 1;
-    return { color, opacity };
-  });
-  const isMarkup = code in { 9: 1, 10: 1, 11: 1, 12: 1 };
+  let color = getColor(annot, 0);
+  const opacity = scratch(4, (p) => (m.EPDFAnnot_GetOpacity(annot, p) ? u32(p, 1)[0] / 255 : 1));
+  const contents = str('Contents');
+  const author = str('T');
+  const spec = readSpec(annot, code, { id, page: pageIndex, color: color ?? [0, 0, 0], opacity, contents, author, quads });
+  if (spec && !spec.quads?.length) delete spec.quads;
+  if (spec?.subtype === 'freetext') color = spec.color;
+  // A stamp can be recreated only if its picture can be read back.
+  const recreatable =
+    subtype !== 'stamp' || (m.FPDFAnnot_GetObjectCount(annot) === 1 && m.FPDFPageObj_GetType(m.FPDFAnnot_GetObject(annot, 0)) === PAGEOBJ_IMAGE);
   return {
     id,
     page: pageIndex,
@@ -400,10 +742,11 @@ function readAnnot(annot: number, pageIndex: number): AnnotInfo | null {
     quads,
     color,
     opacity,
-    contents: str('Contents'),
-    author: str('T'),
+    contents,
+    author,
     modified: str('M'),
-    editable: isMarkup && quads.length >= 8,
+    editable: !!spec && recreatable,
+    spec,
   };
 }
 
@@ -435,118 +778,214 @@ function findAnnot(page: number, id: string): number {
   return annot;
 }
 
-// Writes /C and /CA directly; FPDFAnnot_SetColor fails once an appearance exists.
-// Callers regenerate the appearance afterwards.
-function setColor(annot: number, color: RGB, opacity: number) {
+/** Remove an annotation; returns its full description (with the stamp image) for undo. */
+function removeAnnot(pageIndex: number, page: number, id: string): AnnotSpec {
   const m = M();
-  m.EPDFAnnot_SetColor(annot, 0, color[0], color[1], color[2]);
-  m.EPDFAnnot_SetOpacity(annot, Math.round(Math.max(0, Math.min(1, opacity)) * 255));
-}
-
-function quadsBounds(q: number[]): PdfRect {
-  const xs = q.filter((_, i) => i % 2 === 0);
-  const ys = q.filter((_, i) => i % 2 === 1);
-  return { left: Math.min(...xs), bottom: Math.min(...ys), right: Math.max(...xs), top: Math.max(...ys) };
-}
-
-function apply(op: EditOp): { inverse: EditOp; pages: number[] } {
-  const m = M();
-  switch (op.type) {
-    case 'addAnnot': {
-      const a = op.annot;
-      // Recreating an annotation that had no /NM: give it one so it can be found again.
-      const id = a.id.startsWith('obj:') ? crypto.randomUUID() : a.id;
-      withPage(a.page, (page) => {
-        const annot = m.FPDFPage_CreateAnnot(page, MARKUP_CODES[a.subtype]);
-        if (!annot) throw new Error("Couldn't create the annotation");
-        try {
-          scratch(32, (p) => {
-            for (let i = 0; i + 8 <= a.quads.length; i += 8) {
-              f32(p, 8).set(a.quads.slice(i, i + 8));
-              m.FPDFAnnot_AppendAttachmentPoints(annot, p);
-            }
-          });
-          const r = quadsBounds(a.quads);
-          scratch(16, (p) => {
-            f32(p, 4).set([r.left, r.top, r.right, r.bottom]); // FS_RECTF order
-            m.FPDFAnnot_SetRect(annot, p);
-          });
-          setColor(annot, a.color, a.opacity);
-          m.FPDFAnnot_SetFlags(annot, FPDF_ANNOT_FLAG_PRINT);
-          const date = pdfDate();
-          for (const [k, v] of [
-            ['NM', id],
-            ['Contents', a.contents],
-            ['T', a.author],
-            ['M', date],
-            ['CreationDate', date],
-          ])
-            if (v) withWide(v, (p) => m.FPDFAnnot_SetStringValue(annot, k, p));
-          m.EPDFAnnot_GenerateAppearance(annot);
-        } finally {
-          m.FPDFPage_CloseAnnot(annot);
-        }
-      });
-      return { inverse: { type: 'removeAnnot', page: a.page, id }, pages: [a.page] };
+  const annot = findAnnot(page, id);
+  let spec: AnnotSpec;
+  try {
+    const info = readAnnot(annot, pageIndex);
+    if (!info?.editable || !info.spec) throw new Error("This annotation can't be removed yet");
+    spec = info.spec;
+    if (spec.subtype === 'stamp') {
+      const image = imageCache.get(id) ?? extractImage(annot, page);
+      if (!image) throw new Error("This stamp's picture can't be read, so it can't be removed");
+      spec = { ...spec, image };
     }
-    case 'removeAnnot': {
-      return withPage(op.page, (page) => {
-        const annot = findAnnot(page, op.id);
-        const info = readAnnot(annot, op.page);
-        const index = m.FPDFPage_GetAnnotIndex(page, annot);
-        m.FPDFPage_CloseAnnot(annot);
-        if (!info?.editable || !info.color) throw new Error("This annotation can't be removed yet");
-        if (!m.FPDFPage_RemoveAnnot(page, index)) throw new Error("Couldn't remove the annotation");
-        return {
-          inverse: {
-            type: 'addAnnot',
-            annot: {
-              id: info.id,
-              page: op.page,
-              subtype: info.subtype as MarkupSubtype,
-              quads: info.quads,
-              color: info.color,
-              opacity: info.opacity,
-              contents: info.contents,
-              author: info.author,
-            },
-          },
-          pages: [op.page],
-        };
-      });
-    }
-    case 'updateAnnot': {
-      return withPage(op.page, (page) => {
-        const annot = findAnnot(page, op.id);
-        try {
-          const before = readAnnot(annot, op.page)!;
-          const old: typeof op.changes = {};
-          const c = op.changes;
-          if (c.color || c.opacity !== undefined) {
-            old.color = before.color ?? [255, 225, 77];
-            old.opacity = before.opacity;
-            setColor(annot, c.color ?? old.color, c.opacity ?? before.opacity);
-          }
-          if (c.contents !== undefined) {
-            old.contents = before.contents;
-            withWide(c.contents, (p) => m.FPDFAnnot_SetStringValue(annot, 'Contents', p));
-          }
-          withWide(pdfDate(), (p) => m.FPDFAnnot_SetStringValue(annot, 'M', p));
-          if (c.color || c.opacity !== undefined) m.EPDFAnnot_GenerateAppearance(annot);
-          return { inverse: { type: 'updateAnnot', page: op.page, id: op.id, changes: old }, pages: [op.page] };
-        } finally {
-          m.FPDFPage_CloseAnnot(annot);
-        }
-      });
-    }
+  } catch (e) {
+    m.FPDFPage_CloseAnnot(annot);
+    throw e;
   }
+  const index = m.FPDFPage_GetAnnotIndex(page, annot);
+  m.FPDFPage_CloseAnnot(annot);
+  if (!m.FPDFPage_RemoveAnnot(page, index)) throw new Error("Couldn't remove the annotation");
+  // Annotations without /NM get one when recreated, so the inverse must name it.
+  if (spec.id.startsWith('obj:')) spec = { ...spec, id: crypto.randomUUID() };
+  return spec;
 }
 
-function save(): ArrayBuffer {
+/** Apply new properties to an annotation; returns the old description for undo. */
+function replaceAnnot(pageIndex: number, page: number, id: string, next: AnnotSpec): AnnotSpec {
+  const m = M();
+  const annot = findAnnot(page, id);
+  let old: AnnotSpec | undefined;
+  try {
+    old = readAnnot(annot, pageIndex)?.spec;
+    if (!old) throw new Error("This annotation can't be changed yet");
+    if (old.subtype === 'stamp' && next.subtype === 'stamp' && !next.image) {
+      // Moving or resizing a picture: its appearance stretches to the new rect.
+      setRect(annot, next.rect!);
+      if (next.contents !== old.contents) withWide(next.contents, (p) => m.FPDFAnnot_SetStringValue(annot, 'Contents', p));
+      if (next.opacity !== old.opacity) m.EPDFAnnot_SetOpacity(annot, Math.round(next.opacity * 255));
+      withWide(pdfDate(), (p) => m.FPDFAnnot_SetStringValue(annot, 'M', p));
+      return old;
+    }
+  } finally {
+    m.FPDFPage_CloseAnnot(annot);
+  }
+  const removed = removeAnnot(pageIndex, page, id);
+  writeAnnot(page, { ...next, id: removed.id, image: next.image ?? removed.image });
+  // Keep the picture out of history entries: moves never need it.
+  return removed.subtype === 'stamp' ? { ...removed, image: undefined } : removed;
+}
+
+// ---- pages ------------------------------------------------------------------------------------------
+
+/** Deleted pages live on here so undo can put them back, annotations and all. */
+let trash = 0;
+let trashCount = 0;
+const sources = new Map<number, { doc: number; ptr: number }>();
+let nextSource = 1;
+
+function layout(): PageSize[] {
+  const m = M();
+  const count = m.FPDF_GetPageCount(doc);
+  return scratch(8, (p) => {
+    const pages: PageSize[] = [];
+    for (let i = 0; i < count; i++) {
+      m.FPDF_GetPageSizeByIndexF(doc, i, p);
+      const [width, height] = f32(p, 2);
+      pages.push({ width, height });
+    }
+    return pages;
+  });
+}
+
+function importPages(dest: number, src: number, indices: number[], at: number) {
+  const ok = scratch(indices.length * 4, (p) => {
+    i32(p, indices.length).set(indices);
+    return M().FPDF_ImportPagesByIndex(dest, src, p, indices.length, at);
+  });
+  if (!ok) throw new Error("Couldn't copy the pages");
+}
+
+/** Copy a page into the trash document; returns its index there. */
+function toTrash(index: number): number {
+  if (!trash) trash = M().FPDF_CreateNewDocument();
+  importPages(trash, doc, [index], trashCount);
+  return trashCount++;
+}
+
+function deletePages(pages: number[]) {
+  const n = M().FPDF_GetPageCount(doc);
+  const list = [...new Set(pages)].filter((p) => p >= 0 && p < n).sort((a, b) => b - a);
+  if (list.length >= n) throw new Error('A document needs at least one page');
+  const items = list.map((p) => {
+    const t = toTrash(p);
+    M().FPDFPage_Delete(doc, p);
+    return { trash: t, at: p };
+  });
+  return items.sort((a, b) => a.at - b.at);
+}
+
+function cropBox(page: number): PdfRect | null {
+  return scratch(16, (p) => {
+    if (!M().FPDFPage_GetCropBox(page, p, p + 4, p + 8, p + 12)) return null;
+    const [l, b, r, t] = f32(p, 4);
+    return normRect(l, t, r, b);
+  });
+}
+
+function mediaBox(page: number): PdfRect {
+  return scratch(16, (p) => {
+    if (!M().FPDFPage_GetMediaBox(page, p, p + 4, p + 8, p + 12)) return { left: 0, bottom: 0, right: 612, top: 792 };
+    const [l, b, r, t] = f32(p, 4);
+    return normRect(l, t, r, b);
+  });
+}
+
+/** Ruled, squared or dotted paper for new blank pages. */
+function drawPattern(page: number, w: number, h: number, pattern: PagePattern) {
+  const m = M();
+  if (pattern === 'blank') return;
+  const step = pattern === 'lines' ? 24 : 18;
+  const margin = 36;
+  const stroke = (x0: number, y0: number, x1: number, y1: number) => {
+    const path = m.FPDFPageObj_CreateNewPath(x0, y0);
+    m.FPDFPath_LineTo(path, x1, y1);
+    m.FPDFPageObj_SetStrokeColor(path, 170, 196, 230, 255);
+    m.FPDFPageObj_SetStrokeWidth(path, 0.5);
+    m.FPDFPath_SetDrawMode(path, 0, true);
+    m.FPDFPage_InsertObject(page, path);
+  };
+  if (pattern === 'lines') {
+    for (let y = h - margin - step; y > margin; y -= step) stroke(margin, y, w - margin, y);
+  } else if (pattern === 'grid') {
+    for (let y = margin; y <= h - margin; y += step) stroke(margin, y, w - margin, y);
+    for (let x = margin; x <= w - margin; x += step) stroke(x, margin, x, h - margin);
+  } else {
+    for (let y = margin; y <= h - margin; y += step)
+      for (let x = margin; x <= w - margin; x += step) {
+        const dot = m.FPDFPageObj_CreateNewRect(x - 0.6, y - 0.6, 1.2, 1.2);
+        m.FPDFPageObj_SetFillColor(dot, 150, 160, 175, 255);
+        m.FPDFPath_SetDrawMode(dot, 1, false);
+        m.FPDFPage_InsertObject(page, dot);
+      }
+  }
+  m.FPDFPage_GenerateContent(page);
+}
+
+/** The box around everything drawn on a page, found by rendering it small. */
+function contentBox(index: number): PdfRect | null {
+  const m = M();
+  return withPage(index, (page) => {
+    const scale = 0.5;
+    const w = Math.max(1, Math.round(m.FPDF_GetPageWidthF(page) * scale));
+    const h = Math.max(1, Math.round(m.FPDF_GetPageHeightF(page) * scale));
+    const bmp = m.FPDFBitmap_Create(w, h, 1);
+    try {
+      m.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
+      m.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, FPDF_ANNOT);
+      const ptr = m.FPDFBitmap_GetBuffer(bmp);
+      const stride = m.FPDFBitmap_GetStride(bmp);
+      const px = heap();
+      let x0 = w;
+      let y0 = h;
+      let x1 = -1;
+      let y1 = -1;
+      for (let y = 0; y < h; y++) {
+        const row = ptr + y * stride;
+        for (let x = 0; x < w; x++) {
+          const i = row + x * 4;
+          if (px[i] < 245 || px[i + 1] < 245 || px[i + 2] < 245) {
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+          }
+        }
+      }
+      if (x1 < 0) return null;
+      // Device corners back to user space (this handles /Rotate).
+      const pts = scratch(16, (p) =>
+        [
+          [x0, y0],
+          [x1 + 1, y1 + 1],
+        ].map(([dx, dy]) => {
+          m.FPDF_DeviceToPage(page, 0, 0, w, h, 0, dx, dy, p, p + 8);
+          return [...f64(p, 2)];
+        }),
+      );
+      const pad = 9;
+      const r = normRect(pts[0][0], pts[0][1], pts[1][0], pts[1][1]);
+      const box = cropBox(page) ?? mediaBox(page);
+      return {
+        left: Math.max(box.left, r.left - pad),
+        bottom: Math.max(box.bottom, r.bottom - pad),
+        right: Math.min(box.right, r.right + pad),
+        top: Math.min(box.top, r.top + pad),
+      };
+    } finally {
+      m.FPDFBitmap_Destroy(bmp);
+    }
+  });
+}
+
+function saveDoc(d: number): ArrayBuffer {
   const m = M();
   const writer = m.PDFiumExt_OpenFileWriter();
   try {
-    if (!m.PDFiumExt_SaveAsCopy(doc, writer)) throw new Error('Save failed');
+    if (!m.PDFiumExt_SaveAsCopy(d, writer)) throw new Error('Save failed');
     const size = m.PDFiumExt_GetFileWriterSize(writer);
     return scratch(size, (ptr) => {
       m.PDFiumExt_GetFileWriterData(writer, ptr, size);
@@ -554,6 +993,175 @@ function save(): ArrayBuffer {
     });
   } finally {
     m.PDFiumExt_CloseFileWriter(writer);
+  }
+}
+
+function extract(pages: number[]): ArrayBuffer {
+  const m = M();
+  const out = m.FPDF_CreateNewDocument();
+  try {
+    importPages(out, doc, pages, 0);
+    return saveDoc(out);
+  } finally {
+    m.FPDF_CloseDocument(out);
+  }
+}
+
+function loadSource(bytes: Uint8Array): { id: number; pages: number } {
+  const m = M();
+  const ptr = malloc(bytes.length);
+  heap().set(bytes, ptr);
+  const d = m.FPDF_LoadMemDocument(ptr, bytes.length, '');
+  if (!d) {
+    free(ptr);
+    throw new Error(m.FPDF_GetLastError() === ERR_PASSWORD ? "Password-protected PDFs can't be inserted yet" : "That file isn't a PDF, or it is damaged");
+  }
+  const id = nextSource++;
+  sources.set(id, { doc: d, ptr });
+  return { id, pages: m.FPDF_GetPageCount(d) };
+}
+
+function closeExtras() {
+  const m = M();
+  for (const s of sources.values()) {
+    m.FPDF_CloseDocument(s.doc);
+    free(s.ptr);
+  }
+  sources.clear();
+  if (trash) m.FPDF_CloseDocument(trash);
+  trash = 0;
+  trashCount = 0;
+  imageCache.clear();
+}
+
+// ---- edits --------------------------------------------------------------------------------------------
+
+type Applied = { inverse: EditOp; pages: number[]; layout?: PageSize[] };
+
+function apply(op: EditOp): Applied {
+  const m = M();
+  // After page operations every page may have moved: report the new layout.
+  const all = () => {
+    textCache.clear();
+    const l = layout();
+    return { pages: l.map((_, i) => i), layout: l };
+  };
+  switch (op.type) {
+    case 'addAnnot': {
+      const a = op.annot;
+      // Recreating an annotation that had no /NM: give it one so it can be found again.
+      const id = a.id.startsWith('obj:') ? crypto.randomUUID() : a.id;
+      withPage(a.page, (page) => writeAnnot(page, { ...a, id }));
+      return { inverse: { type: 'removeAnnot', page: a.page, id }, pages: [a.page] };
+    }
+    case 'removeAnnot': {
+      const spec = withPage(op.page, (page) => removeAnnot(op.page, page, op.id));
+      return { inverse: { type: 'addAnnot', annot: spec }, pages: [op.page] };
+    }
+    case 'setAnnot': {
+      const old = withPage(op.page, (page) => replaceAnnot(op.page, page, op.id, op.annot));
+      return { inverse: { type: 'setAnnot', page: op.page, id: old.id, annot: old }, pages: [op.page] };
+    }
+    case 'updateAnnot':
+      return withPage(op.page, (page) => {
+        const annot = findAnnot(page, op.id);
+        let before: AnnotInfo | null;
+        try {
+          before = readAnnot(annot, op.page);
+        } catch (e) {
+          m.FPDFPage_CloseAnnot(annot);
+          throw e;
+        }
+        const c = op.changes;
+        const old: typeof c = {};
+        if (c.contents !== undefined) old.contents = before?.contents ?? '';
+        if (c.color) old.color = before?.color ?? [255, 225, 77];
+        if (c.opacity !== undefined) old.opacity = before?.opacity ?? 1;
+        const restyle = !!c.color || c.opacity !== undefined;
+        const inverse: EditOp = { type: 'updateAnnot', page: op.page, id: op.id, changes: old };
+        const isMarkup = !!before && ['highlight', 'underline', 'strikeout', 'squiggly'].includes(before.subtype);
+        if (restyle && !isMarkup && before?.spec) {
+          // Other types keep colour in several places (/DA, /IC, the picture), so rebuild them.
+          m.FPDFPage_CloseAnnot(annot);
+          const next: AnnotSpec = { ...before.spec, ...(c.color ? { color: c.color } : {}), ...(c.opacity !== undefined ? { opacity: c.opacity } : {}) };
+          if (c.contents !== undefined) next.contents = c.contents;
+          replaceAnnot(op.page, page, op.id, next);
+          return { inverse, pages: [op.page] };
+        }
+        try {
+          if (restyle) setColor(annot, c.color ?? old.color!, c.opacity ?? before?.opacity ?? 1);
+          if (c.contents !== undefined) withWide(c.contents, (p) => m.FPDFAnnot_SetStringValue(annot, 'Contents', p));
+          withWide(pdfDate(), (p) => m.FPDFAnnot_SetStringValue(annot, 'M', p));
+          if (restyle) m.EPDFAnnot_GenerateAppearance(annot);
+        } finally {
+          m.FPDFPage_CloseAnnot(annot);
+        }
+        return { inverse, pages: [op.page] };
+      });
+    case 'rotatePages':
+      for (const p of op.pages) withPage(p, (page) => m.FPDFPage_SetRotation(page, (m.FPDFPage_GetRotation(page) + op.quarterTurns) % 4));
+      return { inverse: { type: 'rotatePages', pages: op.pages, quarterTurns: (4 - op.quarterTurns) as 1 | 2 | 3 }, ...all() };
+    case 'reorderPages': {
+      // Move pages one at a time into place; `cur` tracks which original page is where.
+      const cur = op.order.map((_, i) => i);
+      op.order.forEach((target, i) => {
+        const pos = cur.indexOf(target);
+        if (pos === i) return;
+        const ok = scratch(4, (p) => {
+          i32(p, 1)[0] = pos;
+          return m.FPDF_MovePages(doc, p, 1, i);
+        });
+        if (!ok) throw new Error("Couldn't move the pages");
+        cur.splice(i, 0, cur.splice(pos, 1)[0]);
+      });
+      const inverse = new Array<number>(op.order.length);
+      op.order.forEach((orig, i) => (inverse[orig] = i));
+      return { inverse: { type: 'reorderPages', order: inverse }, ...all() };
+    }
+    case 'deletePages':
+      return { inverse: { type: 'restorePages', items: deletePages(op.pages) }, ...all() };
+    case 'restorePages': {
+      const items = [...op.items].sort((a, b) => a.at - b.at);
+      for (const it of items) importPages(doc, trash, [it.trash], it.at);
+      return { inverse: { type: 'deletePages', pages: items.map((i) => i.at) }, ...all() };
+    }
+    case 'duplicatePages': {
+      const list = [...new Set(op.pages)].sort((a, b) => a - b);
+      // Copy via the trash document: importing a document into itself isn't reliable.
+      for (let k = list.length - 1; k >= 0; k--) {
+        const t = toTrash(list[k]);
+        importPages(doc, trash, [t], list[k] + 1);
+      }
+      return { inverse: { type: 'deletePages', pages: list.map((p, k) => p + k + 1) }, ...all() };
+    }
+    case 'insertBlankPages':
+      for (let i = 0; i < op.count; i++) {
+        const page = m.FPDFPage_New(doc, op.at + i, op.width, op.height);
+        if (!page) throw new Error("Couldn't add a page");
+        try {
+          drawPattern(page, op.width, op.height, op.pattern);
+        } finally {
+          m.FPDF_ClosePage(page);
+        }
+      }
+      return { inverse: { type: 'deletePages', pages: Array.from({ length: op.count }, (_, i) => op.at + i) }, ...all() };
+    case 'insertPages': {
+      const src = sources.get(op.source);
+      if (!src) throw new Error('That document is no longer open');
+      importPages(doc, src.doc, op.pages, op.at);
+      return { inverse: { type: 'deletePages', pages: op.pages.map((_, i) => op.at + i) }, ...all() };
+    }
+    case 'cropPages': {
+      const old = op.pages.map((p, i) =>
+        withPage(p, (page) => {
+          const before = cropBox(page);
+          const r = op.boxes[i] ?? mediaBox(page);
+          m.FPDFPage_SetCropBox(page, r.left, r.bottom, r.right, r.top);
+          return before;
+        }),
+      );
+      return { inverse: { type: 'cropPages', pages: op.pages, boxes: old }, ...all() };
+    }
   }
 }
 
@@ -713,9 +1321,21 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
       break;
     case 'save':
       now(msg.reqId, () => {
-        const data = save();
+        const data = saveDoc(doc);
         post({ type: 'saved', reqId: msg.reqId, data }, [data]);
       });
+      break;
+    case 'extract':
+      now(msg.reqId, () => {
+        const data = extract(msg.pages);
+        post({ type: 'saved', reqId: msg.reqId, data }, [data]);
+      });
+      break;
+    case 'loadSource':
+      now(msg.reqId, () => post({ type: 'source', reqId: msg.reqId, ...loadSource(new Uint8Array(msg.data)) }));
+      break;
+    case 'contentBoxes':
+      now(msg.reqId, () => post({ type: 'rects', reqId: msg.reqId, rects: msg.pages.map(contentBox) }));
       break;
   }
 };

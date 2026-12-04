@@ -160,16 +160,21 @@
   async function closeTab(t: Tab) {
     if (closing.has(t)) return;
     closing.add(t);
+    // Closing a background tab may show it to ask about changes: come back afterwards.
+    const before = active;
     try {
       if (t === active) commitTyping();
       await t.history.idle();
       if (t.dirty) await activate(t);
       const answer = await confirmUnsaved(t);
-      if (answer === 'cancel') return;
+      if (answer === 'cancel') {
+        if (before && tabs.includes(before)) await activate(before);
+        return;
+      }
       if (answer === 'discard') await recovery.clear(t.recoveryKey);
       savePosition(t);
       if (t === active) {
-        const next = neighbour(tabs, t);
+        const next = before && before !== t && tabs.includes(before) ? before : neighbour(tabs, t);
         if (next) await activate(next);
         else {
           organizerOpen = false;

@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import { caretAt, charUnder, lineAt, lineRects, quadsFromRects, rectsFromQuads, textBetween, wordAt, type TextLayer } from './text';
+
+// Two lines of 10pt monospace-ish text: "Hello world" at y 700-710, "Second" at y 680-690,
+// separated by a generated \r\n with zero-size boxes, like PDFium produces.
+function layer(): TextLayer {
+  const lines = [
+    { s: 'Hello world', y: 700 },
+    { s: 'Second', y: 680 },
+  ];
+  let text = '';
+  const boxes: number[] = [];
+  lines.forEach((l, li) => {
+    if (li) {
+      text += '\r\n';
+      boxes.push(0, 0, 0, 0, 0, 0, 0, 0);
+    }
+    [...l.s].forEach((ch, i) => {
+      text += ch;
+      boxes.push(100 + i * 6, l.y, 106 + i * 6, l.y + 10);
+    });
+  });
+  return { text, boxes: new Float32Array(boxes) };
+}
+
+describe('text layer', () => {
+  const t = layer();
+
+  it('puts the caret before or after the nearest char', () => {
+    expect(caretAt(t, 101, 705)).toBe(0); // left half of "H"
+    expect(caretAt(t, 105, 705)).toBe(1); // right half of "H"
+    expect(caretAt(t, 400, 705)).toBe(11); // far right of line 1 -> end of "world"
+    expect(caretAt(t, 101, 684)).toBe(13); // start of "Second"
+  });
+
+  it('prefers the same line over a closer char vertically', () => {
+    expect(caretAt(t, 300, 702)).toBe(11);
+  });
+
+  it('finds the char under a point only when there is one', () => {
+    expect(charUnder(t, 103, 705)).toBe(0);
+    expect(charUnder(t, 103, 695)).toBe(-1);
+  });
+
+  it('merges a selection into one rect per line', () => {
+    const rects = lineRects(t, 6, 16); // "world\r\nSec"
+    expect(rects).toHaveLength(2);
+    expect(rects[0]).toEqual({ left: 136, bottom: 700, right: 166, top: 710 });
+    expect(rects[1]).toEqual({ left: 100, bottom: 680, right: 118, top: 690 });
+  });
+
+  it('finds word and line boundaries', () => {
+    expect(wordAt(t, 2)).toEqual([0, 5]);
+    expect(wordAt(t, 5)).toEqual([5, 6]); // the space
+    expect(lineAt(t, 14)).toEqual([13, 19]);
+  });
+
+  it('normalizes generated line breaks when copying', () => {
+    expect(textBetween(t, 6, 16)).toBe('world\nSec');
+  });
+
+  it('round-trips quads and rects', () => {
+    const rects = [{ left: 1, bottom: 2, right: 3, top: 4 }];
+    expect(quadsFromRects(rects)).toEqual([1, 4, 3, 4, 1, 2, 3, 2]);
+    expect(rectsFromQuads(quadsFromRects(rects))).toEqual(rects);
+  });
+});

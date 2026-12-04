@@ -6,19 +6,19 @@ export interface CacheEntry {
   scale: number;
 }
 
-export class BitmapCache {
-  private map = new Map<number, CacheEntry>();
+export class BitmapCache<K = number> {
+  private map = new Map<K, CacheEntry>();
   private bytes = 0;
 
   constructor(private limitBytes: number) {}
 
   /** Look up without changing LRU order. */
-  peek(page: number) {
+  peek(page: K) {
     return this.map.get(page);
   }
 
   /** Mark as recently used. */
-  touch(page: number) {
+  touch(page: K) {
     const e = this.map.get(page);
     if (e) {
       this.map.delete(page);
@@ -26,7 +26,7 @@ export class BitmapCache {
     }
   }
 
-  set(page: number, bitmap: ImageBitmap, scale: number) {
+  set(page: K, bitmap: ImageBitmap, scale: number) {
     this.delete(page);
     this.map.set(page, { bitmap, scale });
     this.bytes += size(bitmap);
@@ -39,12 +39,17 @@ export class BitmapCache {
     }
   }
 
-  delete(page: number) {
+  delete(page: K) {
     const e = this.map.get(page);
     if (!e) return;
     this.map.delete(page);
     this.bytes -= size(e.bitmap);
     e.bitmap.close();
+  }
+
+  /** Drop every entry whose key matches. */
+  deleteWhere(match: (key: K) => boolean) {
+    for (const key of [...this.map.keys()]) if (match(key)) this.delete(key);
   }
 
   clear() {

@@ -1,0 +1,130 @@
+// Pure helpers over a page's extracted text: hit-testing, selection rectangles,
+// word and line boundaries, and markup quads. All coordinates are PDF user space.
+
+import type { PdfRect } from './protocol';
+
+export interface TextLayer {
+  text: string;
+  /** [left, bottom, right, top] per char; zero-size boxes are generated chars. */
+  boxes: Float32Array;
+}
+
+const box = (t: TextLayer, i: number): PdfRect => ({
+  left: t.boxes[i * 4],
+  bottom: t.boxes[i * 4 + 1],
+  right: t.boxes[i * 4 + 2],
+  top: t.boxes[i * 4 + 3],
+});
+
+const isReal = (b: PdfRect) => b.right - b.left > 0.01 && b.top - b.bottom > 0.01;
+
+/**
+ * Caret position (0..n) nearest to a point: before or after the closest char.
+ * Returns -1 when the page has no text.
+ */
+export function caretAt(t: TextLayer, x: number, y: number): number {
+  const n = t.text.length;
+  let best = -1;
+  let bestScore = Infinity;
+  for (let i = 0; i < n; i++) {
+    const b = box(t, i);
+    if (!isReal(b)) continue;
+    // Distance to the box, with vertical distance weighted so the same line wins.
+    const dx = x < b.left ? b.left - x : x > b.right ? x - b.right : 0;
+    const dy = y < b.bottom ? b.bottom - y : y > b.top ? y - b.top : 0;
+    const score = dx + dy * 4;
+    if (score < bestScore) {
+      bestScore = score;
+      best = i;
+      if (score === 0) break;
+    }
+  }
+  if (best < 0) return -1;
+  const b = box(t, best);
+  return x > (b.left + b.right) / 2 ? best + 1 : best;
+}
+
+/** Index of the char under a point, or -1 (no snapping to nearby text). */
+export function charUnder(t: TextLayer, x: number, y: number, slop = 1): number {
+  for (let i = 0; i < t.text.length; i++) {
+    const b = box(t, i);
+    if (isReal(b) && x >= b.left - slop && x <= b.right + slop && y >= b.bottom - slop && y <= b.top + slop) return i;
+  }
+  return -1;
+}
+
+/** One rectangle per visual line for chars in [start, end). */
+export function lineRects(t: TextLayer, start: number, end: number): PdfRect[] {
+  const rects: PdfRect[] = [];
+  let cur: PdfRect | null = null;
+  for (let i = Math.max(0, start); i < Math.min(end, t.text.length); i++) {
+    const ch = t.text[i];
+    if (ch === '\n' || ch === '\r') {
+      cur = null;
+      continue;
+    }
+    const b = box(t, i);
+    if (!isReal(b)) continue;
+    const mid = (b.bottom + b.top) / 2;
+    const h = b.top - b.bottom;
+    const sameLine = cur && mid > cur.bottom && mid < cur.top && b.left > cur.left - h && b.left < cur.right + h * 3;
+    if (cur && sameLine) {
+      cur.left = Math.min(cur.left, b.left);
+      cur.right = Math.max(cur.right, b.right);
+      cur.bottom = Math.min(cur.bottom, b.bottom);
+      cur.top = Math.max(cur.top, b.top);
+    } else {
+      cur = { ...b };
+      rects.push(cur);
+    }
+  }
+  return rects;
+}
+
+const WORD = /[\p{L}\p{N}_'’-]/u;
+
+/** [start, end) of the word around char i (or just that char if it isn't a word char). */
+export function wordAt(t: TextLayer, i: number): [number, number] {
+  if (i < 0 || i >= t.text.length) return [i, i];
+  if (!WORD.test(t.text[i])) return [i, i + 1];
+  let s = i;
+  let e = i + 1;
+  while (s > 0 && WORD.test(t.text[s - 1])) s--;
+  while (e < t.text.length && WORD.test(t.text[e])) e++;
+  return [s, e];
+}
+
+/** [start, end) of the visual line containing char i. */
+export function lineAt(t: TextLayer, i: number): [number, number] {
+  if (i < 0 || i >= t.text.length) return [i, i];
+  let s = i;
+  let e = i + 1;
+  while (s > 0 && !/[\r\n]/.test(t.text[s - 1])) s--;
+  while (e < t.text.length && !/[\r\n]/.test(t.text[e])) e++;
+  return [s, e];
+}
+
+/** Selected text, with PDFium's generated line breaks normalized. */
+export function textBetween(t: TextLayer, start: number, end: number): string {
+  return t.text.slice(start, end).replace(/\r\n?/g, '\n').replace(/￾|\u0002/g, '');
+}
+
+/** Markup quads (UL, UR, LL, LR per rect), the order Acrobat writes. */
+export function quadsFromRects(rects: PdfRect[]): number[] {
+  return rects.flatMap((r) => [r.left, r.top, r.right, r.top, r.left, r.bottom, r.right, r.bottom]);
+}
+
+/** Bounding rectangles of quads, one per quad. */
+export function rectsFromQuads(q: number[]): PdfRect[] {
+  const out: PdfRect[] = [];
+  for (let i = 0; i + 8 <= q.length; i += 8) {
+    const xs = [q[i], q[i + 2], q[i + 4], q[i + 6]];
+    const ys = [q[i + 1], q[i + 3], q[i + 5], q[i + 7]];
+    out.push({ left: Math.min(...xs), bottom: Math.min(...ys), right: Math.max(...xs), top: Math.max(...ys) });
+  }
+  return out;
+}
+
+export function rectContains(r: PdfRect, x: number, y: number, slop = 0) {
+  return x >= r.left - slop && x <= r.right + slop && y >= r.bottom - slop && y <= r.top + slop;
+}

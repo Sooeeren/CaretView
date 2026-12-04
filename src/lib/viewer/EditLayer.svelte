@@ -50,6 +50,7 @@
     type Path,
   } from '$lib/edit/geometry';
   import { rectAround } from '$lib/edit/images';
+  import { clickCounter } from './clicks';
   import { tools, rgbCss, tint, INK_SWATCHES } from '$lib/tools.svelte';
   import Icon from '$lib/ui/Icon.svelte';
 
@@ -773,6 +774,8 @@
     }
   }
 
+  const countClick = clickCounter();
+
   function onUp(e: PointerEvent) {
     if (move) return endMove();
     const d = down;
@@ -784,11 +787,12 @@
     if (lasso) return endLasso();
     if (tool === 'polygon') {
       const p = toPage(v);
+      const clicks = countClick(e);
       if (!poly) poly = { points: [p.x, p.y], hover: p };
       else {
         const first = toView({ x: poly.points[0], y: poly.points[1] });
         if (poly.points.length >= 6 && Math.hypot(first.x - v.x, first.y - v.y) < 8) return finishPolygon(true);
-        if (e.detail >= 2) return finishPolygon(true);
+        if (clicks >= 2) return finishPolygon(true);
         poly.points = [...poly.points, p.x, p.y];
       }
       return;

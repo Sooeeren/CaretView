@@ -22,6 +22,7 @@
   import { tools, rgbCss } from '$lib/tools.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import AnnotPopover from './AnnotPopover.svelte';
+  import { clickCounter } from './clicks';
 
   let {
     doc,
@@ -71,7 +72,7 @@
 
   // ---- hit testing ------------------------------------------------------------------------
 
-  function local(e: PointerEvent) {
+  function local(e: MouseEvent) {
     const b = el.getBoundingClientRect();
     return { x: e.clientX - b.left, y: e.clientY - b.top };
   }
@@ -104,10 +105,16 @@
   let drag = $state<Drag | null>(null);
   let cursor = $state('default');
 
+  const countClick = clickCounter();
+
   function onDown(e: PointerEvent) {
     if (hand || e.button !== 0 || !data || !geo) return;
+    // In the Select tool a finger scrolls (see .touch-scroll), so leave its presses to
+    // the browser; a tap is still handled on release.
+    if (e.pointerType === 'touch' && tool === 'select') return;
     const v = local(e);
     const p = viewToPage(geo, v, scale);
+    const clicks = countClick(e);
     doc.selectedAnnot = null;
 
     if (tool === 'area') return startArea(e, v);
@@ -119,7 +126,7 @@
         e.preventDefault();
         doc.selection = null;
         doc.selectedGroup = null;
-        if (e.detail >= 2 && hit.subtype === 'freetext') {
+        if (clicks >= 2 && hit.subtype === 'freetext') {
           doc.selectedAnnot = null;
           doc.editText = { page, id: hit.id };
           return;
@@ -131,15 +138,28 @@
     }
     doc.selectedGroup = null;
 
-    if (e.detail >= 2 && tool === 'select') {
+    if (clicks >= 2 && tool === 'select') {
       // Double-click: word. Triple-click: line.
       const c = charUnder(data, p.x, p.y, 2);
       if (c >= 0) {
-        const [s, en] = e.detail === 2 ? wordAt(data, c) : lineAt(data, c);
+        const [s, en] = clicks === 2 ? wordAt(data, c) : lineAt(data, c);
         doc.selection = { page, start: s, end: en };
       }
       e.preventDefault();
       return;
+    }
+
+    if (clicks === 2 && isMarkupTool) {
+      // Double-click: mark the whole word.
+      const c = charUnder(data, p.x, p.y, 2);
+      if (c >= 0 && !/\s/.test(data.text[c])) {
+        const [s, en] = wordAt(data, c);
+        drag = null;
+        doc.selection = null;
+        actions.markup(page, tool as MarkupSubtype, lineRects(data, s, en));
+        e.preventDefault();
+        return;
+      }
     }
 
     const anchor = caretAt(data, p.x, p.y);
@@ -179,6 +199,18 @@
     const focus = caretAt(data, p.x, p.y);
     if (focus < 0) return;
     doc.selection = { page, start: Math.min(drag.anchor, focus), end: Math.max(drag.anchor, focus) };
+  }
+
+  /** A finger tap in the Select tool: pick an annotation or follow a link. */
+  function onTap(e: MouseEvent) {
+    if (hand || tool !== 'select' || !data || !geo || (e as PointerEvent).pointerType !== 'touch') return;
+    const p = viewToPage(geo, local(e), scale);
+    const a = annotAt(p.x, p.y);
+    doc.selection = null;
+    doc.selectedGroup = null;
+    doc.selectedAnnot = a ? { page, id: a.id } : null;
+    const link = a ? undefined : linkAt(p.x, p.y);
+    if (link) actions.followLink(link);
   }
 
   function onUp(e: PointerEvent) {
@@ -241,12 +273,14 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div
   class="overlay"
   class:passthrough={hand}
+  class:touch-scroll={tool === 'select'}
   bind:this={el}
   style:cursor={hand ? undefined : cursor}
+  onclick={onTap}
   onpointerdown={onDown}
   onpointermove={onMove}
   onpointerup={onUp}
@@ -321,6 +355,10 @@
     position: absolute;
     inset: 0;
     touch-action: none;
+  }
+  /* A finger scrolls the document instead of selecting. */
+  .overlay.touch-scroll {
+    touch-action: pan-x pan-y;
   }
   .overlay.passthrough {
     pointer-events: none;

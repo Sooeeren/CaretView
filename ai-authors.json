@@ -8,6 +8,14 @@
       "tool": "Claude Code",
       "trailer": "Claude Opus 5.5 <noreply@anthropic.com>",
       "firstContribution": "2026-12-04"
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "name": "Claude Sonnet 5.5",
+      "vendor": "Anthropic",
+      "tool": "Claude Code",
+      "trailer": "Claude Sonnet 5.5 <noreply@anthropic.com>",
+      "firstContribution": "2026-12-04"
     }
   ]
 }

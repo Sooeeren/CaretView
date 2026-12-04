@@ -1,12 +1,17 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import { sveltekit } from "@sveltejs/kit/vite";
-// @ts-expect-error type error without @types/node package
 import process from "node:process";
+import { readFileSync } from "node:fs";
+const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [sveltekit()],
+
+  test: { include: ["src/**/*.test.ts", "scripts/**/*.test.ts"] },
+
+  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
 
   // The PDFium worker uses ES imports.
   worker: { format: /** @type {"es"} */ ("es") },

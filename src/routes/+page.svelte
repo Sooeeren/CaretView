@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Viewer from '$lib/Viewer.svelte';
+  import About from '$lib/about/About.svelte';
   import { PdfEngine } from '$lib/pdf/engine';
   import type { PageSize } from '$lib/pdf/protocol';
   import { isTauri, pickPdf, readPdf, savePdfAs, onFileDrop, setWindowTitle } from '$lib/files';
@@ -16,6 +17,7 @@
   let error = $state('');
   let loading = $state(false);
   let dragging = $state(false);
+  let aboutOpen = $state(false);
   let fileInput: HTMLInputElement;
 
   $effect(() => {
@@ -130,6 +132,7 @@
         <button onclick={() => viewer?.zoomBy(1.2)} title="Zoom in (Ctrl+=)">+</button>
       </div>
     {/if}
+    <button class="about" onclick={() => (aboutOpen = true)} title="About PDF Reader">About</button>
   </header>
 
   <main class="stage">
@@ -147,6 +150,8 @@
     {#if error}<button class="toast err" onclick={() => (error = '')}>{error}</button>{/if}
     {#if dragging}<div class="drop">Drop to open</div>{/if}
   </main>
+
+  <About bind:open={aboutOpen} />
 
   <input bind:this={fileInput} type="file" accept="application/pdf,.pdf" hidden onchange={onPicked} />
 </div>
@@ -236,6 +241,9 @@
     border: 1px solid var(--chrome-line);
     border-radius: 6px;
     padding: 4px;
+  }
+  .about {
+    margin-left: 10px;
   }
   .zoom {
     display: flex;

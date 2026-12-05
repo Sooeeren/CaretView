@@ -36,11 +36,18 @@
 
   const OTHER_SHOW = 50;
 
-  /** Run the search here, and in the other tabs too when asked. */
+  /** Run the search here, and in the other tabs too when "All tabs" is on. */
   function run(q: string, opts: { caseSensitive?: boolean; wholeWord?: boolean } = {}) {
     doc.runSearch(q, opts);
+    if (!allTabs) return; // each tab otherwise keeps its own search
     const o = { caseSensitive: doc.search.caseSensitive, wholeWord: doc.search.wholeWord };
-    for (const t of others) t.doc.runSearch(allTabs ? q : '', o);
+    for (const t of others) t.doc.runSearch(q, o);
+  }
+
+  function toggleAllTabs() {
+    if (allTabs) run(query);
+    // Turned off: clear the searches this panel started in the other tabs.
+    else for (const t of others) t.doc.runSearch('');
   }
 
   let input: HTMLInputElement;
@@ -130,7 +137,7 @@
     <span class="status">{status}</span>
     {#if others.length}
       <label class="all" title="Also search the other open tabs">
-        <input type="checkbox" bind:checked={allTabs} onchange={() => run(query)} /> All tabs
+        <input type="checkbox" bind:checked={allTabs} onchange={toggleAllTabs} /> All tabs
       </label>
     {/if}
     <button title="Previous (Shift+F3)" disabled={!total} onclick={() => step(-1)}><Icon name="up" size={15} /></button>

@@ -18,12 +18,23 @@ Then the rest of M6: night reading, presentation mode, other page layouts, docum
 
 ## To check by hand
 
-- Ctrl+Tab, Ctrl+W, Ctrl+, and Ctrl+P with a real keyboard in the desktop app, and the mouse's back/forward buttons.
-- Printing to a real printer and to "Microsoft Print to PDF", including a landscape page.
-- In the desktop app, Preferences shows your Windows name as the default author.
+In the desktop app (`npm run tauri dev`), first:
+
+- That it builds at all: the capability now allows `doc-*` windows and creating windows, which is only checked at build time.
+- Move Tab to New Window with a saved tab and with a changed one; closing windows; Exit with two windows open.
+- Reopening last session's tabs on the next start.
+- After building and installing: the jump list, double-clicking a PDF, and Help → Set as Default PDF App.
+
+With a real keyboard, mouse and touch screen:
+
+- Ctrl+Tab, Ctrl+W, Ctrl+, , Ctrl+P, Ctrl+3, Ctrl+D and Ctrl+Shift+C (in `tauri dev` the developer tools may take Ctrl+Shift+C first), and the mouse's back/forward buttons.
+- Pinching on a touch screen, also with a drawing tool active; touch scrolling and tapping.
+
+Output in other programs:
+
+- Printing to a real printer and to "Microsoft Print to PDF", including a landscape page. Check that neither the app's Print dialog nor its dark backdrop shows in the printout.
+- Importing the Anki flashcards file into Anki.
 - Filled forms and marks in Edge and Acrobat.
-- Touch scrolling and tapping on a touch screen.
-- Building the installer, installing it, double-clicking a PDF, and Help → Set as Default PDF App.
 
 ## Working on this machine
 

@@ -11,8 +11,8 @@ Where work stopped on 5 Dec 2026. PLAN.md has the details under M6.
 
 Working through 14 features the user approved on 5 Dec (one commit each):
 
-- Done: back/forward, printing, page labels, search options (whole words, all tabs).
-- Left, in order: fit text, link preview on hover, copy with source, page bookmarks (Ctrl+D), Anki export, reopen last session's tabs, pinch zoom, note margin, jump list, move tab to new window.
+- Done: back/forward, printing, page labels, search options, fit text, link preview, copy with source, page bookmarks, Anki export, reopen last session (desktop, not yet run there), pinch zoom, note margins.
+- Left: jump list, move tab to new window. Then run the desktop app once to check session restore, jump list and new windows.
 
 Then the rest of M6: night reading, presentation mode, other page layouts, document properties, bookmark editing, annotation layers, image export, keyboard shortcuts help, and anything else still marked *M6* in the menus.
 

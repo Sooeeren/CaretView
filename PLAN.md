@@ -46,6 +46,7 @@ These rules decide the trade-offs further down.
 | Rotate view | Rotates the view only, leaving the file unchanged | P1 |
 | Presentation mode | Full screen, one page at a time, plus a laser pointer and temporary ink that fades out | P1 |
 | Minimap scrollbar | The scrollbar shows tick marks where highlights, comments and search hits are | P1 |
+| Pinch to zoom | Two fingers on a touch screen zoom the document around their midpoint instead of zooming the whole window | P1 |
 | Magnifier loupe | Hold Z to see a 3× lens under the cursor | P2 |
 | Reading ruler | A dimmed overlay with a clear band that follows the cursor or the arrow keys, for focused reading | P2 |
 | Split view | The same document in two panes, to compare page 3 with page 40 | P2 |
@@ -366,6 +367,8 @@ Each milestone ends with a usable app.
 - Done: File → Export → Highlights as Anki Flashcards. A tab-separated text file with Anki's file headers (Anki 2.1.54 or later): front is the highlighted text (or the note if nothing is quoted), back is the note with "Document, p. 12", and each card is tagged with the document name. Marks with no text and no note are left out.
 - Still to check by hand: importing the file in Anki.
 - Done: reopening last session's tabs (desktop app; on by default, Preferences → Opening documents). The list is saved whenever tabs open, close or switch, so a crash keeps it. Missing files are skipped silently. A file opened from Explorer at startup opens after the restored tabs and ends up in front. Tabs without a file path (opened in the browser build) aren't remembered.
+- Done: pinch to zoom on touch screens. The viewer handles two-finger touches itself (the scroller allows only panning to the webview) and applies at most one zoom step per frame; sharp pages render when the fingers stop. Checked with simulated touches in the browser build.
+- Still to check by hand: pinching on a real touch screen, including while a drawing tool is active.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 

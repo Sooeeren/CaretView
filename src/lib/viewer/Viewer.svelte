@@ -606,9 +606,52 @@
       setZoom(zoom * Math.exp(-delta * 0.0015), e.clientX - r.left, e.clientY - r.top);
     };
     scroller.addEventListener('wheel', onWheel, { passive: false });
+
+    // Two-finger pinch on a touch screen zooms the document around the fingers'
+    // midpoint (the webview would otherwise zoom the whole window). At most one zoom
+    // step per frame; sharp pages come once the fingers stop.
+    let pinch: { d0: number; z0: number } | null = null;
+    let pending: { z: number; x: number; y: number } | null = null;
+    let pinchFrame = 0;
+    const spread = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) pinch = { d0: Math.max(1, spread(e.touches)), z0: zoom };
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2) return;
+      if (e.cancelable) e.preventDefault();
+      const r = scroller.getBoundingClientRect();
+      const [a, b] = [e.touches[0], e.touches[1]];
+      pending = { z: pinch.z0 * (spread(e.touches) / pinch.d0), x: (a.clientX + b.clientX) / 2 - r.left, y: (a.clientY + b.clientY) / 2 - r.top };
+      pinchFrame ||= requestAnimationFrame(applyPinch);
+    };
+    const applyPinch = () => {
+      pinchFrame = 0;
+      if (pending) setZoom(pending.z, pending.x, pending.y);
+      pending = null;
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length >= 2) return;
+      pinch = null;
+      // Fingers lifted before the last frame drew: apply the final step now.
+      if (pinchFrame) {
+        cancelAnimationFrame(pinchFrame);
+        applyPinch();
+      }
+    };
+    scroller.addEventListener('touchstart', onTouchStart, { passive: true });
+    scroller.addEventListener('touchmove', onTouchMove, { passive: false });
+    scroller.addEventListener('touchend', onTouchEnd);
+    scroller.addEventListener('touchcancel', onTouchEnd);
+
     const offChange = engine.onChange(invalidate);
     return () => {
       scroller.removeEventListener('wheel', onWheel);
+      scroller.removeEventListener('touchstart', onTouchStart);
+      scroller.removeEventListener('touchmove', onTouchMove);
+      scroller.removeEventListener('touchend', onTouchEnd);
+      scroller.removeEventListener('touchcancel', onTouchEnd);
+      cancelAnimationFrame(pinchFrame);
       offChange();
       cancelAnimationFrame(frame);
       clearTimeout(idleTimer);
@@ -674,6 +717,7 @@
     position: absolute;
     inset: 0;
     overflow: auto;
+    touch-action: pan-x pan-y; /* pinch is handled here, not by the webview */
     overscroll-behavior: contain;
     outline: none;
     background: var(--canvas);

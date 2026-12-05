@@ -866,7 +866,7 @@
   class:editing={!!editor || !!move || (selection.length > 0 && !!doc.selectedGroup)}
   bind:this={el}
   style:cursor
-  style:touch-action={penSeen ? 'pan-x pan-y pinch-zoom' : 'none'}
+  style:touch-action={penSeen ? 'pan-x pan-y' : 'none'}
   onpointerdown={onDown}
   onpointermove={onMove}
   onpointerup={onUp}

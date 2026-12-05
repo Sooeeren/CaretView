@@ -47,7 +47,7 @@
   <span class="spacer"></span>
   {#if count}
     {#if pageSize}<span>{describe(pageSize)}</span>{/if}
-    <span>Page {page + 1} of {count}</span>
+    <span>Page {pageSize?.label && pageSize.label !== String(page + 1) ? `${pageSize.label} (${page + 1} of ${count})` : `${page + 1} of ${count}`}</span>
     <span>{Math.round(zoom * 100)}%</span>
   {/if}
   <button title={dark ? 'Switch to a light theme' : 'Switch to a dark theme'} onclick={ontheme}>

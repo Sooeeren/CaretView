@@ -2,33 +2,37 @@
   // Floating page and zoom controls in the bottom-right corner of the document,
   // as in Acrobat. Page number is editable; Enter jumps.
   import Icon from './Icon.svelte';
+  import { findPage, hasLabels, pageLabel } from '$lib/pagelabels';
+  import type { PageSize } from '$lib/pdf/protocol';
 
   let {
     page,
-    count,
+    pages,
     zoom,
     ongoto,
     onzoom,
     onfit,
   }: {
     page: number;
-    count: number;
+    /** For page labels; the box takes a label ("iv") or a page number. */
+    pages: PageSize[];
     zoom: number;
     ongoto: (page: number) => void;
     onzoom: (factor: number) => void;
     onfit: () => void;
   } = $props();
+  const count = $derived(pages.length);
 
   let input = $state('1');
   let editing = $state(false);
   $effect(() => {
-    if (!editing) input = String(page + 1);
+    if (!editing) input = pageLabel(pages, page);
   });
 
   function submit(e: Event) {
     e.preventDefault();
-    const n = parseInt(input, 10);
-    if (!Number.isNaN(n)) ongoto(n - 1);
+    const p = findPage(pages, input);
+    if (p !== null) ongoto(p);
     (document.activeElement as HTMLElement | null)?.blur();
   }
 </script>
@@ -42,7 +46,7 @@
       onfocus={(e) => ((editing = true), e.currentTarget.select())}
       onblur={() => (editing = false)}
     />
-    <span>of {count}</span>
+    <span title={hasLabels(pages) ? `Page ${page + 1} of ${count}` : undefined}>of {count}</span>
   </form>
   <button title="Next page" onclick={() => ongoto(page + 1)} disabled={page >= count - 1}><Icon name="down" size={16} /></button>
   <div class="sep"></div>

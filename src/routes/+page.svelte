@@ -15,6 +15,7 @@
   import About from '$lib/about/About.svelte';
   import Preferences from '$lib/ui/Preferences.svelte';
   import PrintDialog from '$lib/ui/PrintDialog.svelte';
+  import { pageLabel } from '$lib/pagelabels';
   import { effectiveAuthor, memoryFactor, settings, zoomFor } from '$lib/settings.svelte';
   import TitleBar, { type MenuDef, type MenuItem } from '$lib/ui/TitleBar.svelte';
   import ToolRail from '$lib/ui/ToolRail.svelte';
@@ -1222,7 +1223,7 @@
         {#if !spaceHand}<OptionsBar category={tools.category} onnewsignature={newSignature} />{/if}
         <PageControls
           {page}
-          count={pages.length}
+          {pages}
           {zoom}
           ongoto={(p) => {
             // The arrows step one page; only a typed page number is a jump.
@@ -1303,7 +1304,7 @@
   />
 
   <About bind:open={aboutOpen} />
-  <PrintDialog bind:open={printOpen} engine={active?.engine ?? null} count={pages.length} current={page} />
+  <PrintDialog bind:open={printOpen} engine={active?.engine ?? null} count={pages.length} current={page} currentLabel={pageLabel(pages, page)} />
   <Preferences bind:open={prefsOpen} {theme} ontheme={setTheme} {accountName} />
   <CommandPalette bind:open={paletteOpen} commands={paletteCommands} onrun={command} />
   <Dialog spec={dialog} onclose={closeDialog} />

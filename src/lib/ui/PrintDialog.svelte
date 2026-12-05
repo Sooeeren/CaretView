@@ -10,7 +10,8 @@
     engine,
     count,
     current,
-  }: { open?: boolean; engine: PdfEngine | null; count: number; current: number } = $props();
+    currentLabel,
+  }: { open?: boolean; engine: PdfEngine | null; count: number; current: number; currentLabel: string } = $props();
 
   let dialog: HTMLDialogElement;
   let which = $state<'all' | 'current' | 'range'>('all');
@@ -70,7 +71,7 @@
       <fieldset disabled={!!progress}>
         <legend>Pages</legend>
         <label><input type="radio" bind:group={which} value="all" /> All {count} pages</label>
-        <label><input type="radio" bind:group={which} value="current" /> Current page ({current + 1})</label>
+        <label><input type="radio" bind:group={which} value="current" /> Current page ({currentLabel})</label>
         <label class="range">
           <input type="radio" bind:group={which} value="range" /> Pages
           <input type="text" bind:value={range} placeholder="e.g. 1-3, 8" onfocus={() => (which = 'range')} aria-label="Pages to print" />

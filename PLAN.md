@@ -35,6 +35,7 @@ These rules decide the trade-offs further down.
 | Search | Find bar with live highlights of every hit, match count, and search running in the worker | P0 |
 | Internal and external links | Clickable link annotations. External URLs open in the system browser after a confirmation | P0 |
 | Remember position | Reopening a file returns to the same page and zoom | P0 |
+| Page labels | Show the numbers the book prints on its pages (i, ii, iii, then 1, 2, 3); the page box accepts a label or a page number | P1 |
 | Back and forward | Alt+← / Alt+→ and the mouse's side buttons return to where you were before following a link, bookmark, search hit, thumbnail or typed page number | P1 |
 | Tabs | Several documents at once. Each tab has its own document in the shared worker | P1 |
 | Page layouts | Continuous, single page, two-page spread (with a cover-page option), and horizontal scroll | P1 |
@@ -349,6 +350,7 @@ Each milestone ends with a usable app.
 - Done: printing (File → Print…, Ctrl+P). The worker draws each chosen page as a PNG, encoded off the main thread; the pages go into a print-only part of the window and the system print dialog prints only that. Form values always print; comments, highlights and drawings are optional.
 - Printing draws pages as pictures, so text in the printout can't be selected in a "Print to PDF" copy. Very long documents at 300 dpi use a lot of memory while the dialog is open.
 - Still to check by hand: printing to a real printer and to "Microsoft Print to PDF" from the desktop app, including a landscape page.
+- Done: page labels, read from the PDF with the page sizes. The status bar shows "iii (3 of 10)", thumbnails show the label, and the page box takes a label first, then a page number. Print ranges still use page numbers.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 

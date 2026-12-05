@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pageLabel } from '$lib/pagelabels';
   // Virtualized page thumbnails. Renders through the same PDFium worker as the
   // viewer, at low priority, so it never slows down the main view.
   import { onMount } from 'svelte';
@@ -156,10 +157,10 @@
         style:top="{layout.tops[i]}px"
         style:width="{THUMB_W}px"
         onclick={() => ongoto(i)}
-        title="Page {i + 1}"
+        title="Page {pageLabel(pages, i)}"
       >
         <span class="paper" style:height="{layout.heights[i]}px"><canvas use:thumbCanvas={i}></canvas></span>
-        <span class="num">{i + 1}</span>
+        <span class="num">{pageLabel(pages, i)}</span>
       </button>
     {/each}
   </div>

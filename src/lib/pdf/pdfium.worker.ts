@@ -1058,7 +1058,8 @@ function layout(): PageSize[] {
     for (let i = 0; i < count; i++) {
       m.FPDF_GetPageSizeByIndexF(doc, i, p);
       const [width, height] = f32(p, 2);
-      pages.push({ width, height });
+      const label = readWide((b, l) => m.FPDF_GetPageLabel(doc, i, b, l));
+      pages.push(label ? { width, height, label } : { width, height });
     }
     return pages;
   });

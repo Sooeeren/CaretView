@@ -6,6 +6,8 @@ import type { PageGeometry } from './coords';
 export interface PageSize {
   width: number; // PDF points (1/72 inch), as displayed (after /Rotate)
   height: number;
+  /** The page's printed number from the PDF ("iv", "A-3"), if it has one. */
+  label?: string;
 }
 
 /** A rectangle in PDF user space. */

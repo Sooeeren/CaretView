@@ -9,11 +9,17 @@ Where work stopped on 5 Dec 2026. PLAN.md has the details under M6.
 
 ## Next
 
-The rest of M6: night reading, presentation mode, other page layouts, document properties, bookmark editing, annotation layers, image export, keyboard shortcuts help, and anything else still marked *M6* in the menus.
+Working through 14 features the user approved on 5 Dec (one commit each):
+
+- Done: back/forward, printing, page labels, search options (whole words, all tabs).
+- Left, in order: fit text, link preview on hover, copy with source, page bookmarks (Ctrl+D), Anki export, reopen last session's tabs, pinch zoom, note margin, jump list, move tab to new window.
+
+Then the rest of M6: night reading, presentation mode, other page layouts, document properties, bookmark editing, annotation layers, image export, keyboard shortcuts help, and anything else still marked *M6* in the menus.
 
 ## To check by hand
 
-- Ctrl+Tab, Ctrl+W and Ctrl+, with a real keyboard in the desktop app.
+- Ctrl+Tab, Ctrl+W, Ctrl+, and Ctrl+P with a real keyboard in the desktop app, and the mouse's back/forward buttons.
+- Printing to a real printer and to "Microsoft Print to PDF", including a landscape page.
 - In the desktop app, Preferences shows your Windows name as the default author.
 - Filled forms and marks in Edge and Acrobat.
 - Touch scrolling and tapping on a touch screen.

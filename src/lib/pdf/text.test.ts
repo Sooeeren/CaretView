@@ -69,15 +69,15 @@ describe('text layer', () => {
 describe('findAll', () => {
   const t = 'Cat scatter, cat. CATalog cat';
   it('finds every match, ignoring case unless asked', () => {
-    expect(findAll(t, 'cat', { caseSensitive: false, wholeWord: false })).toEqual([0, 6, 13, 18, 26]);
-    expect(findAll(t, 'cat', { caseSensitive: true, wholeWord: false })).toEqual([6, 13, 26]);
+    expect(findAll(t, 'cat', { caseSensitive: false, wholeWord: false })).toEqual([0, 5, 13, 18, 26]);
+    expect(findAll(t, 'cat', { caseSensitive: true, wholeWord: false })).toEqual([5, 13, 26]);
   });
   it('keeps only whole words when asked', () => {
     expect(findAll(t, 'cat', { caseSensitive: false, wholeWord: true })).toEqual([0, 13, 26]);
     expect(findAll('naïvecat été', 'été', { caseSensitive: false, wholeWord: true })).toEqual([9]);
   });
   it('stops at the limit and finds nothing for an empty query', () => {
-    expect(findAll(t, 'cat', { caseSensitive: false, wholeWord: false }, 2)).toEqual([0, 6]);
+    expect(findAll(t, 'cat', { caseSensitive: false, wholeWord: false }, 2)).toEqual([0, 5]);
     expect(findAll(t, '', { caseSensitive: false, wholeWord: false })).toEqual([]);
   });
 });

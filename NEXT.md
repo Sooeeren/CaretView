@@ -11,8 +11,8 @@ Where work stopped on 5 Dec 2026. PLAN.md has the details under M6.
 
 Working through 14 features the user approved on 5 Dec (one commit each):
 
-- Done: back/forward, printing, page labels, search options, fit text, link preview, copy with source, page bookmarks, Anki export, reopen last session (desktop, not yet run there), pinch zoom, note margins.
-- Left: jump list, move tab to new window. Then run the desktop app once to check session restore, jump list and new windows.
+- Done: back/forward, printing, page labels, search options, fit text, link preview, copy with source, page bookmarks, Anki export, reopen last session, pinch zoom, note margins, jump list, move tab to new window.
+- Not yet run in the desktop app (the user stopped the build on 5 Dec; build another time): reopening last session's tabs, move tab to new window, and the jump list. Start with `npm run tauri dev` (stop the browser preview first: both use port 1420). Test files can be opened by running `src-tauri/target/debug/pdf-reader.exe <path>` while the app is open.
 
 Then the rest of M6: night reading, presentation mode, other page layouts, document properties, bookmark editing, annotation layers, image export, keyboard shortcuts help, and anything else still marked *M6* in the menus.
 

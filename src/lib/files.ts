@@ -155,11 +155,51 @@ export async function setWindowTitle(title: string) {
   await getCurrentWindow().setTitle(title);
 }
 
+// ---- more than one window ------------------------------------------------------------------
+// A tab can move into a window of its own. Every window runs this same page; the first
+// is labelled "main", the others "doc-…".
+
+export async function windowLabel(): Promise<string> {
+  if (!isTauri) return 'main';
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  return getCurrentWindow().label;
+}
+
+/** Open another app window that starts by opening what `params` describe. */
+export async function openInNewWindow(params: Record<string, string>) {
+  const { WebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+  const label = `doc-${Date.now().toString(36)}`;
+  const w = new WebviewWindow(label, {
+    url: `/?${new URLSearchParams(params)}`,
+    title: 'PDF Reader',
+    width: 1100,
+    height: 850,
+    minWidth: 640,
+    minHeight: 420,
+    decorations: false,
+  });
+  await new Promise<void>((resolve, reject) => {
+    w.once('tauri://created', () => resolve());
+    w.once('tauri://error', (e) => reject(new Error(`Couldn't open a new window: ${String(e.payload)}`)));
+  });
+}
+
+/** Close every app window; each asks about its own unsaved changes. */
+export async function closeAllWindows() {
+  const { getAllWindows, getCurrentWindow } = await import('@tauri-apps/api/window');
+  const me = getCurrentWindow();
+  for (const w of await getAllWindows()) if (w.label !== me.label) await w.close();
+  await me.close();
+}
+
 /** PDFs that Windows asked the app to open: the file it was started with, and later launches. */
-export async function onOpenRequests(handler: (path: string) => void): Promise<() => void> {
+export async function onOpenRequests(handler: (path: string) => void, onlyWithoutMain = false): Promise<() => void> {
   if (!isTauri) return () => {};
   const { listen } = await import('@tauri-apps/api/event');
+  const { Window } = await import('@tauri-apps/api/window');
   const drain = async () => {
+    // Files from Explorer go to the main window; another window takes them only once it's gone.
+    if (onlyWithoutMain && (await Window.getByLabel('main'))) return;
     for (const path of await invoke<string[]>('take_open_requests')) handler(path);
   };
   // Listen before the first look, so nothing slips in between.

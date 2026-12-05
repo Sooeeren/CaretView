@@ -71,6 +71,11 @@ const KEY = 'pdfreader.settings';
 class SettingsState {
   value = $state<Settings>(typeof localStorage === 'undefined' ? DEFAULT_SETTINGS : parseSettings(localStorage.getItem(KEY)));
 
+  /** Read again after another window changed them. */
+  reload() {
+    this.value = parseSettings(localStorage.getItem(KEY));
+  }
+
   set<K extends keyof Settings>(key: K, v: Settings[K]) {
     this.value = { ...this.value, [key]: v };
     localStorage.setItem(KEY, JSON.stringify(this.value));

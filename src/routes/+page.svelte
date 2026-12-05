@@ -53,6 +53,9 @@
     openExternal,
     userName,
     addRecentDoc,
+    windowLabel,
+    openInNewWindow,
+    closeAllWindows,
     recovery,
     recoveryKey,
     onFileDrop,
@@ -220,7 +223,8 @@
   }
 
   const closing = new Set<Tab>();
-  async function closeTab(t: Tab) {
+  /** With `moved`, the tab went to another window: no question about unsaved changes. */
+  async function closeTab(t: Tab, moved = false) {
     if (closing.has(t)) return;
     closing.add(t);
     // Closing a background tab may show it to ask about changes: come back afterwards.
@@ -228,8 +232,8 @@
     try {
       if (t === active) commitTyping();
       await t.history.idle();
-      if (t.dirty) await activate(t);
-      const answer = await confirmUnsaved(t);
+      if (t.dirty && !moved) await activate(t);
+      const answer = moved ? 'keep' : await confirmUnsaved(t);
       if (answer === 'cancel') {
         if (before && tabs.includes(before)) await activate(before);
         return;
@@ -374,12 +378,48 @@
   // ---- last session's tabs --------------------------------------------------------------------
 
   let sessionReady = false;
+  let isMainWindow = true;
   $effect(() => {
     const paths = tabs.flatMap((t) => (t.filePath ? [t.filePath] : []));
     const front = active?.filePath ?? null;
     // Not until the old session has been reopened, or it would be overwritten first.
-    if (isTauri && sessionReady) storeSession({ paths, active: front });
+    if (isTauri && sessionReady && isMainWindow) storeSession({ paths, active: front });
   });
+
+  /**
+   * Move the shown tab into a window of its own. Unsaved changes travel as a recovery
+   * copy, which the new window opens as restored; the undo history stays behind.
+   */
+  async function moveTabToWindow() {
+    const t = active;
+    if (!t || !isTauri || tabs.length < 2) return;
+    try {
+      commitTyping();
+      await t.history.idle();
+      const params: Record<string, string> = { name: t.fileName };
+      if (t.filePath) params.path = t.filePath;
+      if (t.dirty || !t.filePath) {
+        await recovery.write(t.recoveryKey, await t.engine.save());
+        params.key = t.recoveryKey;
+      }
+      savePosition(t);
+      await openInNewWindow(params);
+      await closeTab(t, true);
+    } catch (e) {
+      report(e);
+    }
+  }
+
+  /** A window a tab was moved into: open that document. */
+  async function openMovedTab(q: URLSearchParams) {
+    const name = q.get('name') ?? 'Document.pdf';
+    const path = q.get('path');
+    const key = q.get('key');
+    // So a reload doesn't open it a second time.
+    history.replaceState(null, '', location.pathname);
+    if (key) await open(name, path, await recovery.read(key), { restored: true });
+    else if (path) await openPath(path);
+  }
 
   async function reopenSession() {
     const s = loadSession();
@@ -906,7 +946,8 @@
     prev_tab: () => stepTab(-1),
     export_highlights: exportHighlights,
     export_anki: exportAnki,
-    exit: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().close(),
+    exit: () => closeAllWindows(),
+    move_to_window: moveTabToWindow,
     undo: () => active?.history.undo().catch(report),
     redo: () => active?.history.redo().catch(report),
     copy: () => actions.copy(doc.selectedText()),
@@ -991,6 +1032,7 @@
         { id: 'close_tab', label: 'Close Tab', kbd: 'Ctrl+W', disabled: !hasDoc },
         { id: 'next_tab', label: 'Next Tab', kbd: 'Ctrl+Tab', disabled: tabs.length < 2 },
         { id: 'prev_tab', label: 'Previous Tab', kbd: 'Ctrl+Shift+Tab', disabled: tabs.length < 2 },
+        ...(isTauri ? [{ id: 'move_to_window', label: 'Move Tab to New Window', disabled: tabs.length < 2 }] : []),
         ...(recent.length
           ? [
               { heading: 'Open recent' },
@@ -1227,8 +1269,20 @@
       },
     });
     // Last session's tabs first; a file Windows asked us to open comes after and ends up in front.
-    const restored = isTauri ? reopenSession() : Promise.resolve();
-    const offOpen = restored.then(() => onOpenRequests(openPath));
+    // Only the main window remembers a session; a window a tab moved into opens that tab.
+    const started = windowLabel().then(async (label) => {
+      isMainWindow = label === 'main';
+      if (!isTauri) return;
+      if (isMainWindow) await reopenSession();
+      else await openMovedTab(new URLSearchParams(location.search)).catch(report);
+    });
+    const offOpen = started.then(() => onOpenRequests(openPath, !isMainWindow));
+    // Settings and theme changed in another window.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'pdfreader.theme') setTheme(savedTheme());
+      if (e.key === 'pdfreader.settings') settings.reload();
+    };
+    window.addEventListener('storage', onStorage);
     const offClose = onCloseRequested(async () => {
       if (active) savePosition(active);
       return confirmAll();
@@ -1253,6 +1307,7 @@
       offClose.then((fn) => fn());
       window.removeEventListener('beforeunload', beforeUnload);
       window.removeEventListener('mouseup', onSideButton, true);
+      window.removeEventListener('storage', onStorage);
       for (const t of tabs) t.destroy();
     };
   });

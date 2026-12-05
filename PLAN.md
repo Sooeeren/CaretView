@@ -40,6 +40,7 @@ These rules decide the trade-offs further down.
 | Fit text | Ctrl+3 zooms so the text block, not the page with its white margins, fills the window, and centres it. The file isn't changed | P1 |
 | Page labels | Show the numbers the book prints on its pages (i, ii, iii, then 1, 2, 3); the page box accepts a label or a page number | P1 |
 | Back and forward | Alt+← / Alt+→ and the mouse's side buttons return to where you were before following a link, bookmark, search hit, thumbnail or typed page number | P1 |
+| Move tab to new window | File → Move Tab to New Window puts the shown document in a window of its own | P2 |
 | Tabs | Several documents at once. Each tab has its own document in the shared worker | P1 |
 | Page layouts | Continuous, single page, two-page spread (with a cover-page option), and horizontal scroll | P1 |
 | Night reading | Inverts page colours but keeps images natural (smart invert), or applies a sepia tint | P1 |
@@ -374,6 +375,8 @@ Each milestone ends with a usable app.
 - Done: note margins (Document → Add Note Margin to This Page / to All Pages). Adds half the page's width on the side shown on the right, whatever the page's rotation, by growing both the media box and the crop box (readers clip the crop box to the media box). Existing content and marks keep their coordinates. Undo restores both boxes; Reset Crop doesn't remove a margin.
 - Done: recent files in the taskbar jump list. Each opened file is reported to Windows with `SHAddToRecentDocs`; Windows keeps the Recent list itself for apps registered to open PDFs, so it only works in the installed app.
 - Still to check by hand: the jump list after installing.
+- Written but not yet run in the desktop app: File → Move Tab to New Window. The new window (label `doc-…`, allowed by the capability) opens the file by path; unsaved changes travel as a recovery copy and open as restored, without their undo history. Only the main window remembers the session. Files from Explorer go to the main window, or to another window once the main one is closed. Exit closes every window, each asking about its own unsaved changes. Settings and theme follow changes made in another window; pen presets and tool options don't until restart. No drag-out yet.
+- Still to check in the desktop app: moving a clean and a changed tab, closing windows, reopening last session's tabs, and the jump list after installing.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 

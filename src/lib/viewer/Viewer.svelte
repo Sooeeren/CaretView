@@ -479,6 +479,24 @@
     setZoom(Math.min((viewW - PAD * 2) / p.width, (viewH - PAD * 2) / p.height));
   }
 
+  /**
+   * Zoom so the text block of the page in view fills the width, ignoring white margins,
+   * and centre it. A one-off zoom, like Fit Page; the file isn't changed.
+   */
+  export async function fitText() {
+    if (!pages.length) return;
+    const p = pageAt(scroller.scrollTop + viewH / 3);
+    const [[box], data] = await Promise.all([engine.contentBoxes([p]), doc.loadPage(p)]);
+    if (!box) return fit(); // a blank page: nothing to fit to
+    const margin = 8; // points of breathing room either side
+    const r1 = pageRectToView(data.geometry, box, 1);
+    // Keep the top of the view in place, so the line being read stays on screen.
+    setZoom((viewW - PAD * 2) / (r1.width + margin * 2), viewW / 2, 0);
+    await tick();
+    const r = pageRectToView(data.geometry, box, zoom);
+    scroller.scrollLeft = (layout.spacerW - layout.w[p]) / 2 + r.x - (viewW - r.width) / 2;
+  }
+
   /** Where the view is, as a page and how far down it (for back and forward). */
   export function where(): Spot | null {
     if (!pages.length) return null;

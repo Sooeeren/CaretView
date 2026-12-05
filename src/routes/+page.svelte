@@ -871,6 +871,7 @@
     actual_size: () => viewer?.setZoom(1),
     fit_width: () => viewer?.fit(),
     fit_page: () => viewer?.fitPage(),
+    fit_text: () => viewer?.fitText(),
     toggle_panel: () => (panelOpen = !panelOpen),
     toggle_theme: () => setTheme(dark ? 'paper' : 'ink'),
     about: () => (aboutOpen = true),
@@ -963,6 +964,7 @@
         { id: 'actual_size', label: 'Actual Size', kbd: 'Ctrl+1', disabled: !hasDoc },
         { id: 'fit_width', label: 'Fit Width', kbd: 'Ctrl+0', disabled: !hasDoc },
         { id: 'fit_page', label: 'Fit Page', kbd: 'Ctrl+2', disabled: !hasDoc },
+        { id: 'fit_text', label: 'Fit Text', kbd: 'Ctrl+3', disabled: !hasDoc },
         { sep: true },
         { id: 'nav_back', label: 'Back', kbd: 'Alt+←', disabled: !active?.canBack },
         { id: 'nav_forward', label: 'Forward', kbd: 'Alt+→', disabled: !active?.canForward },
@@ -1110,6 +1112,7 @@
     else if (k === '0') id = 'fit_width';
     else if (k === '1') id = 'actual_size';
     else if (k === '2') id = 'fit_page';
+    else if (k === '3') id = 'fit_text';
     else if (k === 'o' && e.shiftKey) id = 'organize';
     else if (k === ']') id = 'rotate_right';
     else if (k === '[') id = 'rotate_left';

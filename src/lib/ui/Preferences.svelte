@@ -5,6 +5,7 @@
   import { MEMORY_CHOICES, ZOOM_CHOICES, settings, type MemoryChoice, type ZoomChoice } from '../settings.svelte';
   import { THEMES, type ThemeChoice } from './theme';
   import { hexToRgb, rgbCss, rgbToHex, tools } from '../tools.svelte';
+  import { isTauri } from '../files';
 
   let {
     open = $bindable(false),
@@ -56,6 +57,10 @@
       <label class="check">
         <input type="checkbox" checked={s.rememberPosition} onchange={(e) => settings.set('rememberPosition', e.currentTarget.checked)} />
         Reopen documents at the page and zoom I left them at
+      </label>
+      <label class="check">
+        <input type="checkbox" checked={s.restoreTabs} disabled={!isTauri} onchange={(e) => settings.set('restoreTabs', e.currentTarget.checked)} />
+        Reopen the tabs that were open when I closed the app
       </label>
       <p class="hint">The zoom above is used for documents opened for the first time{s.rememberPosition ? '' : ', and every time while this is off'}.</p>
 

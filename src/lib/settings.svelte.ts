@@ -30,10 +30,12 @@ export interface Settings {
   defaultZoom: ZoomChoice;
   /** Reopen documents at the page and zoom they were left at. */
   rememberPosition: boolean;
+  /** Reopen the tabs that were open when the app closed (desktop app). */
+  restoreTabs: boolean;
   memory: MemoryChoice;
 }
 
-export const DEFAULT_SETTINGS: Settings = { authorName: '', defaultZoom: 'fit_width', rememberPosition: true, memory: 'normal' };
+export const DEFAULT_SETTINGS: Settings = { authorName: '', defaultZoom: 'fit_width', rememberPosition: true, restoreTabs: true, memory: 'normal' };
 
 /** Settings from storage: anything missing, unknown or malformed falls back to its default. */
 export function parseSettings(stored: string | null): Settings {
@@ -47,6 +49,7 @@ export function parseSettings(stored: string | null): Settings {
     authorName: typeof v.authorName === 'string' ? v.authorName.slice(0, 100) : DEFAULT_SETTINGS.authorName,
     defaultZoom: pick(v.defaultZoom, ZOOM_CHOICES, DEFAULT_SETTINGS.defaultZoom),
     rememberPosition: typeof v.rememberPosition === 'boolean' ? v.rememberPosition : DEFAULT_SETTINGS.rememberPosition,
+    restoreTabs: typeof v.restoreTabs === 'boolean' ? v.restoreTabs : DEFAULT_SETTINGS.restoreTabs,
     memory: pick(v.memory, MEMORY_CHOICES, DEFAULT_SETTINGS.memory),
   };
 }

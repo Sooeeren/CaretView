@@ -10,9 +10,11 @@ describe('settings', () => {
   });
 
   it('keeps valid values and drops unknown ones', () => {
-    const s = parseSettings(JSON.stringify({ authorName: 'Ada', defaultZoom: 'fit_page', rememberPosition: false, memory: 'high', extra: 1 }));
-    expect(s).toEqual({ authorName: 'Ada', defaultZoom: 'fit_page', rememberPosition: false, memory: 'high' });
-    const bad = parseSettings(JSON.stringify({ authorName: 7, defaultZoom: '999', rememberPosition: 'yes', memory: 'huge' }));
+    const s = parseSettings(
+      JSON.stringify({ authorName: 'Ada', defaultZoom: 'fit_page', rememberPosition: false, restoreTabs: false, memory: 'high', extra: 1 }),
+    );
+    expect(s).toEqual({ authorName: 'Ada', defaultZoom: 'fit_page', rememberPosition: false, restoreTabs: false, memory: 'high' });
+    const bad = parseSettings(JSON.stringify({ authorName: 7, defaultZoom: '999', rememberPosition: 'yes', restoreTabs: 1, memory: 'huge' }));
     expect(bad).toEqual(DEFAULT_SETTINGS);
   });
 

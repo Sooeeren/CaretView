@@ -19,6 +19,7 @@
   import { citeText } from '$lib/cite';
   import { ankiFile, type Card } from '$lib/anki';
   import { clampMarks, loadMarks, storeMarks, toggleMark } from '$lib/pagemarks';
+  import { loadSession, storeSession } from '$lib/session';
   import { effectiveAuthor, memoryFactor, settings, zoomFor } from '$lib/settings.svelte';
   import TitleBar, { type MenuDef, type MenuItem } from '$lib/ui/TitleBar.svelte';
   import ToolRail from '$lib/ui/ToolRail.svelte';
@@ -333,7 +334,7 @@
     }
   }
 
-  async function openFile(path: string) {
+  async function openFile(path: string, quiet = false) {
     // One tab per file: two would overwrite each other's saves and recovery copies.
     const already = findByPath(tabs, path);
     if (already) return activate(already);
@@ -357,12 +358,36 @@
     } catch (e) {
       // Most likely moved or deleted: don't keep offering it.
       setRecent(removeRecent(recent, path));
-      report(e);
+      if (!quiet) report(e);
     }
   }
 
   /** Files are opened one at a time, however they were asked for. */
   const openPath = serial(openFile);
+  /** Reopening last session's tabs: a file that has gone missing is skipped silently. */
+  const reopenPath = serial((path: string) => openFile(path, true));
+
+  // ---- last session's tabs --------------------------------------------------------------------
+
+  let sessionReady = false;
+  $effect(() => {
+    const paths = tabs.flatMap((t) => (t.filePath ? [t.filePath] : []));
+    const front = active?.filePath ?? null;
+    // Not until the old session has been reopened, or it would be overwritten first.
+    if (isTauri && sessionReady) storeSession({ paths, active: front });
+  });
+
+  async function reopenSession() {
+    const s = loadSession();
+    if (settings.value.restoreTabs) {
+      for (const p of s.paths) await reopenPath(p);
+      const front = s.active ? findByPath(tabs, s.active) : null;
+      if (front) await activate(front);
+    }
+    sessionReady = true;
+    // Record the tabs as they are now.
+    storeSession({ paths: tabs.flatMap((t) => (t.filePath ? [t.filePath] : [])), active: active?.filePath ?? null });
+  }
 
   async function openDialog() {
     if (!isTauri) return fileInput.click();
@@ -1190,7 +1215,9 @@
         insertImageFiles(files, point);
       },
     });
-    const offOpen = onOpenRequests(openPath);
+    // Last session's tabs first; a file Windows asked us to open comes after and ends up in front.
+    const restored = isTauri ? reopenSession() : Promise.resolve();
+    const offOpen = restored.then(() => onOpenRequests(openPath));
     const offClose = onCloseRequested(async () => {
       if (active) savePosition(active);
       return confirmAll();

@@ -160,6 +160,7 @@ These rules decide the trade-offs further down.
 | Unsaved-changes guard | Warns before a tab or the window closes with unsaved edits | P0 |
 | Command palette | Ctrl+K searches every command and tool | P1 |
 | Default PDF app | `.pdf` file association, plus "Open with" from Explorer | P1 |
+| Reopen last session | The tabs open when the app closed come back on the next start, in front the one that was in front. A switch in Preferences turns it off | P1 |
 | Recent files | Shown on the start screen with thumbnails | P1 |
 | Settings | Theme, default zoom, author name for comments, pen presets, and memory limits | P1 |
 | Light and dark app theme | Follows Windows by default | P1 |
@@ -364,6 +365,7 @@ Each milestone ends with a usable app.
 - Done: your own page bookmarks (Document → Bookmark This Page, Ctrl+D). Stored in the app by page number for each document, so the PDF isn't changed. After moving or deleting pages, a bookmark keeps its page number and may point at a different page.
 - Done: File → Export → Highlights as Anki Flashcards. A tab-separated text file with Anki's file headers (Anki 2.1.54 or later): front is the highlighted text (or the note if nothing is quoted), back is the note with "Document, p. 12", and each card is tagged with the document name. Marks with no text and no note are left out.
 - Still to check by hand: importing the file in Anki.
+- Done: reopening last session's tabs (desktop app; on by default, Preferences → Opening documents). The list is saved whenever tabs open, close or switch, so a crash keeps it. Missing files are skipped silently. A file opened from Explorer at startup opens after the restored tabs and ends up in front. Tabs without a file path (opened in the browser build) aren't remembered.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 

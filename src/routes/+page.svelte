@@ -764,6 +764,9 @@
     }
   }
 
+  /** Blank space added beside a page for handwritten notes, as a share of its width. */
+  const NOTE_MARGIN = 0.5;
+
   function pageOp(label: string, op: EditOp) {
     if (hasDoc) doc.edit(label, op);
   }
@@ -926,6 +929,8 @@
       const keep = all.filter((_, i) => boxes[i]);
       if (keep.length) t.doc.edit('Trim margins', { type: 'cropPages', pages: keep, boxes: keep.map((i) => boxes[i] as PdfRect) });
     },
+    note_margin: () => pageOp('Add note margin', { type: 'widenPages', pages: [page], fraction: NOTE_MARGIN }),
+    note_margin_all: () => pageOp('Add note margins', { type: 'widenPages', pages: pages.map((_, i) => i), fraction: NOTE_MARGIN }),
     reset_crop: () => pageOp('Reset crop', { type: 'cropPages', pages: pages.map((_, i) => i), boxes: pages.map(() => null) }),
     merge: mergePdfs,
     insert_image: async () => {
@@ -1096,6 +1101,8 @@
         { id: 'split', label: 'Split Document…', disabled: !hasDoc || pages.length < 2 },
         { id: 'trim_margins', label: 'Trim White Margins', disabled: !hasDoc },
         { id: 'reset_crop', label: 'Reset Crop', disabled: !hasDoc },
+        { id: 'note_margin', label: 'Add Note Margin to This Page', disabled: !hasDoc },
+        { id: 'note_margin_all', label: 'Add Note Margin to All Pages', disabled: !hasDoc },
         soon('Page Numbers and Headers…', 'M7'),
         { heading: 'Forms' },
         { id: 'fill_form', label: 'Fill In Form', disabled: !hasDoc },

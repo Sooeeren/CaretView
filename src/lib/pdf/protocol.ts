@@ -196,7 +196,11 @@ export type EditOp =
   /** Insert pages from a document loaded with loadSource. */
   | { type: 'insertPages'; at: number; source: number; pages: number[] }
   /** Set (or with null, reset to the media box) each page's crop box. */
-  | { type: 'cropPages'; pages: number[]; boxes: (PdfRect | null)[] };
+  | { type: 'cropPages'; pages: number[]; boxes: (PdfRect | null)[] }
+  /** Add blank space on the right of each page for notes, `fraction` of its width. */
+  | { type: 'widenPages'; pages: number[]; fraction: number }
+  /** Set each page's media and crop boxes (the inverse of widenPages). */
+  | { type: 'setPageBoxes'; pages: number[]; media: PdfRect[]; crop: (PdfRect | null)[] };
 
 /** Ops that change the number, order or size of pages. */
 export const PAGE_OPS = new Set<EditOp['type']>([
@@ -209,6 +213,8 @@ export const PAGE_OPS = new Set<EditOp['type']>([
   'insertBlankPages',
   'insertPages',
   'cropPages',
+  'widenPages',
+  'setPageBoxes',
 ]);
 
 export type ToWorker =

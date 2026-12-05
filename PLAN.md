@@ -123,6 +123,7 @@ These rules decide the trade-offs further down.
 | Insert pages | A blank page (choosing size and lines/grid/dots), or pages from another PDF or from an image | P0 |
 | Extract and split | Save the selected pages as a new PDF, or split every N pages or by bookmarks | P1 |
 | Merge | Drop several PDFs and reorder them before saving | P1 |
+| Note margin | Widen a page (or all pages) with blank space on the right for handwritten notes, as note-taking apps do. Undoable | P1 |
 | Crop pages | Drag the crop box, or auto-trim white margins | P1 |
 | Page numbers and headers | Stamp "Page X of Y", a title and the date on every page | P2 |
 
@@ -369,6 +370,7 @@ Each milestone ends with a usable app.
 - Done: reopening last session's tabs (desktop app; on by default, Preferences → Opening documents). The list is saved whenever tabs open, close or switch, so a crash keeps it. Missing files are skipped silently. A file opened from Explorer at startup opens after the restored tabs and ends up in front. Tabs without a file path (opened in the browser build) aren't remembered.
 - Done: pinch to zoom on touch screens. The viewer handles two-finger touches itself (the scroller allows only panning to the webview) and applies at most one zoom step per frame; sharp pages render when the fingers stop. Checked with simulated touches in the browser build.
 - Still to check by hand: pinching on a real touch screen, including while a drawing tool is active.
+- Done: note margins (Document → Add Note Margin to This Page / to All Pages). Adds half the page's width on the side shown on the right, whatever the page's rotation, by growing both the media box and the crop box (readers clip the crop box to the media box). Existing content and marks keep their coordinates. Undo restores both boxes; Reset Crop doesn't remove a margin.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 

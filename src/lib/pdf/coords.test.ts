@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { displaySize, pageRectToView, pageToView, viewRectToPage, viewToPage, type PageGeometry, type Rotation } from './coords';
+import { displaySize, pageRectToView, pageToView, viewRectToPage, viewToPage, widenRight, type PageGeometry, type Rotation } from './coords';
 
 // Letter page with an offset crop box, to catch mistakes that a (0,0) origin hides.
 const box = { left: 10, bottom: 20, right: 622, top: 812 }; // 612 x 792
@@ -66,5 +66,20 @@ describe('coords', () => {
     expect(back.bottom).toBeCloseTo(rect.bottom, 9);
     expect(back.right).toBeCloseTo(rect.right, 9);
     expect(back.top).toBeCloseTo(rect.top, 9);
+  });
+});
+
+describe('widenRight', () => {
+  it('grows the box on the side shown on the right, for every rotation', () => {
+    for (const rotation of [0, 1, 2, 3] as Rotation[]) {
+      const g: PageGeometry = { box, rotation };
+      const wide: PageGeometry = { box: widenRight(box, rotation, 100), rotation };
+      // Displayed 100 pt wider, same height.
+      expect(displaySize(wide).width).toBeCloseTo(displaySize(g).width + 100);
+      expect(displaySize(wide).height).toBeCloseTo(displaySize(g).height);
+      // A point on the old page stays where it was on screen, so the new space is on the right.
+      const p = { x: 100, y: 300 };
+      expect(pageToView(wide, p, 1)).toEqual(pageToView(g, p, 1));
+    }
   });
 });

@@ -30,7 +30,7 @@ import type {
   StampImage,
   ToWorker,
 } from './protocol';
-import type { Rotation } from './coords';
+import { widenRight, type Rotation } from './coords';
 import { findAll, type FindOptions } from './text';
 
 const FPDF_ANNOT = 0x01;
@@ -1426,6 +1426,40 @@ function apply(op: EditOp): Applied {
         }),
       );
       return { inverse: { type: 'cropPages', pages: op.pages, boxes: old }, ...all() };
+    }
+    case 'widenPages': {
+      // Both boxes grow, because readers clip the crop box to the media box.
+      const old = op.pages.map((p) =>
+        withPage(p, (page) => {
+          const media = mediaBox(page);
+          const crop = cropBox(page);
+          const rotation = (m.FPDFPage_GetRotation(page) & 3) as Rotation;
+          const shown = crop ?? media;
+          const by = (rotation % 2 ? shown.top - shown.bottom : shown.right - shown.left) * op.fraction;
+          const wm = widenRight(media, rotation, by);
+          m.FPDFPage_SetMediaBox(page, wm.left, wm.bottom, wm.right, wm.top);
+          if (crop) {
+            const wc = widenRight(crop, rotation, by);
+            m.FPDFPage_SetCropBox(page, wc.left, wc.bottom, wc.right, wc.top);
+          }
+          return { media, crop };
+        }),
+      );
+      return { inverse: { type: 'setPageBoxes', pages: op.pages, media: old.map((o) => o.media), crop: old.map((o) => o.crop) }, ...all() };
+    }
+    case 'setPageBoxes': {
+      const old = op.pages.map((p, i) =>
+        withPage(p, (page) => {
+          const before = { media: mediaBox(page), crop: cropBox(page) };
+          const r = op.media[i];
+          m.FPDFPage_SetMediaBox(page, r.left, r.bottom, r.right, r.top);
+          // There's no call to remove a crop box; one equal to the media box looks the same.
+          const c = op.crop[i] ?? r;
+          m.FPDFPage_SetCropBox(page, c.left, c.bottom, c.right, c.top);
+          return before;
+        }),
+      );
+      return { inverse: { type: 'setPageBoxes', pages: op.pages, media: old.map((o) => o.media), crop: old.map((o) => o.crop) }, ...all() };
     }
   }
 }

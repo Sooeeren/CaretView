@@ -90,3 +90,22 @@ export function viewRectToPage(g: PageGeometry, r: Rect, scale: number) {
 function normalize(a: Point, b: Point): Rect {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
 }
+
+/**
+ * A page box made `by` points wider on the side that shows as the right edge, whatever
+ * the page's rotation (for adding a note margin). User-space coordinates of existing
+ * content don't change; only the box grows.
+ */
+export function widenRight(box: { left: number; bottom: number; right: number; top: number }, rotation: Rotation, by: number) {
+  // With /Rotate 90 the page turns clockwise: user-space top shows on the right, and so on.
+  switch (rotation) {
+    case 0:
+      return { ...box, right: box.right + by };
+    case 1:
+      return { ...box, top: box.top + by };
+    case 2:
+      return { ...box, left: box.left - by };
+    case 3:
+      return { ...box, bottom: box.bottom - by };
+  }
+}

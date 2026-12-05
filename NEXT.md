@@ -5,7 +5,7 @@ Where work stopped on 5 Dec 2026. PLAN.md has the details under M6.
 ## Done
 
 - Earlier on 5 Dec: the three requests from testing M3–M5, double-click fixes, and from M6 the command palette, recent files, form filling and flattened export, the `.pdf` file association, and tabs.
-- Later on 5 Dec: Preferences (Edit → Preferences…, Ctrl+,): your name for comments, default zoom, reopening where you left off, theme, pen presets and memory per tab.
+- Later on 5 Dec: Preferences (Edit → Preferences…, Ctrl+,): your name for comments, default zoom, reopening where you left off, theme, pen presets and memory for rendered pages.
 
 ## Next
 

@@ -340,7 +340,7 @@ Each milestone ends with a usable app.
 - On a rotated page the box you type in isn't rotated with the field.
 - Still to check by hand: filled forms opening in Edge and Acrobat.
 - Recent files have no thumbnails yet.
-- Done: Preferences (Edit → Preferences…, Ctrl+,). It sets your name for new comments, highlights and stamps (empty means the Windows account name), the zoom for documents opened for the first time, whether to reopen at the remembered page and zoom, the theme, the three pen presets, and how much memory each tab may use for rendered pages (Low, Normal or High: half, once or twice the usual 800 MB).
+- Done: Preferences (Edit → Preferences…, Ctrl+,). It sets your name for new comments, highlights and stamps (empty means the Windows account name), the zoom for documents opened for the first time, whether to reopen at the remembered page and zoom, the theme, the three pen presets, and how much memory rendered pages of the document on screen may use (Low, Normal or High: 400 MB, 800 MB or 1.2 GB, so High stays under the 1.5 GB cap in §7).
 - Changes apply and are saved at once, with no OK button. Theme and pen presets are still stored where they were, so the View menu and the options bar stay in step with the dialog.
 - Checked in the browser build: the name on a new sticky note, Fit page for a new document, a remembered zoom winning over the default, the theme changing, presets and memory saved, and everything kept after a reload.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.

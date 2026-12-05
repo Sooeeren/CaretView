@@ -102,7 +102,7 @@
           {#each MEMORY_CHOICES as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
         </select>
       </label>
-      <p class="hint">More memory keeps more pages ready, so scrolling back is instant. Less suits a computer with little memory or many open tabs.</p>
+      <p class="hint">For the document on screen. More keeps more pages ready, so scrolling back is instant; less suits a computer with little memory.</p>
     </div>
   {/if}
 </dialog>

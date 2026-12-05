@@ -12,11 +12,14 @@ export const ZOOM_CHOICES = [
 ] as const;
 export type ZoomChoice = (typeof ZOOM_CHOICES)[number]['id'];
 
-/** How much rendered pages each tab may keep in memory, as a factor of the normal size. */
+/**
+ * How much memory rendered pages of the document on screen may use, as a factor of the
+ * normal 800 MB (background tabs keep none). High stays within PLAN.md's 1.5 GB cap.
+ */
 export const MEMORY_CHOICES = [
-  { id: 'low', label: 'Low (about 400 MB per tab)', factor: 0.5 },
-  { id: 'normal', label: 'Normal (about 800 MB per tab)', factor: 1 },
-  { id: 'high', label: 'High (about 1.6 GB per tab)', factor: 2 },
+  { id: 'low', label: 'Low (up to 400 MB)', factor: 0.5 },
+  { id: 'normal', label: 'Normal (up to 800 MB)', factor: 1 },
+  { id: 'high', label: 'High (up to 1.2 GB)', factor: 1.5 },
 ] as const;
 export type MemoryChoice = (typeof MEMORY_CHOICES)[number]['id'];
 

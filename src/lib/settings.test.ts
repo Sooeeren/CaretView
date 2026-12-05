@@ -29,6 +29,6 @@ describe('settings', () => {
 
   it('scales memory', () => {
     expect(memoryFactor('low')).toBe(0.5);
-    expect(memoryFactor('high')).toBe(2);
+    expect(memoryFactor('high')).toBe(1.5);
   });
 });

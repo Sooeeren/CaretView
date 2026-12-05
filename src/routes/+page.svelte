@@ -52,6 +52,7 @@
     saveText,
     openExternal,
     userName,
+    addRecentDoc,
     recovery,
     recoveryKey,
     onFileDrop,
@@ -286,7 +287,10 @@
       t.fileName = name;
       t.filePath = path;
       t.restoredDirty = !!opts.restored;
-      if (path) setRecent(addRecent(recent, path));
+      if (path) {
+        setRecent(addRecent(recent, path));
+        addRecentDoc(path);
+      }
       t.marks = clampMarks(loadMarks(t.positionKey), sizes.length);
       const pos = settings.value.rememberPosition ? loadPosition(t) : null;
       if (pos) {

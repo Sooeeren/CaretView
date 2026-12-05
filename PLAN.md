@@ -163,6 +163,7 @@ These rules decide the trade-offs further down.
 | Command palette | Ctrl+K searches every command and tool | P1 |
 | Default PDF app | `.pdf` file association, plus "Open with" from Explorer | P1 |
 | Reopen last session | The tabs open when the app closed come back on the next start, in front the one that was in front. A switch in Preferences turns it off | P1 |
+| Taskbar jump list | Right-click the taskbar icon to reopen a recent file | P2 |
 | Recent files | Shown on the start screen with thumbnails | P1 |
 | Settings | Theme, default zoom, author name for comments, pen presets, and memory limits | P1 |
 | Light and dark app theme | Follows Windows by default | P1 |
@@ -371,6 +372,8 @@ Each milestone ends with a usable app.
 - Done: pinch to zoom on touch screens. The viewer handles two-finger touches itself (the scroller allows only panning to the webview) and applies at most one zoom step per frame; sharp pages render when the fingers stop. Checked with simulated touches in the browser build.
 - Still to check by hand: pinching on a real touch screen, including while a drawing tool is active.
 - Done: note margins (Document → Add Note Margin to This Page / to All Pages). Adds half the page's width on the side shown on the right, whatever the page's rotation, by growing both the media box and the crop box (readers clip the crop box to the media box). Existing content and marks keep their coordinates. Undo restores both boxes; Reset Crop doesn't remove a margin.
+- Done: recent files in the taskbar jump list. Each opened file is reported to Windows with `SHAddToRecentDocs`; Windows keeps the Recent list itself for apps registered to open PDFs, so it only works in the installed app.
+- Still to check by hand: the jump list after installing.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 

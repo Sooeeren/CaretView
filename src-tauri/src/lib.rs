@@ -180,6 +180,21 @@ fn open_default_apps() -> Result<(), String> {
         .map_err(|e| format!("Couldn't open Windows settings: {e}"))
 }
 
+/// Tell Windows a file was opened, so it shows under Recent in the taskbar's jump list
+/// (Windows fills that list itself for apps registered to open the file type).
+#[tauri::command]
+fn add_recent_doc(path: String) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::{SHARD_PATHW, SHAddToRecentDocs};
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: `wide` is a NUL-terminated UTF-16 path that outlives the call.
+        unsafe { SHAddToRecentDocs(SHARD_PATHW.0 as u32, Some(wide.as_ptr().cast())) };
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+}
+
 /// Headers are ASCII-only, so the frontend percent-encodes paths and keys.
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
@@ -229,7 +244,8 @@ pub fn run() {
             recovery_clear,
             user_name,
             take_open_requests,
-            open_default_apps
+            open_default_apps,
+            add_recent_doc
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

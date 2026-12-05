@@ -168,6 +168,11 @@ export async function onOpenRequests(handler: (path: string) => void): Promise<(
   return unlisten;
 }
 
+/** List a file under Recent in the taskbar's jump list (Windows, installed app). */
+export function addRecentDoc(path: string) {
+  if (isTauri) invoke('add_recent_doc', { path }).catch(() => {});
+}
+
 export async function openDefaultAppSettings() {
   if (isTauri) await invoke('open_default_apps');
 }

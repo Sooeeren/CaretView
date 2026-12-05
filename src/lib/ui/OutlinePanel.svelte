@@ -5,8 +5,24 @@
   import type { PageSize } from '$lib/pdf/protocol';
   import Icon from './Icon.svelte';
 
-  let { engine, pages, current, ongo }: { engine: PdfEngine; pages: PageSize[]; current: number; ongo: (page: number, y?: number) => void } =
-    $props();
+  import { pageLabel } from '$lib/pagelabels';
+
+  let {
+    engine,
+    pages,
+    current,
+    ongo,
+    marks = [],
+    onunmark,
+  }: {
+    engine: PdfEngine;
+    pages: PageSize[];
+    current: number;
+    ongo: (page: number, y?: number) => void;
+    /** Pages you bookmarked with Ctrl+D. */
+    marks?: number[];
+    onunmark?: (page: number) => void;
+  } = $props();
 
   let items = $state.raw<OutlineItem[] | null>(null);
   let error = $state('');
@@ -48,6 +64,19 @@
 </script>
 
 <div class="outline">
+  {#if marks.length}
+    <h3>Your bookmarks</h3>
+    {#each marks as p (p)}
+      <div class="row mark" class:active={p === current}>
+        <span class="twisty"><i class="ribbon"></i></span>
+        <button class="title" onclick={() => ongo(p)}>Page {pageLabel(pages, p)}</button>
+        <button class="unmark" title="Remove bookmark" aria-label="Remove bookmark on page {pageLabel(pages, p)}" onclick={() => onunmark?.(p)}>
+          <Icon name="close" size={12} />
+        </button>
+      </div>
+    {/each}
+    <h3>In this document</h3>
+  {/if}
   {#if error}
     <p class="empty">{error}</p>
   {:else if !items}
@@ -89,6 +118,33 @@
   .empty {
     margin: 18px 12px;
     color: var(--muted);
+  }
+  h3 {
+    margin: 10px 10px 4px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--muted);
+  }
+  .ribbon {
+    display: block;
+    width: 8px;
+    height: 12px;
+    background: var(--accent);
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
+  }
+  .unmark {
+    border: 0;
+    background: none;
+    color: var(--muted);
+    padding: 2px 4px;
+    border-radius: 4px;
+    visibility: hidden;
+  }
+  .row:hover .unmark,
+  .unmark:focus-visible {
+    visibility: visible;
   }
   .row {
     display: flex;

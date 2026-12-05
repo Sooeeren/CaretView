@@ -25,6 +25,8 @@ export class Tab {
   /** Back and forward through jumps; the flags mirror it for the menus. */
   readonly nav = new NavHistory();
   canBack = $state(false);
+  /** Pages bookmarked with Ctrl+D (stored in the app, keyed like the reading position). */
+  marks = $state<number[]>([]);
   canForward = $state(false);
   /** Fit the page on first showing (the "Fit page" default zoom for a new document). */
   fitPageOnShow = false;

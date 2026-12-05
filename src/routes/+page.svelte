@@ -17,6 +17,7 @@
   import PrintDialog from '$lib/ui/PrintDialog.svelte';
   import { pageLabel } from '$lib/pagelabels';
   import { citeText } from '$lib/cite';
+  import { clampMarks, loadMarks, storeMarks, toggleMark } from '$lib/pagemarks';
   import { effectiveAuthor, memoryFactor, settings, zoomFor } from '$lib/settings.svelte';
   import TitleBar, { type MenuDef, type MenuItem } from '$lib/ui/TitleBar.svelte';
   import ToolRail from '$lib/ui/ToolRail.svelte';
@@ -171,6 +172,21 @@
     }
   });
 
+  // ---- your page bookmarks ---------------------------------------------------------------
+
+  function setMarks(t: Tab, marks: number[]) {
+    t.marks = marks;
+    storeMarks(t.positionKey, marks);
+  }
+
+  function toggleBookmark() {
+    const t = active;
+    if (!t) return;
+    const was = t.marks.includes(page);
+    setMarks(t, toggleMark(t.marks, page));
+    flash(was ? 'Bookmark removed' : `Bookmarked page ${pageLabel(pages, page)}`);
+  }
+
   // ---- tabs -----------------------------------------------------------------------------
 
   function createTab() {
@@ -269,6 +285,7 @@
       t.filePath = path;
       t.restoredDirty = !!opts.restored;
       if (path) setRecent(addRecent(recent, path));
+      t.marks = clampMarks(loadMarks(t.positionKey), sizes.length);
       const pos = settings.value.rememberPosition ? loadPosition(t) : null;
       if (pos) {
         t.page = pos.page;
@@ -841,6 +858,7 @@
     redo: () => active?.history.redo().catch(report),
     copy: () => actions.copy(doc.selectedText()),
     copy_cite: () => actions.copy(doc.selectedText(), true),
+    bookmark_page: toggleBookmark,
     find: () => openPanel('search'),
     find_next: () => stepSearch(1),
     find_prev: () => stepSearch(-1),
@@ -1037,6 +1055,7 @@
         { id: 'flatten', label: 'Flatten Form and Annotations…', disabled: !hasDoc },
         soon('Create Form Fields', 'M7'),
         { heading: 'Structure' },
+        { id: 'bookmark_page', label: 'Bookmark This Page', kbd: 'Ctrl+D', disabled: !hasDoc, checked: !!active?.marks.includes(page) },
         soon('Edit Bookmarks', 'M6'),
         soon('Annotation Layers', 'M6'),
       ],
@@ -1112,6 +1131,7 @@
     else if (k === 'o' && !e.shiftKey) id = 'open';
     else if (k === 's') id = e.shiftKey ? 'save_as' : 'save';
     else if (k === 'f') id = 'find';
+    else if (k === 'd') id = 'bookmark_page';
     else if (k === '=' || k === '+') id = 'zoom_in';
     else if (k === '-') id = 'zoom_out';
     else if (k === '0') id = 'fit_width';
@@ -1288,9 +1308,16 @@
       {#snippet content(id: PanelId)}
         {#each [active] as tab (tab?.id)}
         {#if id === 'pages'}
-          <Thumbnails engine={tab!.engine} {pages} current={page} ongoto={(p) => (remember(), viewer?.goToPage(p))} />
+          <Thumbnails engine={tab!.engine} {pages} current={page} marks={clampMarks(tab!.marks, pages.length)} ongoto={(p) => (remember(), viewer?.goToPage(p))} />
         {:else if id === 'outline'}
-          <OutlinePanel engine={tab!.engine} {pages} current={page} ongo={(p, y) => (remember(), viewer?.goToPoint(p, y))} />
+          <OutlinePanel
+            engine={tab!.engine}
+            {pages}
+            current={page}
+            ongo={(p, y) => (remember(), viewer?.goToPoint(p, y))}
+            marks={clampMarks(tab!.marks, pages.length)}
+            onunmark={(p) => setMarks(tab!, tab!.marks.filter((m) => m !== p))}
+          />
         {:else if id === 'search'}
           <SearchPanel
             {doc}

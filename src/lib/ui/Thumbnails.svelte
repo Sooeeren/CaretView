@@ -12,7 +12,8 @@
     pages,
     current,
     ongoto,
-  }: { engine: PdfEngine; pages: PageSize[]; current: number; ongoto: (page: number) => void } = $props();
+    marks = [],
+  }: { engine: PdfEngine; pages: PageSize[]; current: number; ongoto: (page: number) => void; marks?: number[] } = $props();
 
   const THUMB_W = 112; // CSS px
   const GAP = 30; // room for the page number under each thumbnail
@@ -159,7 +160,9 @@
         onclick={() => ongoto(i)}
         title="Page {pageLabel(pages, i)}"
       >
-        <span class="paper" style:height="{layout.heights[i]}px"><canvas use:thumbCanvas={i}></canvas></span>
+        <span class="paper" style:height="{layout.heights[i]}px"
+          ><canvas use:thumbCanvas={i}></canvas>{#if marks.includes(i)}<i class="ribbon" title="Bookmarked"></i>{/if}</span
+        >
         <span class="num">{pageLabel(pages, i)}</span>
       </button>
     {/each}
@@ -190,6 +193,7 @@
     cursor: default;
   }
   .paper {
+    position: relative;
     display: block;
     width: 100%;
     background: #fff;
@@ -208,6 +212,16 @@
     display: block;
     width: 100%;
     height: 100%;
+  }
+  /* A page you bookmarked with Ctrl+D. */
+  .ribbon {
+    position: absolute;
+    top: -2px;
+    right: 8px;
+    width: 10px;
+    height: 16px;
+    background: var(--accent);
+    clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
   }
   .num {
     font-size: 11.5px;

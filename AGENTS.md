@@ -62,6 +62,7 @@ The About page lists every AI that has written code in this project, with how ma
 - A line belongs to whoever last changed it:
   - **AI:** the commit's `Co-Authored-By` trailer matches an entry in `ai-authors.json`.
   - **Template:** the commit is the starter-template commit.
+  - **AI, listed afterwards:** the commit was pushed without its trailer by mistake and is listed under `missingTrailers` in `ai-authors.json`, with its full SHA and the AI's `id`. Use this only to correct a mistake: always add the trailer, and never rewrite pushed history to add one.
   - **Human:** anything else.
 - A trailer from a known AI vendor that isn't in the list shows as **"Unlisted AI"**. If you see that, add the missing entry.
 - Only hand-written source and docs are counted. Lockfiles, generated files, icons and binaries are excluded (the lists are at the top of the script).

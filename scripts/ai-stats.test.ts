@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { areaFor, classifyCommit, countBlame, isCounted, type AiAuthor } from './ai-stats';
+import { applyMissingTrailers, areaFor, classifyCommit, countBlame, isCounted, type AiAuthor } from './ai-stats';
 
 const authors: AiAuthor[] = [
   {
@@ -71,5 +71,36 @@ describe('isCounted / areaFor', () => {
     expect(areaFor('src-tauri/src/lib.rs')).toBe('Rust shell');
     expect(areaFor('README.md')).toBe('Docs');
     expect(areaFor('src/routes/+page.svelte')).toBe('Interface');
+  });
+});
+
+describe('applyMissingTrailers', () => {
+  const sha = (c: string) => c.repeat(40);
+  const owners = () =>
+    new Map<string, ReturnType<typeof classifyCommit>>([
+      [sha('a'), { kind: 'human' }],
+      [sha('b'), { kind: 'template' }],
+      [sha('c'), { kind: 'ai', id: 'unlisted', trailer: 'Some AI <x@openai.com>' }],
+    ]);
+
+  it('gives a listed commit without a trailer to its AI', () => {
+    const o = owners();
+    expect(applyMissingTrailers(o, [{ commit: sha('a'), author: 'claude-opus-5-5' }], authors)).toEqual([]);
+    expect(o.get(sha('a'))).toEqual({ kind: 'ai', id: 'claude-opus-5-5' });
+  });
+
+  it('never overrides a real trailer or the template', () => {
+    const o = owners();
+    applyMissingTrailers(o, [{ commit: sha('b'), author: 'claude-opus-5-5' }, { commit: sha('c'), author: 'claude-opus-5-5' }], authors);
+    expect(o.get(sha('b'))).toEqual({ kind: 'template' });
+    expect(o.get(sha('c'))?.kind).toBe('ai');
+    expect((o.get(sha('c')) as { id: string }).id).toBe('unlisted');
+  });
+
+  it('reports short SHAs and unknown authors instead of applying them', () => {
+    const o = owners();
+    const problems = applyMissingTrailers(o, [{ commit: 'aaaaaaa', author: 'claude-opus-5-5' }, { commit: sha('a'), author: 'nobody' }], authors);
+    expect(problems).toHaveLength(2);
+    expect(o.get(sha('a'))).toEqual({ kind: 'human' });
   });
 });

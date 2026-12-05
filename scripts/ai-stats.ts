@@ -9,6 +9,8 @@
 // - Commit has a `Template:` trailer                   -> template
 // - Commit has `Co-Authored-By:` matching ai-authors.json -> that AI
 // - Commit has a Co-Authored-By that looks like an AI   -> "Unlisted AI"
+// - Commit listed in ai-authors.json "missingTrailers"  -> that AI (for commits
+//   pushed without their trailer; history is never rewritten to add one)
 // - Anything else                                        -> human
 // - Blank lines are not counted.
 
@@ -48,6 +50,12 @@ export interface AiAuthor {
   firstContribution?: string;
 }
 
+/** A pushed commit that should have carried an AI's trailer but didn't. */
+export interface MissingTrailer {
+  commit: string; // full SHA
+  author: string; // an AiAuthor id
+}
+
 export type Owner =
   | { kind: 'template' }
   | { kind: 'human' }
@@ -84,6 +92,25 @@ export function classifyCommit(message: string, authors: AiAuthor[]): Owner & { 
     if (LOOKS_LIKE_AI.test(trailer)) return { kind: 'ai', id: 'unlisted', trailer };
   }
   return { kind: 'human' };
+}
+
+/**
+ * Give commits listed in "missingTrailers" to their AI. Only commits that would
+ * otherwise count as human change hands: a real trailer or the template wins, and
+ * entries naming an unknown AI or a short SHA are ignored (and reported).
+ */
+export function applyMissingTrailers(
+  owners: Map<string, ReturnType<typeof classifyCommit>>,
+  missing: MissingTrailer[],
+  authors: AiAuthor[],
+): string[] {
+  const problems: string[] = [];
+  for (const m of missing) {
+    if (!/^[0-9a-f]{40}$/.test(m.commit)) problems.push(`${m.commit}: needs the full 40-character SHA`);
+    else if (!authors.some((a) => a.id === m.author)) problems.push(`${m.commit.slice(0, 7)}: unknown author "${m.author}"`);
+    else if (owners.get(m.commit)?.kind === 'human') owners.set(m.commit, { kind: 'ai', id: m.author });
+  }
+  return problems;
 }
 
 /** Parse `git blame --line-porcelain` output into non-blank line counts per commit. */
@@ -130,7 +157,9 @@ export function collect(root: string): Stats | Unavailable {
     return { available: false, reason: 'No git history found', generatedAt };
   }
 
-  const authors: AiAuthor[] = JSON.parse(readFileSync(resolve(root, 'ai-authors.json'), 'utf8')).authors;
+  const list = JSON.parse(readFileSync(resolve(root, 'ai-authors.json'), 'utf8'));
+  const authors: AiAuthor[] = list.authors;
+  const missing: MissingTrailer[] = list.missingTrailers ?? [];
 
   // Classify every commit reachable from HEAD.
   const owners = new Map<string, ReturnType<typeof classifyCommit>>();
@@ -139,6 +168,7 @@ export function collect(root: string): Stats | Unavailable {
     const [sha, body] = rec.trim().split('\x1f');
     if (sha) owners.set(sha, classifyCommit(body ?? '', authors));
   }
+  for (const problem of applyMissingTrailers(owners, missing, authors)) console.warn(`ai-stats: missingTrailers: ${problem}`);
 
   const totals = { lines: 0, ai: 0, human: 0, template: 0 };
   const perAi = new Map<string, { lines: number; commits: Set<string> }>();

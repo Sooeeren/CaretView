@@ -33,4 +33,4 @@ The same prefix works for `npm run tauri build`. For Rust checks, run `cargo +st
 
 ## AI attribution
 
-The commits from 5 Dec (Claude Sonnet 5.5, then Claude Opus 5.5 for Preferences) have no `Co-Authored-By` trailer, although AGENTS.md asks for one, because the session's instructions ruled it out. The About page therefore counts those lines as human-written, and neither model has an entry in `ai-authors.json`.
+Fifteen commits from 5 Dec went out without their `Co-Authored-By` trailer: twelve by Claude Sonnet 5.5 (`bc278f2` to `4774fb7`) and three by Claude Opus 5.5 (`2420236` to `e6fb605`). They are listed under `missingTrailers` in `ai-authors.json`, so the About page counts them correctly. Every commit must carry the trailer from now on.

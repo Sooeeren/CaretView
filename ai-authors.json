@@ -17,5 +17,68 @@
       "trailer": "Claude Sonnet 5.5 <noreply@anthropic.com>",
       "firstContribution": "2026-12-04"
     }
+  ],
+  "$missingTrailersComment": "Pushed commits that lack their AI's Co-Authored-By trailer (5 Dec 2026). History is never rewritten; ai-stats.ts reads this list instead. Full SHAs only. Prefer adding the trailer: this list is for mistakes.",
+  "missingTrailers": [
+    {
+      "commit": "bc278f282cd075018c472547571f20f41fcb270b",
+      "author": "claude-sonnet-5-5"
+    },
+    {
+      "commit": "16ab33f30584ff63153cb3be1e590fd5d229a855",
+      "author": "claude-sonnet-5-5"
+    },
+    {
+      "commit": "0857d982c0755633f2ab6606e41db55847c56203",
+      "author": "claude-sonnet-5-5"
+    },
+    {
+      "commit": "8aa3e70e49c49790ad1f04b22112981472c4dc96",
+      "author": "claude-sonnet-5-5"
+    },
+    {
+      "commit": "2b3cc3334a80bca396745692eaaffc6bd90d4b56",
+      "author": "claude-sonnet-5-5"
+    },
+    {
+      "commit": "9671f24e40928072cf5d73911b5ab94904392cb7",
+      "author": "claude-sonnet-5-5"
+    },
+    {
+      "commit": "9ead3ad05334f642cf00343f1b03bda6ba46e098",
+      "author": "claude-sonnet-5-5"
+    },
+    {
+      "commit": "853602053d4efd29fad4965a3833a5d868576843",
+      "author": "claude-sonnet-5-5"
+    },
+    {
+      "commit": "227dc1a066979a8310599ed4fc0454afc3865e2d",
+      "author": "claude-sonnet-5-5"
+    },
+    {
+      "commit": "b529b330a79e58a93655ac6736f20ff775321868",
+      "author": "claude-sonnet-5-5"
+    },
+    {
+      "commit": "51dd14b9012fb625c725c9d9669cec3143568d78",
+      "author": "claude-sonnet-5-5"
+    },
+    {
+      "commit": "4774fb70e15ee2819ad599c0a3d41046b77cad1f",
+      "author": "claude-sonnet-5-5"
+    },
+    {
+      "commit": "2420236ecc296eba6898dcb557760df83e66b63b",
+      "author": "claude-opus-5-5"
+    },
+    {
+      "commit": "9cb6b5e5e2a908a87ffa9708952835c43e7ae37e",
+      "author": "claude-opus-5-5"
+    },
+    {
+      "commit": "e6fb6055f5c34368f8b956245936180a93e5ab08",
+      "author": "claude-opus-5-5"
+    }
   ]
 }

@@ -4,6 +4,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { CancelledError, type PdfEngine } from './pdf/engine';
 import type { AnnotInfo, EditOp, FieldInfo, PdfRect, PageData, PageSize, SearchMatch } from './pdf/protocol';
+import type { FindOptions } from './pdf/text';
 import { rectsFromQuads, textBetween, type TextLayer } from './pdf/text';
 import { boundsOf } from './edit/geometry';
 
@@ -44,6 +45,7 @@ export class DocState {
   search = $state({
     query: '',
     caseSensitive: false,
+    wholeWord: false,
     matches: [] as SearchMatch[],
     current: -1,
     running: false,
@@ -220,16 +222,19 @@ export class DocState {
 
   // ---- search -----------------------------------------------------------------------
 
-  runSearch(query: string, caseSensitive = this.search.caseSensitive) {
+  runSearch(query: string, opts: Partial<FindOptions> = {}) {
+    const caseSensitive = opts.caseSensitive ?? this.search.caseSensitive;
+    const wholeWord = opts.wholeWord ?? this.search.wholeWord;
     this.cancelSearch();
     this.search.query = query;
     this.search.caseSensitive = caseSensitive;
+    this.search.wholeWord = wholeWord;
     this.search.matches = [];
     this.search.current = -1;
     this.search.pagesDone = 0;
     if (!query.trim() || !this.pages.length) return;
     this.search.running = true;
-    const { reqId, promise } = this.engine.search(query, caseSensitive, (matches, pagesDone) => {
+    const { reqId, promise } = this.engine.search(query, { caseSensitive, wholeWord }, (matches, pagesDone) => {
       if (matches.length) {
         this.search.matches = [...this.search.matches, ...matches];
         if (this.search.current < 0) this.search.current = 0;

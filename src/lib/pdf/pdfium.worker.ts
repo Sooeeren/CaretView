@@ -31,6 +31,7 @@ import type {
   ToWorker,
 } from './protocol';
 import type { Rotation } from './coords';
+import { findAll, type FindOptions } from './text';
 
 const FPDF_ANNOT = 0x01;
 const FPDF_LCD_TEXT = 0x02;
@@ -1482,19 +1483,17 @@ function chunked(reqId: number, priority: number, pages: number, perChunk: numbe
   next(0);
 }
 
-function search(reqId: number, query: string, caseSensitive: boolean, limit: number) {
-  const needle = caseSensitive ? query : query.toLowerCase();
+function search(reqId: number, query: string, opts: FindOptions, limit: number) {
   const pages = M().FPDF_GetPageCount(doc);
   let found = 0;
   chunked(reqId, 5e8, pages, 8, (from, to, last) => {
     const matches: SearchMatch[] = [];
     for (let p = from; p < to && found < limit; p++) {
       const text = pageText(p);
-      const hay = caseSensitive ? text : text.toLowerCase();
-      for (let i = hay.indexOf(needle); i >= 0 && found < limit; i = hay.indexOf(needle, i + needle.length)) {
+      for (const i of findAll(text, query, opts, limit - found)) {
         const cs = Math.max(0, i - 40);
-        const context = text.slice(cs, i + needle.length + 60).replace(/[\r\n]+/g, ' ');
-        matches.push({ page: p, start: i, length: needle.length, context, contextStart: i - cs });
+        const context = text.slice(cs, i + query.length + 60).replace(/[\r\n]+/g, ' ');
+        matches.push({ page: p, start: i, length: query.length, context, contextStart: i - cs });
         found++;
       }
     }
@@ -1586,7 +1585,7 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
       break;
     case 'search':
       if (!doc) post({ type: 'searchProgress', reqId: msg.reqId, matches: [], pagesDone: 0, done: true });
-      else search(msg.reqId, msg.query, msg.caseSensitive, msg.limit);
+      else search(msg.reqId, msg.query, { caseSensitive: msg.caseSensitive, wholeWord: msg.wholeWord }, msg.limit);
       break;
     case 'cancel': {
       const ids = new Set(msg.reqIds);

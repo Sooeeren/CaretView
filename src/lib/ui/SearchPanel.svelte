@@ -1,3 +1,15 @@
+<script lang="ts" module>
+  import type { DocState as Doc } from '$lib/doc.svelte';
+  // Shared by every tab's panel, so switching tabs keeps the choice.
+  let allTabs = $state(false);
+  /** Another open tab, for searching every tab at once. */
+  export interface OtherTab {
+    id: number;
+    name: string;
+    doc: Doc;
+  }
+</script>
+
 <script lang="ts">
   // Full-text search. Results stream in page by page; Enter / Shift+Enter (or F3 /
   // Shift+F3 anywhere) step through them.
@@ -5,7 +17,31 @@
   import type { DocState } from '$lib/doc.svelte';
   import Icon from './Icon.svelte';
 
-  let { doc, onreveal, focusToken = 0 }: { doc: DocState; onreveal: (index: number) => void; focusToken?: number } = $props();
+  import { pageLabel } from '$lib/pagelabels';
+
+  let {
+    doc,
+    onreveal,
+    focusToken = 0,
+    others = [],
+    onrevealin,
+  }: {
+    doc: DocState;
+    onreveal: (index: number) => void;
+    focusToken?: number;
+    others?: OtherTab[];
+    /** Show a match in another tab (switching to it). */
+    onrevealin?: (tabId: number, index: number) => void;
+  } = $props();
+
+  const OTHER_SHOW = 50;
+
+  /** Run the search here, and in the other tabs too when asked. */
+  function run(q: string, opts: { caseSensitive?: boolean; wholeWord?: boolean } = {}) {
+    doc.runSearch(q, opts);
+    const o = { caseSensitive: doc.search.caseSensitive, wholeWord: doc.search.wholeWord };
+    for (const t of others) t.doc.runSearch(allTabs ? q : '', o);
+  }
 
   let input: HTMLInputElement;
   let query = $state(untrack(() => doc.search.query));
@@ -23,7 +59,7 @@
 
   function onInput() {
     clearTimeout(timer);
-    timer = setTimeout(() => doc.runSearch(query), 180);
+    timer = setTimeout(() => run(query), 180);
   }
 
   export function step(dir: 1 | -1) {
@@ -39,13 +75,13 @@
       e.preventDefault();
       clearTimeout(timer);
       if (query !== doc.search.query) {
-        doc.runSearch(query);
+        run(query);
         return;
       }
       step(e.shiftKey ? -1 : 1);
     } else if (e.key === 'Escape') {
       query = '';
-      doc.runSearch('');
+      run('');
     }
   }
 
@@ -80,17 +116,29 @@
       class:on={doc.search.caseSensitive}
       title="Match case"
       aria-pressed={doc.search.caseSensitive}
-      onclick={() => doc.runSearch(query, !doc.search.caseSensitive)}>Aa</button
+      onclick={() => run(query, { caseSensitive: !doc.search.caseSensitive })}>Aa</button
+    >
+    <button
+      class="opt word"
+      class:on={doc.search.wholeWord}
+      title="Whole words only"
+      aria-pressed={doc.search.wholeWord}
+      onclick={() => run(query, { wholeWord: !doc.search.wholeWord })}>ab</button
     >
   </div>
   <div class="bar">
     <span class="status">{status}</span>
+    {#if others.length}
+      <label class="all" title="Also search the other open tabs">
+        <input type="checkbox" bind:checked={allTabs} onchange={() => run(query)} /> All tabs
+      </label>
+    {/if}
     <button title="Previous (Shift+F3)" disabled={!total} onclick={() => step(-1)}><Icon name="up" size={15} /></button>
     <button title="Next (F3)" disabled={!total} onclick={() => step(1)}><Icon name="down" size={15} /></button>
   </div>
   <div class="results" bind:this={list}>
     {#each groups as g (g.page)}
-      <div class="page">Page {g.page + 1}</div>
+      <div class="page">Page {pageLabel(doc.pages, g.page)}</div>
       {#each g.items as { i, m } (i)}
         <button class="hit" class:current={i === doc.search.current} onclick={() => ((doc.search.current = i), onreveal(i))}>
           {m.context.slice(0, m.contextStart)}<mark>{m.context.slice(m.contextStart, m.contextStart + m.length)}</mark>{m.context.slice(m.contextStart + m.length)}
@@ -98,6 +146,22 @@
       {/each}
     {/each}
     {#if total > SHOW}<p class="more">Showing the first {SHOW}. Use F3 to step through all {total.toLocaleString()}.</p>{/if}
+    {#if allTabs && doc.search.query}
+      {#each others as t (t.id)}
+        {@const n = t.doc.search.matches.length}
+        <div class="tab-head" title={t.name}>
+          <span>{t.name}</span>
+          <small>{t.doc.search.running && !n ? 'Searching…' : `${n.toLocaleString()} match${n === 1 ? '' : 'es'}`}</small>
+        </div>
+        {#each t.doc.search.matches.slice(0, OTHER_SHOW) as m, i (i)}
+          <button class="hit" onclick={() => onrevealin?.(t.id, i)}>
+            <span class="where">p. {pageLabel(t.doc.pages, m.page)}</span>
+            {m.context.slice(0, m.contextStart)}<mark>{m.context.slice(m.contextStart, m.contextStart + m.length)}</mark>{m.context.slice(m.contextStart + m.length)}
+          </button>
+        {/each}
+        {#if n > OTHER_SHOW}<p class="more">Open {t.name} to see all {n.toLocaleString()}.</p>{/if}
+      {/each}
+    {/if}
   </div>
 </div>
 
@@ -216,6 +280,41 @@
     background: rgb(255 200 0 / 0.55);
     color: inherit;
     border-radius: 2px;
+  }
+  .all {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: 6px;
+  }
+  .tab-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 8px 8px 2px;
+    border-top: 1px solid var(--border);
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .tab-head span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tab-head small {
+    margin-left: auto;
+    flex: none;
+    color: var(--muted);
+    font-weight: 400;
+  }
+  .where {
+    color: var(--muted);
+    margin-right: 4px;
+  }
+  .word {
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
   .more {
     margin: 10px 8px;

@@ -1284,7 +1284,19 @@
         {:else if id === 'outline'}
           <OutlinePanel engine={tab!.engine} {pages} current={page} ongo={(p, y) => (remember(), viewer?.goToPoint(p, y))} />
         {:else if id === 'search'}
-          <SearchPanel {doc} onreveal={revealMatch} focusToken={searchFocus} />
+          <SearchPanel
+            {doc}
+            onreveal={revealMatch}
+            focusToken={searchFocus}
+            others={tabs.filter((t) => t !== active).map((t) => ({ id: t.id, name: t.fileName, doc: t.doc }))}
+            onrevealin={async (id, i) => {
+              const t = tabs.find((x) => x.id === id);
+              if (!t) return;
+              await activate(t);
+              t.doc.search.current = i;
+              revealMatch(i);
+            }}
+          />
         {:else if id === 'comments'}
           <CommentsPanel {doc} onreveal={revealAnnot} onexport={exportHighlights} />
         {/if}

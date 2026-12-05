@@ -235,7 +235,7 @@ export type ToWorker =
   /** A copy of the document with fields and annotations baked into the pages. */
   | { type: 'flatten'; reqId: number }
   | { type: 'outline'; reqId: number }
-  | { type: 'search'; reqId: number; query: string; caseSensitive: boolean; limit: number }
+  | { type: 'search'; reqId: number; query: string; caseSensitive: boolean; wholeWord: boolean; limit: number }
   | { type: 'apply'; reqId: number; op: EditOp }
   | { type: 'save'; reqId: number }
   /** Load another PDF to insert pages from; replies with a source id. */

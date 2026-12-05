@@ -128,3 +128,25 @@ export function rectsFromQuads(q: number[]): PdfRect[] {
 export function rectContains(r: PdfRect, x: number, y: number, slop = 0) {
   return x >= r.left - slop && x <= r.right + slop && y >= r.bottom - slop && y <= r.top + slop;
 }
+
+export interface FindOptions {
+  caseSensitive: boolean;
+  /** Only matches with no letter or digit right before or after them. */
+  wholeWord: boolean;
+}
+
+const WORD_CHAR = /[\p{L}\p{N}_]/u;
+
+/** Start offsets of every match of `query` in `text`, at most `limit` of them. */
+export function findAll(text: string, query: string, opts: FindOptions, limit = Infinity): number[] {
+  if (!query) return [];
+  const hay = opts.caseSensitive ? text : text.toLowerCase();
+  const needle = opts.caseSensitive ? query : query.toLowerCase();
+  const out: number[] = [];
+  for (let i = hay.indexOf(needle); i >= 0 && out.length < limit; i = hay.indexOf(needle, i + 1)) {
+    if (opts.wholeWord && (WORD_CHAR.test(text[i - 1] ?? '') || WORD_CHAR.test(text[i + needle.length] ?? ''))) continue;
+    out.push(i);
+    i += needle.length - 1; // matches don't overlap
+  }
+  return out;
+}

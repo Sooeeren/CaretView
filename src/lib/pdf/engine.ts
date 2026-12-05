@@ -2,6 +2,7 @@
 // streamed search results and a change signal after edits.
 
 import type { AnnotInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageSize, PdfRect, SearchMatch, ToWorker } from './protocol';
+import type { FindOptions } from './text';
 import PdfiumWorker from './pdfium.worker?worker';
 
 type Pending = {
@@ -110,9 +111,9 @@ export class PdfEngine {
   }
 
   /** Streams matches through onMatches; the promise settles when the search ends. */
-  search(query: string, caseSensitive: boolean, onMatches: (m: SearchMatch[], pagesDone: number) => void, limit = 5000) {
+  search(query: string, opts: FindOptions, onMatches: (m: SearchMatch[], pagesDone: number) => void, limit = 5000) {
     return this.request<void>(
-      (reqId) => ({ type: 'search', reqId, query, caseSensitive, limit }),
+      (reqId) => ({ type: 'search', reqId, query, caseSensitive: opts.caseSensitive, wholeWord: opts.wholeWord, limit }),
       [],
       (msg) => onMatches(msg.matches, msg.pagesDone),
     );

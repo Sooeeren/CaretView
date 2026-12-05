@@ -33,6 +33,7 @@ These rules decide the trade-offs further down.
 | Outline / bookmarks panel | Read from `FPDFBookmark_*`, click to jump | P0 |
 | Text selection and copy | Glyph boxes from `FPDFText_*`; double-click selects a word, triple-click a line | P0 |
 | Search | Find bar with live highlights of every hit, match count, and search running in the worker | P0 |
+| Search options | Match case, whole words only, and search every open tab at once (results grouped by tab; clicking one switches to it) | P1 |
 | Internal and external links | Clickable link annotations. External URLs open in the system browser after a confirmation | P0 |
 | Remember position | Reopening a file returns to the same page and zoom | P0 |
 | Page labels | Show the numbers the book prints on its pages (i, ii, iii, then 1, 2, 3); the page box accepts a label or a page number | P1 |
@@ -351,6 +352,7 @@ Each milestone ends with a usable app.
 - Printing draws pages as pictures, so text in the printout can't be selected in a "Print to PDF" copy. Very long documents at 300 dpi use a lot of memory while the dialog is open.
 - Still to check by hand: printing to a real printer and to "Microsoft Print to PDF" from the desktop app, including a landscape page.
 - Done: page labels, read from the PDF with the page sizes. The status bar shows "iii (3 of 10)", thumbnails show the label, and the page box takes a label first, then a page number. Print ranges still use page numbers.
+- Done: search options. Whole words skips matches inside longer words (letters and digits in any script count as word characters). "All tabs" runs the same search in every tab's own worker and lists up to 50 hits per other tab.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 

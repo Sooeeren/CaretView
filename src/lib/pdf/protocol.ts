@@ -241,7 +241,9 @@ export type ToWorker =
   /** Copy pages into a new PDF and return its bytes (extract, split). */
   | { type: 'extract'; reqId: number; pages: number[] }
   /** The box around everything drawn on each page (for trimming margins); null if blank. */
-  | { type: 'contentBoxes'; reqId: number; pages: number[] };
+  | { type: 'contentBoxes'; reqId: number; pages: number[] }
+  /** A whole page as an encoded picture, for printing and image export. */
+  | { type: 'pageImage'; reqId: number; page: number; scale: number; annots: boolean; format: 'image/png' | 'image/jpeg'; quality?: number };
 
 export type FromWorker =
   | { type: 'opened'; reqId: number; pages: PageSize[] }
@@ -257,4 +259,5 @@ export type FromWorker =
   | { type: 'source'; reqId: number; id: number; pages: number }
   | { type: 'rects'; reqId: number; rects: (PdfRect | null)[] }
   | { type: 'saved'; reqId: number; data: ArrayBuffer }
+  | { type: 'image'; reqId: number; blob: Blob; width: number; height: number }
   | { type: 'error'; reqId: number; message: string; code?: 'password' };

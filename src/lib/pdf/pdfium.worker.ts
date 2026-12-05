@@ -35,6 +35,7 @@ import type { Rotation } from './coords';
 const FPDF_ANNOT = 0x01;
 const FPDF_LCD_TEXT = 0x02;
 const FPDF_REVERSE_BYTE_ORDER = 0x10; // output RGBA instead of BGRA
+const FPDF_PRINTING = 0x800; // draw as for a printer (honours annotations' print flags)
 const FPDF_ANNOT_FLAG_PRINT = 1 << 2;
 const ERR_PASSWORD = 4;
 
@@ -214,6 +215,33 @@ function render(job: Extract<ToWorker, { type: 'render' }>): ImageBitmap {
       const canvas = new OffscreenCanvas(w, h);
       canvas.getContext('2d')!.putImageData(new ImageData(pixels, w, h), 0, 0);
       return canvas.transferToImageBitmap();
+    } finally {
+      m.FPDFBitmap_Destroy(bmp);
+    }
+  });
+}
+
+/**
+ * A whole page drawn for print or export, encoded off the main thread. Form values are
+ * always drawn; other annotations only with `annots`.
+ */
+function pageImage(job: Extract<ToWorker, { type: 'pageImage' }>) {
+  const m = M();
+  return withPage(job.page, (page) => {
+    const w = Math.max(1, Math.round(m.FPDF_GetPageWidthF(page) * job.scale));
+    const h = Math.max(1, Math.round(m.FPDF_GetPageHeightF(page) * job.scale));
+    const bmp = m.FPDFBitmap_Create(w, h, 1);
+    try {
+      m.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
+      const flags = (job.annots ? FPDF_ANNOT : 0) | FPDF_PRINTING | FPDF_REVERSE_BYTE_ORDER;
+      m.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, flags);
+      if (form) m.FPDF_FFLDraw(form, bmp, page, 0, 0, w, h, 0, flags | FPDF_ANNOT);
+      const ptr = m.FPDFBitmap_GetBuffer(bmp);
+      const pixels = new Uint8ClampedArray(w * h * 4);
+      pixels.set(heap().subarray(ptr, ptr + pixels.length));
+      const canvas = new OffscreenCanvas(w, h);
+      canvas.getContext('2d')!.putImageData(new ImageData(pixels, w, h), 0, 0);
+      return { canvas, width: w, height: h };
     } finally {
       m.FPDFBitmap_Destroy(bmp);
     }
@@ -1581,6 +1609,20 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
       break;
     case 'loadSource':
       now(msg.reqId, () => post({ type: 'source', reqId: msg.reqId, ...loadSource(new Uint8Array(msg.data)) }));
+      break;
+    case 'pageImage':
+      enqueue({
+        reqId: msg.reqId,
+        priority: 7e8, // after what's on screen
+        run: () => {
+          const { canvas, width, height } = pageImage(msg);
+          // Encoding is asynchronous, so other queued work carries on meanwhile.
+          canvas
+            .convertToBlob({ type: msg.format, quality: msg.quality })
+            .then((blob) => post({ type: 'image', reqId: msg.reqId, blob, width, height }))
+            .catch((e) => fail(msg.reqId, e));
+        },
+      });
       break;
     case 'contentBoxes':
       now(msg.reqId, () => post({ type: 'rects', reqId: msg.reqId, rects: msg.pages.map(contentBox) }));

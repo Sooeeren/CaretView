@@ -149,6 +149,7 @@ These rules decide the trade-offs further down.
 |---|---|---|
 | Undo and redo | Unlimited, per document, including page operations. Ctrl+Z / Ctrl+Y | P0 |
 | Save, Save As, autosave recovery | Saves are incremental (only the changes are appended), so existing digital signatures stay valid. A recovery file is written every 30 s while there are unsaved edits | P0 |
+| Print | Ctrl+P. Choose pages before anything is drawn, with or without marks, at 150 or 300 dpi. Each page prints on a sheet of its own size | P0 |
 | Unsaved-changes guard | Warns before a tab or the window closes with unsaved edits | P0 |
 | Command palette | Ctrl+K searches every command and tool | P1 |
 | Default PDF app | `.pdf` file association, plus "Open with" from Explorer | P1 |
@@ -345,6 +346,9 @@ Each milestone ends with a usable app.
 - Changes apply and are saved at once, with no OK button. Theme and pen presets are still stored where they were, so the View menu and the options bar stay in step with the dialog.
 - Checked in the browser build: the name on a new sticky note, Fit page for a new document, a remembered zoom winning over the default, the theme changing, presets and memory saved, and everything kept after a reload.
 - Done: back and forward (View menu, Alt+←/→, mouse side buttons). Each tab keeps its own history; scrolling and the page arrows aren't jumps. Moving or deleting pages clears it, because page numbers then point elsewhere.
+- Done: printing (File → Print…, Ctrl+P). The worker draws each chosen page as a PNG, encoded off the main thread; the pages go into a print-only part of the window and the system print dialog prints only that. Form values always print; comments, highlights and drawings are optional.
+- Printing draws pages as pictures, so text in the printout can't be selected in a "Print to PDF" copy. Very long documents at 300 dpi use a lot of memory while the dialog is open.
+- Still to check by hand: printing to a real printer and to "Microsoft Print to PDF" from the desktop app, including a landscape page.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 

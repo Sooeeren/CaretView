@@ -55,6 +55,7 @@ export class PdfEngine {
         case 'saved': return p.resolve(msg.data);
         case 'source': return p.resolve({ id: msg.id, pages: msg.pages });
         case 'rects': return p.resolve(msg.rects);
+        case 'image': return p.resolve({ blob: msg.blob, width: msg.width, height: msg.height });
         case 'error':
           return p.reject(msg.code === 'password' ? new PasswordError(msg.message) : new Error(msg.message));
       }
@@ -144,6 +145,22 @@ export class PdfEngine {
   /** The box around each page's visible content (null for blank pages). */
   contentBoxes(pages: number[]): Promise<(PdfRect | null)[]> {
     return this.request<(PdfRect | null)[]>((reqId) => ({ type: 'contentBoxes', reqId, pages })).promise;
+  }
+
+  /**
+   * A whole page as a PNG or JPEG at `scale` pixels per point, encoded in the worker.
+   * Without annots, only the page and its form field values are drawn.
+   */
+  pageImage(page: number, scale: number, opts: { annots: boolean; format?: 'image/png' | 'image/jpeg'; quality?: number }) {
+    return this.request<{ blob: Blob; width: number; height: number }>((reqId) => ({
+      type: 'pageImage',
+      reqId,
+      page,
+      scale,
+      annots: opts.annots,
+      format: opts.format ?? 'image/png',
+      quality: opts.quality,
+    }));
   }
 
   cancel(reqIds: number[]) {

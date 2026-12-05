@@ -14,6 +14,7 @@
   import { pageRectToView } from '$lib/pdf/coords';
   import About from '$lib/about/About.svelte';
   import Preferences from '$lib/ui/Preferences.svelte';
+  import PrintDialog from '$lib/ui/PrintDialog.svelte';
   import { effectiveAuthor, memoryFactor, settings, zoomFor } from '$lib/settings.svelte';
   import TitleBar, { type MenuDef, type MenuItem } from '$lib/ui/TitleBar.svelte';
   import ToolRail from '$lib/ui/ToolRail.svelte';
@@ -80,6 +81,7 @@
   let dragging = $state(false);
   let aboutOpen = $state(false);
   let prefsOpen = $state(false);
+  let printOpen = $state(false);
   let paletteOpen = $state(false);
   let recent = $state(loadRecent());
   function setRecent(list: string[]) {
@@ -872,6 +874,7 @@
     toggle_theme: () => setTheme(dark ? 'paper' : 'ink'),
     about: () => (aboutOpen = true),
     preferences: () => (prefsOpen = true),
+    print: () => hasDoc && (printOpen = true),
     nav_back: () => navigate(-1),
     nav_forward: () => navigate(1),
     fill_form: async () => {
@@ -919,6 +922,7 @@
         { sep: true },
         { id: 'save', label: 'Save', kbd: 'Ctrl+S', disabled: !hasDoc },
         { id: 'save_as', label: 'Save As…', kbd: 'Ctrl+Shift+S', disabled: !hasDoc },
+        { id: 'print', label: 'Print…', kbd: 'Ctrl+P', disabled: !hasDoc },
         { sep: true },
         { heading: 'Export' },
         { id: 'export_highlights', label: 'Highlights and Notes to Markdown…', disabled: !hasDoc },
@@ -1059,7 +1063,7 @@
   );
 
   function onKey(e: KeyboardEvent) {
-    if (dialog || paletteOpen || prefsOpen) return;
+    if (dialog || paletteOpen || prefsOpen || printOpen) return;
     const typing = isTextField(e.target);
     if (e.key === 'F4') return (e.preventDefault(), command('toggle_panel'));
     if (e.key === 'F3') return (e.preventDefault(), command(e.shiftKey ? 'find_prev' : 'find_next'));
@@ -1091,6 +1095,8 @@
     let id: string | undefined;
     if (k === 'k') id = 'palette';
     else if (k === ',') id = 'preferences';
+    // Without this, WebView2 would print the app's own window.
+    else if (k === 'p' && !e.shiftKey) id = 'print';
     else if (k === 'w') id = 'close_tab';
     else if (k === 'tab') id = e.shiftKey ? 'prev_tab' : 'next_tab';
     else if (k === 'pagedown') id = 'next_tab';
@@ -1297,6 +1303,7 @@
   />
 
   <About bind:open={aboutOpen} />
+  <PrintDialog bind:open={printOpen} engine={active?.engine ?? null} count={pages.length} current={page} />
   <Preferences bind:open={prefsOpen} {theme} ontheme={setTheme} {accountName} />
   <CommandPalette bind:open={paletteOpen} commands={paletteCommands} onrun={command} />
   <Dialog spec={dialog} onclose={closeDialog} />

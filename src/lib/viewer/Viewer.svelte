@@ -16,6 +16,7 @@
   import { pageRectToView, pageToView, viewToPage } from '../pdf/coords';
   import type { PageSize, PdfRect } from '../pdf/protocol';
   import type { DocState } from '../doc.svelte';
+  import type { Spot } from '../navhistory';
   import PageOverlay, { type OverlayActions } from './PageOverlay.svelte';
   import EditLayer, { type EditActions } from './EditLayer.svelte';
   import FormLayer from './FormLayer.svelte';
@@ -476,6 +477,19 @@
     if (!pages.length) return;
     const p = pages[pageAt(scroller.scrollTop + viewH / 3)];
     setZoom(Math.min((viewW - PAD * 2) / p.width, (viewH - PAD * 2) / p.height));
+  }
+
+  /** Where the view is, as a page and how far down it (for back and forward). */
+  export function where(): Spot | null {
+    if (!pages.length) return null;
+    const p = pageAt(scroller.scrollTop + PAD / 2);
+    return { page: p, frac: Math.max(0, (scroller.scrollTop + PAD / 2 - layout.tops[p]) / layout.h[p]) };
+  }
+
+  export function goToSpot(s: Spot) {
+    if (!pages.length) return;
+    const p = Math.max(0, Math.min(pages.length - 1, s.page));
+    scroller.scrollTop = layout.tops[p] + s.frac * layout.h[p] - PAD / 2;
   }
 
   export function goToPage(i: number) {

@@ -35,6 +35,7 @@ These rules decide the trade-offs further down.
 | Search | Find bar with live highlights of every hit, match count, and search running in the worker | P0 |
 | Internal and external links | Clickable link annotations. External URLs open in the system browser after a confirmation | P0 |
 | Remember position | Reopening a file returns to the same page and zoom | P0 |
+| Back and forward | Alt+← / Alt+→ and the mouse's side buttons return to where you were before following a link, bookmark, search hit, thumbnail or typed page number | P1 |
 | Tabs | Several documents at once. Each tab has its own document in the shared worker | P1 |
 | Page layouts | Continuous, single page, two-page spread (with a cover-page option), and horizontal scroll | P1 |
 | Night reading | Inverts page colours but keeps images natural (smart invert), or applies a sepia tint | P1 |
@@ -343,6 +344,7 @@ Each milestone ends with a usable app.
 - Done: Preferences (Edit → Preferences…, Ctrl+,). It sets your name for new comments, highlights and stamps (empty means the Windows account name), the zoom for documents opened for the first time, whether to reopen at the remembered page and zoom, the theme, the three pen presets, and how much memory rendered pages of the document on screen may use (Low, Normal or High: 400 MB, 800 MB or 1.2 GB, so High stays under the 1.5 GB cap in §7).
 - Changes apply and are saved at once, with no OK button. Theme and pen presets are still stored where they were, so the View menu and the options bar stay in step with the dialog.
 - Checked in the browser build: the name on a new sticky note, Fit page for a new document, a remembered zoom winning over the default, the theme changing, presets and memory saved, and everything kept after a reload.
+- Done: back and forward (View menu, Alt+←/→, mouse side buttons). Each tab keeps its own history; scrolling and the page arrows aren't jumps. Moving or deleting pages clears it, because page numbers then point elsewhere.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 

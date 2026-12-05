@@ -4,6 +4,7 @@
 import { DocState } from './doc.svelte';
 import { History, type HistoryState } from './edit/history';
 import { recoveryKey } from './files';
+import { NavHistory } from './navhistory';
 import { PdfEngine } from './pdf/engine';
 import type { EditOp } from './pdf/protocol';
 
@@ -21,6 +22,10 @@ export class Tab {
   page = $state(0);
   zoom = $state(1);
   fitWidth = $state(true);
+  /** Back and forward through jumps; the flags mirror it for the menus. */
+  readonly nav = new NavHistory();
+  canBack = $state(false);
+  canForward = $state(false);
   /** Fit the page on first showing (the "Fit page" default zoom for a new document). */
   fitPageOnShow = false;
   /** Unsaved changes that came from a recovery file rather than this session's history. */
@@ -38,6 +43,11 @@ export class Tab {
       this.hist = s;
       this.changeCount++;
     });
+  }
+
+  syncNav() {
+    this.canBack = this.nav.canBack;
+    this.canForward = this.nav.canForward;
   }
 
   get dirty() {

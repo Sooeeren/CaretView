@@ -133,6 +133,40 @@
     setTimeout(() => notice === msg && (notice = ''), 2200);
   }
 
+  // ---- back and forward ------------------------------------------------------------------
+
+  /** Note where the view is before a jump, so Back can return there. */
+  function remember() {
+    const here = viewer?.where();
+    if (!active || !here) return;
+    active.nav.record(here);
+    active.syncNav();
+  }
+
+  function navigate(dir: -1 | 1) {
+    const t = active;
+    const here = viewer?.where();
+    if (!t || !here) return;
+    const to = dir < 0 ? t.nav.goBack(here) : t.nav.goForward(here);
+    t.syncNav();
+    if (to) viewer?.goToSpot(to);
+  }
+
+  // Moving or deleting pages changes what a page number points at.
+  // Kept per document, so switching tabs isn't mistaken for a change.
+  const navPages = new WeakMap<DocState, PageSize[]>();
+  $effect(() => {
+    const t = active;
+    if (!t) return;
+    const p = t.doc.pages;
+    const before = navPages.get(t.doc);
+    navPages.set(t.doc, p);
+    if (before && before !== p) {
+      t.nav.clear();
+      t.syncNav();
+    }
+  });
+
   // ---- tabs -----------------------------------------------------------------------------
 
   function createTab() {
@@ -454,7 +488,10 @@
         });
     },
     async followLink(link) {
-      if (link.page !== undefined) return viewer?.goToPoint(link.page, link.y);
+      if (link.page !== undefined) {
+        remember();
+        return viewer?.goToPoint(link.page, link.y);
+      }
       if (!link.uri) return;
       const r = await ask({
         title: 'Open this link?',
@@ -693,6 +730,7 @@
     const d = doc;
     const m = d.search.matches[i];
     if (!m) return;
+    remember();
     viewer?.goToPage(m.page);
     const data = await d.loadPage(m.page);
     if (d !== doc) return;
@@ -709,6 +747,7 @@
 
   async function revealAnnot(a: AnnotInfo) {
     const d = doc;
+    remember();
     viewer?.goToPage(a.page);
     await d.loadPage(a.page);
     if (d !== doc) return;
@@ -833,6 +872,8 @@
     toggle_theme: () => setTheme(dark ? 'paper' : 'ink'),
     about: () => (aboutOpen = true),
     preferences: () => (prefsOpen = true),
+    nav_back: () => navigate(-1),
+    nav_forward: () => navigate(1),
     fill_form: async () => {
       if (!hasDoc) return;
       tools.select('select');
@@ -917,6 +958,9 @@
         { id: 'actual_size', label: 'Actual Size', kbd: 'Ctrl+1', disabled: !hasDoc },
         { id: 'fit_width', label: 'Fit Width', kbd: 'Ctrl+0', disabled: !hasDoc },
         { id: 'fit_page', label: 'Fit Page', kbd: 'Ctrl+2', disabled: !hasDoc },
+        { sep: true },
+        { id: 'nav_back', label: 'Back', kbd: 'Alt+←', disabled: !active?.canBack },
+        { id: 'nav_forward', label: 'Forward', kbd: 'Alt+→', disabled: !active?.canForward },
         { sep: true },
         { heading: 'Page layout' },
         { id: 'layout_continuous', label: 'Continuous', checked: true },
@@ -1019,6 +1063,11 @@
     const typing = isTextField(e.target);
     if (e.key === 'F4') return (e.preventDefault(), command('toggle_panel'));
     if (e.key === 'F3') return (e.preventDefault(), command(e.shiftKey ? 'find_prev' : 'find_next'));
+    if (e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !typing) {
+      // Also keeps WebView2 from treating it as browser back/forward.
+      e.preventDefault();
+      return command(e.key === 'ArrowLeft' ? 'nav_back' : 'nav_forward');
+    }
     if (!(e.ctrlKey || e.metaKey)) {
       if (typing || e.altKey) return;
       if (e.key === 'Escape') {
@@ -1094,12 +1143,21 @@
       if (!isTauri && tabs.some((t) => t.dirty)) e.preventDefault();
     };
     window.addEventListener('beforeunload', beforeUnload);
+    // The mouse's back and forward side buttons. Captured, so page layers that stop
+    // pointer events can't swallow them.
+    const onSideButton = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      if (!dialog && !paletteOpen && !prefsOpen) command(e.button === 3 ? 'nav_back' : 'nav_forward');
+    };
+    window.addEventListener('mouseup', onSideButton, true);
     return () => {
       clearInterval(timer);
       offDrop.then((fn) => fn());
       offOpen.then((fn) => fn());
       offClose.then((fn) => fn());
       window.removeEventListener('beforeunload', beforeUnload);
+      window.removeEventListener('mouseup', onSideButton, true);
       for (const t of tabs) t.destroy();
     };
   });
@@ -1160,7 +1218,11 @@
           {page}
           count={pages.length}
           {zoom}
-          ongoto={(p) => viewer?.goToPage(p)}
+          ongoto={(p) => {
+            // The arrows step one page; only a typed page number is a jump.
+            if (Math.abs(p - page) > 1) remember();
+            viewer?.goToPage(p);
+          }}
           onzoom={(f) => viewer?.zoomBy(f)}
           onfit={() => viewer?.fit()}
         />
@@ -1194,7 +1256,7 @@
           current={page}
           onclose={(p) => {
             organizerOpen = false;
-            if (p !== undefined) tick().then(() => viewer?.goToPage(p));
+            if (p !== undefined) tick().then(() => (remember(), viewer?.goToPage(p)));
           }}
           oninsertpdf={insertPdfPages}
           onextract={extractPages}
@@ -1211,9 +1273,9 @@
       {#snippet content(id: PanelId)}
         {#each [active] as tab (tab?.id)}
         {#if id === 'pages'}
-          <Thumbnails engine={tab!.engine} {pages} current={page} ongoto={(p) => viewer?.goToPage(p)} />
+          <Thumbnails engine={tab!.engine} {pages} current={page} ongoto={(p) => (remember(), viewer?.goToPage(p))} />
         {:else if id === 'outline'}
-          <OutlinePanel engine={tab!.engine} {pages} current={page} ongo={(p, y) => viewer?.goToPoint(p, y)} />
+          <OutlinePanel engine={tab!.engine} {pages} current={page} ongo={(p, y) => (remember(), viewer?.goToPoint(p, y))} />
         {:else if id === 'search'}
           <SearchPanel {doc} onreveal={revealMatch} focusToken={searchFocus} />
         {:else if id === 'comments'}

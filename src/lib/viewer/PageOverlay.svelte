@@ -6,6 +6,8 @@
     markup(page: number, subtype: MarkupSubtype, rects: PdfRect[], opts?: { color?: RGB; openNote?: boolean }): void;
     followLink(link: LinkInfo): void;
     copy(text: string): void;
+    /** The mouse rests on an internal link (null when it leaves one), for a preview. */
+    hoverLink?(link: LinkInfo | null, at: { x: number; y: number }): void;
   }
 </script>
 
@@ -192,7 +194,10 @@
   function onMove(e: PointerEvent) {
     if (!data || !geo) return;
     const v = local(e);
-    if (!drag) return updateCursor(v);
+    if (!drag) {
+      updateCursor(v);
+      return hoverLink(e, v);
+    }
     if (drag.kind === 'area') {
       drag.x1 = Math.max(0, Math.min(width, v.x));
       drag.y1 = Math.max(0, Math.min(height, v.y));
@@ -251,6 +256,13 @@
     }
   }
 
+  function hoverLink(e: PointerEvent, v: { x: number; y: number }) {
+    if (!actions.hoverLink || !geo) return;
+    const p = viewToPage(geo, v, scale);
+    const link = e.pointerType === 'mouse' && tool === 'select' && !hand ? linkAt(p.x, p.y) : undefined;
+    actions.hoverLink(link?.page !== undefined ? link : null, { x: e.clientX, y: e.clientY });
+  }
+
   function updateCursor(v: { x: number; y: number }) {
     if (hand || !geo || !data) return;
     if (tool === 'area') return void (cursor = 'crosshair');
@@ -290,6 +302,7 @@
   onclick={onTap}
   onpointerdown={onDown}
   onpointermove={onMove}
+  onpointerleave={(e) => actions.hoverLink?.(null, { x: e.clientX, y: e.clientY })}
   onpointerup={onUp}
   onpointercancel={() => (drag = null)}
 >

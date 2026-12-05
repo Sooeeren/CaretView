@@ -20,6 +20,8 @@
   import PageOverlay, { type OverlayActions } from './PageOverlay.svelte';
   import EditLayer, { type EditActions } from './EditLayer.svelte';
   import FormLayer from './FormLayer.svelte';
+  import LinkPreview from './LinkPreview.svelte';
+  import type { LinkInfo } from '../pdf/protocol';
 
   let {
     engine,
@@ -366,7 +368,24 @@
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let frame = 0;
 
+  // ---- link preview ----------------------------------------------------------------------
+  // Shown after the mouse rests on an internal link; scrolling hides it.
+  let preview = $state<{ link: LinkInfo; x: number; y: number } | null>(null);
+  let hovered: LinkInfo | null = null;
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  const PREVIEW_DELAY = 300;
+
+  function hoverLink(link: LinkInfo | null, at: { x: number; y: number }) {
+    if (link === hovered) return;
+    hovered = link;
+    clearTimeout(previewTimer);
+    preview = null;
+    if (link) previewTimer = setTimeout(() => (preview = { link, ...at }), PREVIEW_DELAY);
+  }
+  const overlayActions = $derived<OverlayActions>({ ...actions, hoverLink });
+
   function onScroll() {
+    if (hovered) hoverLink(null, { x: 0, y: 0 });
     if (!frame) frame = requestAnimationFrame(() => update());
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => update(false), IDLE_MS);
@@ -640,13 +659,15 @@
             style:height="{t.h / devicePixelRatio}px"
           ></canvas>
         {/each}
-        <PageOverlay {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} {actions} />
+        <PageOverlay {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={overlayActions} />
         <FormLayer {doc} page={i} width={layout.w[i]} {hand} />
         <EditLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={editActions} />
       </div>
     {/each}
   </div>
 </div>
+
+{#if preview}<LinkPreview {engine} {doc} link={preview.link} x={preview.x} y={preview.y} />{/if}
 
 <style>
   .scroller {

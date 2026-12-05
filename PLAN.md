@@ -36,6 +36,7 @@ These rules decide the trade-offs further down.
 | Search options | Match case, whole words only, and search every open tab at once (results grouped by tab; clicking one switches to it) | P1 |
 | Internal and external links | Clickable link annotations. External URLs open in the system browser after a confirmation | P0 |
 | Remember position | Reopening a file returns to the same page and zoom | P0 |
+| Link preview | Resting the mouse on an internal link ("see Figure 3", a citation) shows where it goes in a small popup, without leaving your place | P1 |
 | Fit text | Ctrl+3 zooms so the text block, not the page with its white margins, fills the window, and centres it. The file isn't changed | P1 |
 | Page labels | Show the numbers the book prints on its pages (i, ii, iii, then 1, 2, 3); the page box accepts a label or a page number | P1 |
 | Back and forward | Alt+← / Alt+→ and the mouse's side buttons return to where you were before following a link, bookmark, search hit, thumbnail or typed page number | P1 |
@@ -355,6 +356,7 @@ Each milestone ends with a usable app.
 - Done: page labels, read from the PDF with the page sizes. The status bar shows "iii (3 of 10)", thumbnails show the label, and the page box takes a label first, then a page number. Print ranges still use page numbers.
 - Done: search options. Whole words skips matches inside longer words (letters and digits in any script count as word characters). "All tabs" runs the same search in every tab's own worker and lists up to 50 hits per other tab.
 - Done: Fit Text (View menu, Ctrl+3). A one-off zoom like Fit Page, measured from the content box of the page in view and anchored at the top of the window so the line being read stays put. A blank page falls back to Fit Width.
+- Done: link previews. After 300 ms on an internal link, a 380 px strip of the target page appears near the pointer, drawn by the worker's region render at the link's destination. Scrolling or moving off hides it; the last 12 previews per document are kept until the document changes. Mouse only, not touch or pen.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 

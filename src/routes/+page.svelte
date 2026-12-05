@@ -17,6 +17,7 @@
   import PrintDialog from '$lib/ui/PrintDialog.svelte';
   import { pageLabel } from '$lib/pagelabels';
   import { citeText } from '$lib/cite';
+  import { ankiFile, type Card } from '$lib/anki';
   import { clampMarks, loadMarks, storeMarks, toggleMark } from '$lib/pagemarks';
   import { effectiveAuthor, memoryFactor, settings, zoomFor } from '$lib/settings.svelte';
   import TitleBar, { type MenuDef, type MenuItem } from '$lib/ui/TitleBar.svelte';
@@ -837,6 +838,25 @@
     }
   }
 
+  /** Highlights and notes as Anki flashcards (front: the quote, back: the note and page). */
+  async function exportAnki() {
+    const t = active;
+    if (!t) return;
+    try {
+      const all = (await t.engine.allAnnots().promise).filter((a) => a.subtype !== 'other');
+      const cards: Card[] = [];
+      for (const a of all) {
+        await t.doc.loadPage(a.page);
+        cards.push({ quote: t.doc.markedText(a), note: a.contents, pageLabel: pageLabel(t.doc.pages, a.page) });
+      }
+      if (!cards.some((c) => c.quote?.trim() || c.note.trim())) return flash('No highlights or notes to make cards from');
+      const text = ankiFile(cards, t.fileName);
+      if (await saveText(text, `${baseName(t)} flashcards.txt`, 'txt', 'Text for Anki')) flash('Exported. In Anki: File → Import');
+    } catch (e) {
+      report(e);
+    }
+  }
+
   // ---- commands (menus and shortcuts share these ids) ------------------------------------------
 
   function setTheme(t: ThemeChoice) {
@@ -853,6 +873,7 @@
     next_tab: () => stepTab(1),
     prev_tab: () => stepTab(-1),
     export_highlights: exportHighlights,
+    export_anki: exportAnki,
     exit: async () => (await import('@tauri-apps/api/window')).getCurrentWindow().close(),
     undo: () => active?.history.undo().catch(report),
     redo: () => active?.history.redo().catch(report),
@@ -950,6 +971,7 @@
         { sep: true },
         { heading: 'Export' },
         { id: 'export_highlights', label: 'Highlights and Notes to Markdown…', disabled: !hasDoc },
+        { id: 'export_anki', label: 'Highlights as Anki Flashcards…', disabled: !hasDoc },
         { id: 'flatten', label: 'Flattened PDF…', disabled: !hasDoc },
         soon('Pages as Images…', 'M6'),
         { sep: true },

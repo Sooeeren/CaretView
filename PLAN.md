@@ -63,6 +63,7 @@ These rules decide the trade-offs further down.
 | Quick-mark mode | With the highlighter active, every text selection is marked immediately, with no extra click | P1 |
 | Colour tags | Give each colour a meaning (for example yellow = important, red = question), then filter the Comments panel by tag | P1 |
 | Smart highlighter pen | A freehand highlighter that snaps to the line of text it crosses, so marks look neat even when drawn quickly | P1 |
+| Anki flashcards | Export highlights and notes as an Anki import file: the quote on the front, the note and page on the back | P2 |
 | Copy with source | Ctrl+Shift+C (or the quote button on the selection) copies “the text” (Document, p. 12), ready to cite | P1 |
 | Export highlights | Export every mark and comment to Markdown or plain text, with page numbers and the highlighted text quoted | P1 |
 
@@ -361,6 +362,8 @@ Each milestone ends with a usable app.
 - Done: link previews. After 300 ms on an internal link, a 380 px strip of the target page appears near the pointer, drawn by the worker's region render at the link's destination. Scrolling or moving off hides it; the last 12 previews per document are kept until the document changes. Mouse only, not touch or pen.
 - Done: Copy with Source (Edit menu, Ctrl+Shift+C, quote button on the selection toolbar). Uses the page label and the file name without ".pdf". In `tauri dev` WebView2's developer tools may take Ctrl+Shift+C first; release builds have no developer tools.
 - Done: your own page bookmarks (Document → Bookmark This Page, Ctrl+D). Stored in the app by page number for each document, so the PDF isn't changed. After moving or deleting pages, a bookmark keeps its page number and may point at a different page.
+- Done: File → Export → Highlights as Anki Flashcards. A tab-separated text file with Anki's file headers (Anki 2.1.54 or later): front is the highlighted text (or the note if nothing is quoted), back is the note with "Document, p. 12", and each card is tagged with the document name. Marks with no text and no note are left out.
+- Still to check by hand: importing the file in Anki.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 

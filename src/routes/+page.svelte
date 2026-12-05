@@ -13,6 +13,8 @@
   import { signatures } from '$lib/edit/library.svelte';
   import { pageRectToView } from '$lib/pdf/coords';
   import About from '$lib/about/About.svelte';
+  import Preferences from '$lib/ui/Preferences.svelte';
+  import { effectiveAuthor, memoryFactor, settings, zoomFor } from '$lib/settings.svelte';
   import TitleBar, { type MenuDef, type MenuItem } from '$lib/ui/TitleBar.svelte';
   import ToolRail from '$lib/ui/ToolRail.svelte';
   import OptionsBar from '$lib/ui/OptionsBar.svelte';
@@ -77,6 +79,7 @@
   let loading = $state(false);
   let dragging = $state(false);
   let aboutOpen = $state(false);
+  let prefsOpen = $state(false);
   let paletteOpen = $state(false);
   let recent = $state(loadRecent());
   function setRecent(list: string[]) {
@@ -86,7 +89,9 @@
   const nameOf = (path: string) => path.split(/[\\/]/).pop()!;
   const folderOf = (path: string) => path.slice(0, -nameOf(path).length - 1);
   let fileInput: HTMLInputElement;
-  let author = '';
+  // The Windows account name, used for new marks unless Preferences names someone else.
+  let accountName = $state('');
+  const author = $derived(effectiveAuthor(settings.value, accountName));
 
   let spaceHand = $state(false);
   let panelOpen = $state(true);
@@ -146,7 +151,8 @@
     commitTyping();
     organizerOpen = false;
     // Read before showing: the new viewer reports its own starting position.
-    const view = { page: t.page, zoom: t.fitWidth ? undefined : t.zoom };
+    const view = { page: t.page, zoom: t.fitWidth ? undefined : t.zoom, fit: t.fitPageOnShow ? ('page' as const) : undefined };
+    t.fitPageOnShow = false;
     active = t;
     await tick();
     if (active === t) viewer?.restore(view);
@@ -225,11 +231,17 @@
       t.filePath = path;
       t.restoredDirty = !!opts.restored;
       if (path) setRecent(addRecent(recent, path));
-      const pos = loadPosition(t);
+      const pos = settings.value.rememberPosition ? loadPosition(t) : null;
       if (pos) {
         t.page = pos.page;
         t.fitWidth = pos.fit;
         t.zoom = pos.zoom;
+      } else {
+        const z = zoomFor(settings.value.defaultZoom);
+        if ('zoom' in z) {
+          t.fitWidth = false;
+          t.zoom = z.zoom;
+        } else t.fitPageOnShow = z.fit === 'page';
       }
       tabs = [...tabs, t];
       tools.select('select');
@@ -400,7 +412,7 @@
   }
   const posTimers = new Map<number, ReturnType<typeof setTimeout>>();
   function savePosition(t: Tab) {
-    if (!t.doc.pages.length) return;
+    if (!t.doc.pages.length || !settings.value.rememberPosition) return;
     // Taken now: the tab may be closed by the time the timer fires.
     const key = t.positionKey;
     const value = { page: t.page, zoom: t.zoom, fit: t.fitWidth, t: Date.now() };
@@ -820,6 +832,7 @@
     toggle_panel: () => (panelOpen = !panelOpen),
     toggle_theme: () => setTheme(dark ? 'paper' : 'ink'),
     about: () => (aboutOpen = true),
+    preferences: () => (prefsOpen = true),
     fill_form: async () => {
       if (!hasDoc) return;
       tools.select('select');
@@ -893,7 +906,7 @@
         { id: 'find_next', label: 'Find Next', kbd: 'F3', disabled: !doc.search.matches.length },
         { id: 'find_prev', label: 'Find Previous', kbd: 'Shift+F3', disabled: !doc.search.matches.length },
         { sep: true },
-        soon('Preferences…', 'M6'),
+        { id: 'preferences', label: 'Preferences…', kbd: 'Ctrl+,' },
       ],
     },
     {
@@ -1002,7 +1015,7 @@
   );
 
   function onKey(e: KeyboardEvent) {
-    if (dialog || paletteOpen) return;
+    if (dialog || paletteOpen || prefsOpen) return;
     const typing = isTextField(e.target);
     if (e.key === 'F4') return (e.preventDefault(), command('toggle_panel'));
     if (e.key === 'F3') return (e.preventDefault(), command(e.shiftKey ? 'find_prev' : 'find_next'));
@@ -1028,6 +1041,7 @@
     const k = e.key.toLowerCase();
     let id: string | undefined;
     if (k === 'k') id = 'palette';
+    else if (k === ',') id = 'preferences';
     else if (k === 'w') id = 'close_tab';
     else if (k === 'tab') id = e.shiftKey ? 'prev_tab' : 'next_tab';
     else if (k === 'pagedown') id = 'next_tab';
@@ -1058,7 +1072,7 @@
   onMount(() => {
     applyTheme(theme);
     dark = isDarkTheme();
-    userName().then((n) => (author = n));
+    userName().then((n) => (accountName = n));
     const timer = setInterval(autosave, 30_000);
     const offDrop = onFileDrop({
       over: (v) => (dragging = v),
@@ -1132,6 +1146,7 @@
             {actions}
             {editActions}
             hand={tools.active === 'hand' || spaceHand}
+            memoryFactor={memoryFactor(settings.value.memory)}
             onstate={(s) => {
               tab.page = s.page;
               tab.zoom = s.zoom;
@@ -1220,6 +1235,7 @@
   />
 
   <About bind:open={aboutOpen} />
+  <Preferences bind:open={prefsOpen} {theme} ontheme={setTheme} {accountName} />
   <CommandPalette bind:open={paletteOpen} commands={paletteCommands} onrun={command} />
   <Dialog spec={dialog} onclose={closeDialog} />
   <SignaturePad bind:open={signatureOpen} onsave={onSignatureSaved} />

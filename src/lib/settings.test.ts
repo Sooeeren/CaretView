@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_SETTINGS, effectiveAuthor, memoryFactor, parseSettings, zoomFor } from './settings.svelte';
+
+describe('settings', () => {
+  it('falls back to the defaults for missing or broken storage', () => {
+    expect(parseSettings(null)).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings('not json')).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings('[1,2]')).toEqual(DEFAULT_SETTINGS);
+    expect(parseSettings('null')).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('keeps valid values and drops unknown ones', () => {
+    const s = parseSettings(JSON.stringify({ authorName: 'Ada', defaultZoom: 'fit_page', rememberPosition: false, memory: 'high', extra: 1 }));
+    expect(s).toEqual({ authorName: 'Ada', defaultZoom: 'fit_page', rememberPosition: false, memory: 'high' });
+    const bad = parseSettings(JSON.stringify({ authorName: 7, defaultZoom: '999', rememberPosition: 'yes', memory: 'huge' }));
+    expect(bad).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('uses the account name when no author is set', () => {
+    expect(effectiveAuthor({ ...DEFAULT_SETTINGS, authorName: '  ' }, 'soeren')).toBe('soeren');
+    expect(effectiveAuthor({ ...DEFAULT_SETTINGS, authorName: ' Ada ' }, 'soeren')).toBe('Ada');
+  });
+
+  it('turns the zoom choice into a fit mode or a scale', () => {
+    expect(zoomFor('fit_width')).toEqual({ fit: 'width' });
+    expect(zoomFor('fit_page')).toEqual({ fit: 'page' });
+    expect(zoomFor('125')).toEqual({ zoom: 1.25 });
+  });
+
+  it('scales memory', () => {
+    expect(memoryFactor('low')).toBe(0.5);
+    expect(memoryFactor('high')).toBe(2);
+  });
+});

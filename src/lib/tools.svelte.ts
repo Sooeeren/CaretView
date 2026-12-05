@@ -183,6 +183,16 @@ class ToolState {
     this.persist();
   }
 
+  setPreset(i: number, preset: PenPreset) {
+    this.presets = this.presets.map((p, k) => (k === i ? preset : p));
+    this.persist();
+  }
+
+  resetPresets() {
+    this.presets = DEFAULT_PRESETS;
+    this.persist();
+  }
+
   private persist() {
     localStorage.setItem(KEY, JSON.stringify({ variant: this.lastVariant, colors: this.colors, opts: this.opts, presets: this.presets }));
   }

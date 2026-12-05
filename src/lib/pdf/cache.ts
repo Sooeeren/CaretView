@@ -30,9 +30,23 @@ export class BitmapCache<K = number> {
     this.delete(page);
     this.map.set(page, { bitmap, scale });
     this.bytes += size(bitmap);
-    // Evict least recently used, but always keep the entry just added.
+    this.evict(page);
+  }
+
+  /** Change the budget (from Preferences); a smaller one frees memory at once. */
+  setLimit(limitBytes: number) {
+    this.limitBytes = limitBytes;
+    this.evict();
+  }
+
+  get usedBytes() {
+    return this.bytes;
+  }
+
+  /** Evict least recently used until within budget, but never the entry just added. */
+  private evict(keep?: K) {
     for (const [key, e] of this.map) {
-      if (this.bytes <= this.limitBytes || key === page) break;
+      if (this.bytes <= this.limitBytes || key === keep) break;
       this.map.delete(key);
       this.bytes -= size(e.bitmap);
       e.bitmap.close();

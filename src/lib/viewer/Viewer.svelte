@@ -26,6 +26,7 @@
     actions,
     editActions,
     hand = false,
+    memoryFactor = 1,
     onstate,
   }: {
     engine: PdfEngine;
@@ -34,6 +35,8 @@
     editActions: EditActions;
     /** Drag to pan (hand tool, or Space held). */
     hand?: boolean;
+    /** Scales how many rendered pages are kept in memory (Preferences). */
+    memoryFactor?: number;
     onstate?: (s: { page: number; zoom: number; fitWidth: boolean }) => void;
   } = $props();
 
@@ -111,9 +114,15 @@
     zoom = clampZoom((viewW - PAD * 2) / maxPts);
   });
 
-  const lo = new BitmapCache(160 * 1024 * 1024);
-  const hi = new BitmapCache(384 * 1024 * 1024);
-  const tileCache = new BitmapCache<string>(256 * 1024 * 1024);
+  const MB = 1024 * 1024;
+  const lo = new BitmapCache(160 * MB);
+  const hi = new BitmapCache(384 * MB);
+  const tileCache = new BitmapCache<string>(256 * MB);
+  $effect(() => {
+    lo.setLimit(160 * MB * memoryFactor);
+    hi.setLimit(384 * MB * memoryFactor);
+    tileCache.setLimit(256 * MB * memoryFactor);
+  });
   const canvases = new Map<number, HTMLCanvasElement>();
   const tileCanvases = new Map<string, HTMLCanvasElement>();
   const drawn = new WeakMap<HTMLCanvasElement, ImageBitmap>();
@@ -524,9 +533,16 @@
     return { page: i, ...viewToPage(data.geometry, { x: layout.w[i] / 2, y: (top + bottom) / 2 - layout.tops[i] }, zoom) };
   }
 
-  export function restore(state: { page: number; zoom?: number }) {
+  /** Show a page at a zoom, or fitted (fit width is what a new document starts with). */
+  export function restore(state: { page: number; zoom?: number; fit?: 'width' | 'page' }) {
     if (state.zoom) setZoom(state.zoom);
-    tick().then(() => goToPage(state.page));
+    tick().then(() => {
+      goToPage(state.page);
+      // Fit page needs the page on screen to know which one to fit.
+      if (state.fit !== 'page') return;
+      fitPage();
+      goToPage(state.page);
+    });
   }
 
   onMount(() => {

@@ -21,6 +21,8 @@ export class Tab {
   page = $state(0);
   zoom = $state(1);
   fitWidth = $state(true);
+  /** Fit the page on first showing (the "Fit page" default zoom for a new document). */
+  fitPageOnShow = false;
   /** Unsaved changes that came from a recovery file rather than this session's history. */
   restoredDirty = $state(false);
   changeCount = 0;

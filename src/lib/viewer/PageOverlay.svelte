@@ -5,7 +5,8 @@
   export interface OverlayActions {
     markup(page: number, subtype: MarkupSubtype, rects: PdfRect[], opts?: { color?: RGB; openNote?: boolean }): void;
     followLink(link: LinkInfo): void;
-    copy(text: string): void;
+    /** Copy text; with `withSource`, as a quotation with the document and page. */
+    copy(text: string, withSource?: boolean): void;
     /** The mouse rests on an internal link (null when it leaves one), for a preview. */
     hoverLink?(link: LinkInfo | null, at: { x: number; y: number }): void;
   }
@@ -350,6 +351,7 @@
     {#if toolbarPos}
       <div class="seltools" style:left="{toolbarPos.x}px" style:top="{toolbarPos.y}px" onpointerdown={(e) => e.stopPropagation()} role="toolbar" tabindex="-1">
         <button title="Copy (Ctrl+C)" onclick={() => actions.copy(doc.selectedText())}><Icon name="copy" size={16} /></button>
+        <button title="Copy with source (Ctrl+Shift+C)" onclick={() => actions.copy(doc.selectedText(), true)}><Icon name="quote" size={16} /></button>
         <span class="sep"></span>
         <button title="Highlight" onclick={() => markSelection('highlight')}>
           <Icon name="highlight" size={16} /><i class="swatch" style:background={rgbCss(tools.color('highlight'))}></i>

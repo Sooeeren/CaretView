@@ -63,6 +63,7 @@ These rules decide the trade-offs further down.
 | Quick-mark mode | With the highlighter active, every text selection is marked immediately, with no extra click | P1 |
 | Colour tags | Give each colour a meaning (for example yellow = important, red = question), then filter the Comments panel by tag | P1 |
 | Smart highlighter pen | A freehand highlighter that snaps to the line of text it crosses, so marks look neat even when drawn quickly | P1 |
+| Copy with source | Ctrl+Shift+C (or the quote button on the selection) copies “the text” (Document, p. 12), ready to cite | P1 |
 | Export highlights | Export every mark and comment to Markdown or plain text, with page numbers and the highlighted text quoted | P1 |
 
 ### 2.3 Pen and drawing
@@ -357,6 +358,7 @@ Each milestone ends with a usable app.
 - Done: search options. Whole words skips matches inside longer words (letters and digits in any script count as word characters). "All tabs" runs the same search in every tab's own worker and lists up to 50 hits per other tab.
 - Done: Fit Text (View menu, Ctrl+3). A one-off zoom like Fit Page, measured from the content box of the page in view and anchored at the top of the window so the line being read stays put. A blank page falls back to Fit Width.
 - Done: link previews. After 300 ms on an internal link, a 380 px strip of the target page appears near the pointer, drawn by the worker's region render at the link's destination. Scrolling or moving off hides it; the last 12 previews per document are kept until the document changes. Mouse only, not touch or pen.
+- Done: Copy with Source (Edit menu, Ctrl+Shift+C, quote button on the selection toolbar). Uses the page label and the file name without ".pdf". In `tauri dev` WebView2's developer tools may take Ctrl+Shift+C first; release builds have no developer tools.
 - Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 

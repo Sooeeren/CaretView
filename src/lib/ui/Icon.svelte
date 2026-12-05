@@ -45,6 +45,7 @@
     calendar: 'M5 5h14v15H5zM5 10h14M9 3v4M15 3v4',
     layers: 'M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4',
     copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+    quote: 'M6 17c2-1 3-3 3-6V7H5v4h4M15 17c2-1 3-3 3-6V7h-4v4h4',
     trash: 'M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
     chevron: 'M9 6l6 6-6 6',
     ocr: 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h8M8 12h8M8 15h5',

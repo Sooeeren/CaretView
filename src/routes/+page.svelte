@@ -16,6 +16,7 @@
   import Preferences from '$lib/ui/Preferences.svelte';
   import PrintDialog from '$lib/ui/PrintDialog.svelte';
   import { pageLabel } from '$lib/pagelabels';
+  import { citeText } from '$lib/cite';
   import { effectiveAuthor, memoryFactor, settings, zoomFor } from '$lib/settings.svelte';
   import TitleBar, { type MenuDef, type MenuItem } from '$lib/ui/TitleBar.svelte';
   import ToolRail from '$lib/ui/ToolRail.svelte';
@@ -507,9 +508,11 @@
       });
       if (r.id === 'open') openExternal(link.uri).catch(report);
     },
-    copy(text) {
+    copy(text, withSource) {
       if (!text) return;
-      navigator.clipboard.writeText(text).then(() => flash('Copied'), report);
+      const s = doc.selection;
+      if (withSource && s) text = citeText(text, fileName, pageLabel(pages, s.page));
+      navigator.clipboard.writeText(text).then(() => flash(withSource ? 'Copied with source' : 'Copied'), report);
       doc.selection = null;
     },
   };
@@ -837,6 +840,7 @@
     undo: () => active?.history.undo().catch(report),
     redo: () => active?.history.redo().catch(report),
     copy: () => actions.copy(doc.selectedText()),
+    copy_cite: () => actions.copy(doc.selectedText(), true),
     find: () => openPanel('search'),
     find_next: () => stepSearch(1),
     find_prev: () => stepSearch(-1),
@@ -945,6 +949,7 @@
         soon('Edit History…', 'M7'),
         { sep: true },
         { id: 'copy', label: 'Copy', kbd: 'Ctrl+C', disabled: !doc.selection },
+        { id: 'copy_cite', label: 'Copy with Source', kbd: 'Ctrl+Shift+C', disabled: !doc.selection },
         { id: 'delete_annot', label: 'Delete Annotation', kbd: 'Del', disabled: !doc.selectedAnnot && !doc.selectedGroup },
         { id: 'insert_image', label: 'Insert Image…', disabled: !hasDoc },
         { id: 'new_signature', label: 'New Signature…' },
@@ -1117,7 +1122,7 @@
     else if (k === ']') id = 'rotate_right';
     else if (k === '[') id = 'rotate_left';
     // Inside text fields, keep the field's own clipboard and text undo.
-    else if (k === 'c' && !typing && doc.selection) id = 'copy';
+    else if (k === 'c' && !typing && doc.selection) id = e.shiftKey ? 'copy_cite' : 'copy';
     else if ((k === 'z' || k === 'y') && !typing) id = k === 'z' && !e.shiftKey ? 'undo' : 'redo';
     if (!id) return;
     e.preventDefault();

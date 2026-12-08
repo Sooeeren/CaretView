@@ -93,9 +93,12 @@
   }
 
   function remove() {
-    note = annot.contents; // nothing left to save on close
+    // Read everything first: clearing the selection unmounts this popover, and `annot`
+    // is gone by the next line (that made Delete fail silently).
+    const { page, id, subtype, contents } = annot;
+    note = contents; // nothing left to save on close
+    doc.edit(`Delete ${(LABELS[subtype] ?? 'annotation').toLowerCase()}`, { type: 'removeAnnot', page, id });
     doc.selectedAnnot = null;
-    doc.edit(`Delete ${LABELS[annot.subtype].toLowerCase()}`, { type: 'removeAnnot', page: annot.page, id: annot.id });
   }
 
   onMount(() => {

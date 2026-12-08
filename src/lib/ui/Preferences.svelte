@@ -14,6 +14,7 @@
     accent,
     onaccent,
     accountName,
+    dark = false,
   }: {
     open?: boolean;
     theme: ThemeChoice;
@@ -21,6 +22,7 @@
     accent: AccentChoice;
     onaccent: (a: AccentChoice) => void;
     accountName: string;
+    dark?: boolean;
   } = $props();
 
   let dialog: HTMLDialogElement;
@@ -90,7 +92,7 @@
               aria-label={a.label}
               title={a.label}
               class:on={accent === a.id}
-              style:background={a.swatch}
+              style:background={dark ? a.dark : a.swatch}
               onclick={() => onaccent(a.id)}
             ></button>
           {/each}

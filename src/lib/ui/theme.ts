@@ -45,13 +45,14 @@ export function isDarkTheme() {
 }
 
 // The accent colour, chosen separately from the theme (in the setup assistant or
-// Preferences). app.css holds a light and a dark shade of each; `swatch` is the light one,
-// for pickers. app.html applies the saved accent before first paint, like the theme.
+// Preferences). app.css holds a light and a dark shade of each; `swatch` is the light one
+// and `dark` the one on Ink and Slate, so pickers show the colour actually in use.
+// app.html applies the saved accent before first paint, like the theme.
 export const ACCENTS = [
-  { id: 'green', label: 'Green', swatch: '#1d6b5a' },
-  { id: 'brick', label: 'Brick', swatch: '#b4441e' },
-  { id: 'blue', label: 'Blue', swatch: '#1f62b8' },
-  { id: 'graphite', label: 'Graphite', swatch: '#3a3e46' },
+  { id: 'green', label: 'Green', swatch: '#1d6b5a', dark: '#6cc0a8' },
+  { id: 'brick', label: 'Brick', swatch: '#b4441e', dark: '#e8896a' },
+  { id: 'blue', label: 'Blue', swatch: '#1f62b8', dark: '#7fb0e6' },
+  { id: 'graphite', label: 'Graphite', swatch: '#3a3e46', dark: '#c8ccd4' },
 ] as const;
 
 export type AccentChoice = (typeof ACCENTS)[number]['id'];

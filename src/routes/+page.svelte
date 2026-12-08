@@ -14,6 +14,7 @@
   import { pageRectToView } from '$lib/pdf/coords';
   import About from '$lib/about/About.svelte';
   import Preferences from '$lib/ui/Preferences.svelte';
+  import SetupAssistant from '$lib/ui/SetupAssistant.svelte';
   import PrintDialog from '$lib/ui/PrintDialog.svelte';
   import { pageLabel } from '$lib/pagelabels';
   import { citeText } from '$lib/cite';
@@ -87,6 +88,8 @@
   let dragging = $state(false);
   let aboutOpen = $state(false);
   let prefsOpen = $state(false);
+  // The setup assistant shows once, on first launch; Help › Setup Assistant… reopens it.
+  let setupOpen = $state(localStorage.getItem('pdfreader.setupDone') !== '1');
   let printOpen = $state(false);
   let paletteOpen = $state(false);
   let recent = $state(loadRecent());
@@ -1007,6 +1010,7 @@
     toggle_theme: () => setTheme(dark ? 'paper' : 'ink'),
     about: () => (aboutOpen = true),
     preferences: () => (prefsOpen = true),
+    setup: () => (setupOpen = true),
     print: () => hasDoc && (printOpen = true),
     nav_back: () => navigate(-1),
     nav_forward: () => navigate(1),
@@ -1194,7 +1198,7 @@
     },
     {
       label: 'Help',
-      items: [soon('Keyboard Shortcuts', 'M6'), { id: 'default_app', label: 'Set as Default PDF App…', disabled: !isTauri }, { sep: true }, { id: 'about', label: 'About PDF Reader' }],
+      items: [soon('Keyboard Shortcuts', 'M6'), { id: 'default_app', label: 'Set as Default PDF App…', disabled: !isTauri }, { id: 'setup', label: 'Setup Assistant…' }, { sep: true }, { id: 'about', label: 'About PDF Reader' }],
     },
   ]);
 
@@ -1224,7 +1228,7 @@
   );
 
   function onKey(e: KeyboardEvent) {
-    if (dialog || paletteOpen || prefsOpen || printOpen) return;
+    if (dialog || paletteOpen || prefsOpen || printOpen || setupOpen) return;
     const typing = isTextField(e.target);
     if (e.key === 'F4') return (e.preventDefault(), command('toggle_panel'));
     if (e.key === 'F3') return (e.preventDefault(), command(e.shiftKey ? 'find_prev' : 'find_next'));
@@ -1332,7 +1336,7 @@
     const onSideButton = (e: MouseEvent) => {
       if (e.button !== 3 && e.button !== 4) return;
       e.preventDefault();
-      if (!dialog && !paletteOpen && !prefsOpen) command(e.button === 3 ? 'nav_back' : 'nav_forward');
+      if (!dialog && !paletteOpen && !prefsOpen && !setupOpen) command(e.button === 3 ? 'nav_back' : 'nav_forward');
     };
     window.addEventListener('mouseup', onSideButton, true);
     return () => {
@@ -1498,7 +1502,8 @@
 
   <About bind:open={aboutOpen} />
   <PrintDialog bind:open={printOpen} engine={active?.engine ?? null} count={pages.length} current={page} currentLabel={pageLabel(pages, page)} />
-  <Preferences bind:open={prefsOpen} {theme} ontheme={setTheme} {accent} onaccent={setAccent} {accountName} />
+  <Preferences bind:open={prefsOpen} {theme} ontheme={setTheme} {accent} onaccent={setAccent} {accountName} {dark} />
+  <SetupAssistant bind:open={setupOpen} {theme} ontheme={setTheme} {accent} onaccent={setAccent} {accountName} {dark} onopenfile={openDialog} />
   <CommandPalette bind:open={paletteOpen} commands={paletteCommands} onrun={command} />
   <Dialog spec={dialog} onclose={closeDialog} />
   <SignaturePad bind:open={signatureOpen} onsave={onSignatureSaved} />

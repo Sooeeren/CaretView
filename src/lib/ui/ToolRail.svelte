@@ -69,7 +69,7 @@
     display: grid;
     place-items: center;
     border: 0;
-    border-radius: 7px;
+    border-radius: 4px;
     background: none;
     color: var(--muted);
     cursor: default;
@@ -80,12 +80,12 @@
   }
   button.active {
     background: var(--panel);
-    color: var(--accent);
+    color: var(--fg-strong);
   }
   .joined button.active {
     width: 46px;
     margin-right: 0;
-    border-radius: 7px 0 0 7px;
+    border-radius: 4px 0 0 4px;
   }
   .sep {
     width: 24px;

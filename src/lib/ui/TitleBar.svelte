@@ -208,7 +208,7 @@
     border: 0;
     background: none;
     padding: 5px 8px;
-    border-radius: 5px;
+    border-radius: 4px;
     color: var(--muted);
     cursor: default;
   }
@@ -227,7 +227,7 @@
     padding: 5px;
     background: var(--bg);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 6px;
     box-shadow: var(--shadow);
   }
   .menu-item {
@@ -240,7 +240,7 @@
     background: none;
     text-align: left;
     padding: 5px 12px 5px 26px;
-    border-radius: 5px;
+    border-radius: 4px;
     cursor: default;
     white-space: nowrap;
   }
@@ -274,7 +274,7 @@
     content: '✓';
     position: absolute;
     left: 9px;
-    color: var(--accent);
+    color: var(--fg-strong);
   }
   .lbl {
     flex: 1;
@@ -309,7 +309,7 @@
     min-width: 72px;
     height: 34px;
     padding: 0 6px 0 12px;
-    border-radius: 8px 8px 0 0;
+    border-radius: 6px 6px 0 0;
     color: var(--muted);
   }
   .tab:hover {
@@ -392,7 +392,7 @@
     padding: 0 10px;
     margin-right: 6px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
     background: var(--panel);
     color: var(--muted);
     font-size: 12.5px;

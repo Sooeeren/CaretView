@@ -157,7 +157,7 @@
     height: 24px;
     min-width: 24px;
     border: 0;
-    border-radius: 5px;
+    border-radius: 4px;
     background: none;
     color: var(--muted);
     padding: 0 5px;
@@ -186,7 +186,7 @@
     text-align: center;
     padding: 0 2px;
     border: 1px solid var(--border);
-    border-radius: 5px;
+    border-radius: 4px;
     background: var(--bg);
     color: var(--fg-strong);
     font-variant-numeric: tabular-nums;

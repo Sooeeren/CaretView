@@ -106,7 +106,7 @@
     width: min(420px, calc(100vw - 40px));
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 6px;
     background: var(--bg);
     color: var(--fg);
     box-shadow: var(--shadow);
@@ -146,7 +146,7 @@
     flex: 1;
     padding: 4px 8px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
     background: var(--bg);
     color: var(--fg);
     font: inherit;
@@ -170,7 +170,7 @@
   }
   .buttons button {
     padding: 6px 14px;
-    border-radius: 6px;
+    border-radius: 4px;
     border: 1px solid var(--border);
     background: var(--panel);
   }

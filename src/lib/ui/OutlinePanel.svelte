@@ -150,13 +150,13 @@
     display: flex;
     align-items: center;
     gap: 2px;
-    border-radius: 5px;
+    border-radius: 4px;
   }
   .row:hover {
     background: var(--chrome-2);
   }
   .row.active .title {
-    color: var(--accent);
+    color: var(--fg-strong);
     font-weight: 600;
   }
   .twisty {

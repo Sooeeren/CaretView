@@ -184,7 +184,7 @@
     align-items: center;
     margin: 8px 8px 4px;
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 4px;
     background: var(--bg);
   }
   .box:focus-within {
@@ -209,14 +209,14 @@
     background: none;
     margin: 2px;
     padding: 2px 6px;
-    border-radius: 5px;
+    border-radius: 4px;
     color: var(--muted);
     font-size: 12px;
     font-weight: 600;
   }
   .opt.on {
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--active);
+    color: var(--fg-strong);
   }
   .bar {
     display: flex;
@@ -235,7 +235,7 @@
     width: 24px;
     height: 22px;
     border: 0;
-    border-radius: 5px;
+    border-radius: 4px;
     background: none;
     color: var(--fg);
   }
@@ -266,7 +266,7 @@
     border: 0;
     background: none;
     padding: 4px 8px;
-    border-radius: 5px;
+    border-radius: 4px;
     font-size: 12px;
     line-height: 1.4;
     color: var(--fg);
@@ -281,7 +281,7 @@
     background: var(--chrome-2);
   }
   .hit.current {
-    background: var(--accent-soft);
+    background: var(--active);
   }
   mark {
     background: rgb(255 200 0 / 0.55);

@@ -69,7 +69,7 @@
     margin: 12vh auto auto;
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 6px;
     background: var(--bg);
     color: var(--fg);
     box-shadow: var(--shadow);
@@ -101,15 +101,15 @@
     width: 100%;
     padding: 7px 10px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 4px;
     background: none;
     color: var(--fg);
     text-align: left;
     cursor: default;
   }
   button.on {
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--active);
+    color: var(--fg-strong);
   }
   .label {
     flex: 1;

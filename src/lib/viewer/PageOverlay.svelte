@@ -428,7 +428,7 @@
     background: var(--bg);
     color: var(--fg);
     border: 1px solid var(--border);
-    border-radius: 9px;
+    border-radius: 6px;
     box-shadow: var(--shadow);
     cursor: default;
   }
@@ -439,7 +439,7 @@
     width: 30px;
     height: 28px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 4px;
     background: none;
     cursor: default;
   }

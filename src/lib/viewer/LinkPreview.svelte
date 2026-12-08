@@ -103,7 +103,7 @@
     z-index: 50;
     background: var(--bg);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 6px;
     box-shadow: var(--shadow);
     overflow: hidden;
     pointer-events: none;

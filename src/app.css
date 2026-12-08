@@ -4,7 +4,10 @@
    active rail button takes the panel's colour, so it reads as a tab opening into it.
    --bg is for fields, menus and dialogs; --canvas is the surface behind the pages.
    Colours are plain hex/rgba, not color-mix(): WebKitGTK on Linux can be older than
-   WebView2. Fonts are bundled (IBM Plex), so Windows and Linux look the same offline. */
+   WebView2. Fonts are bundled (IBM Plex), so Windows and Linux look the same offline.
+   The accent is a deep green, used sparingly (primary button, current page, focus,
+   unsaved dot, drop target); selected rows and toggles use the neutral --active fill
+   instead of an accent tint. Corners: 4px for controls, 6px for popovers and dialogs. */
 
 :root {
   --font-ui: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
@@ -19,13 +22,14 @@
   --chrome-2: #e8eaef;
   --border: #e0e3e9;
   --border-strong: #c8ccd5;
-  --accent: #4f5bd5;
+  --accent: #1d6b5a;
   --on-accent: #ffffff;
-  --accent-soft: rgb(79 91 213 / 0.12);
-  --sel: #d3d7f5;
+  --accent-soft: rgb(29 107 90 / 0.12);
+  --active: #dde0e6;
+  --sel: #cfe3dc;
   --canvas: #e2e5ea;
   --page-shadow: 0 0 0 1px rgb(0 0 0 / 0.07), 0 2px 6px rgb(0 0 0 / 0.08);
-  --shadow: 0 8px 28px rgb(20 22 30 / 0.14), 0 1px 3px rgb(20 22 30 / 0.08);
+  --shadow: 0 4px 12px rgb(20 22 30 / 0.1), 0 1px 2px rgb(20 22 30 / 0.08);
   --danger: #c93a32;
   --warn: #8a5f00;
   color-scheme: light;
@@ -43,6 +47,7 @@
   --border-strong: #cfbe9b;
   --accent: #9c5c27;
   --accent-soft: rgb(156 92 39 / 0.14);
+  --active: #dfd0b0;
   --sel: #ead6b0;
   --canvas: #e4d8bd;
   --page-shadow: 0 0 0 1px rgb(80 60 30 / 0.08), 0 2px 8px rgb(80 60 30 / 0.14);
@@ -59,13 +64,14 @@
   --chrome-2: #33363d;
   --border: #2f3239;
   --border-strong: #42464f;
-  --accent: #8d94e4;
+  --accent: #6cc0a8;
   --on-accent: #111216;
-  --accent-soft: rgb(141 148 228 / 0.2);
-  --sel: #3a4170;
+  --accent-soft: rgb(108 192 168 / 0.18);
+  --active: #3d4048;
+  --sel: #2c4d44;
   --canvas: #111216;
   --page-shadow: 0 0 0 1px rgb(0 0 0 / 0.4), 0 2px 10px rgb(0 0 0 / 0.45);
-  --shadow: 0 8px 30px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+  --shadow: 0 4px 14px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.4);
   --danger: #ef6b62;
   --warn: #f2c94c;
 }
@@ -81,13 +87,14 @@
   --chrome-2: #38414f;
   --border: #343c4a;
   --border-strong: #46505f;
-  --accent: #88b4e7;
+  --accent: #74c4ae;
   --on-accent: #12161c;
-  --accent-soft: rgb(136 180 231 / 0.18);
-  --sel: #34507a;
+  --accent-soft: rgb(116 196 174 / 0.18);
+  --active: #444e5e;
+  --sel: #2e5249;
   --canvas: #161a21;
   --page-shadow: 0 0 0 1px rgb(0 0 0 / 0.35), 0 2px 10px rgb(0 0 0 / 0.4);
-  --shadow: 0 8px 30px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+  --shadow: 0 4px 14px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.4);
   --danger: #ef6b62;
   --warn: #f2c94c;
 }

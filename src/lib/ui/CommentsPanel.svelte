@@ -105,16 +105,16 @@
   .filters button {
     border: 1px solid var(--border);
     background: none;
-    border-radius: 12px;
+    border-radius: 6px;
     padding: 2px 8px;
     font-size: 11.5px;
     color: var(--muted);
     cursor: default;
   }
   .filters button.on {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-    color: var(--accent);
+    background: var(--active);
+    border-color: var(--border-strong);
+    color: var(--fg-strong);
   }
   .filters .chip {
     padding: 2px 5px;
@@ -140,14 +140,14 @@
     border: 0;
     background: none;
     padding: 7px 8px;
-    border-radius: 6px;
+    border-radius: 4px;
     cursor: default;
   }
   .item:hover {
     background: var(--chrome-2);
   }
   .item.selected {
-    background: var(--accent-soft);
+    background: var(--active);
   }
   .head {
     display: flex;
@@ -195,7 +195,7 @@
     width: 100%;
     border: 1px solid var(--border);
     background: none;
-    border-radius: 6px;
+    border-radius: 4px;
     padding: 4px 8px;
     color: var(--fg);
     font-size: 12px;

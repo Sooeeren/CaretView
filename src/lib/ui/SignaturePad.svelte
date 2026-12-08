@@ -188,7 +188,7 @@
     background: var(--bg);
     color: var(--fg);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 6px;
     box-shadow: var(--shadow);
     padding: 14px 18px 12px;
   }
@@ -205,7 +205,7 @@
     width: 28px;
     height: 28px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 4px;
     background: none;
     color: var(--fg);
   }
@@ -219,8 +219,8 @@
   }
   .tabs button {
     border: 0;
-    border-radius: 12px;
-    padding: 3px 12px;
+    border-radius: 4px;
+    padding: 3px 10px;
     background: none;
     color: var(--muted);
     font-size: 11.5px;
@@ -229,14 +229,14 @@
     letter-spacing: 0.04em;
   }
   .tabs button.on {
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--active);
+    color: var(--fg-strong);
   }
   .area {
     position: relative;
     height: 180px;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 6px;
     background: #fff;
     overflow: hidden;
   }
@@ -286,7 +286,7 @@
   .controls button,
   .file {
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 4px;
     background: none;
     color: var(--fg);
     padding: 5px 12px;
@@ -307,7 +307,7 @@
     color: var(--fg);
     background: var(--bg);
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 4px;
     padding: 5px 8px;
   }
   input {

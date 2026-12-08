@@ -77,7 +77,7 @@
     width: min(420px, calc(100vw - 40px));
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 6px;
     background: var(--bg);
     color: var(--fg);
     box-shadow: var(--shadow);
@@ -102,7 +102,7 @@
     font-size: 12px;
     word-break: break-all;
     padding: 6px 8px;
-    border-radius: 6px;
+    border-radius: 4px;
     background: var(--panel);
   }
   .error {
@@ -113,7 +113,7 @@
     margin-bottom: 10px;
     padding: 7px 9px;
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 4px;
     background: var(--panel);
   }
   input:focus {
@@ -129,7 +129,7 @@
   button {
     padding: 6px 14px;
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 4px;
     background: none;
     cursor: default;
   }

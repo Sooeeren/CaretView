@@ -225,7 +225,7 @@
     width: 22px;
     height: 22px;
     border: 1px solid var(--border);
-    border-radius: 5px;
+    border-radius: 4px;
     background: none;
     color: var(--fg);
     line-height: 1;
@@ -237,7 +237,7 @@
   .props .toggle {
     margin-left: auto;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
     background: none;
     color: var(--fg);
     padding: 2px 9px;
@@ -246,7 +246,7 @@
     min-width: 0;
     flex: 1;
     border: 1px solid var(--border);
-    border-radius: 5px;
+    border-radius: 4px;
     background: var(--panel);
     color: var(--fg);
     padding: 2px 4px;
@@ -256,9 +256,9 @@
   }
   .props .step.on,
   .props .toggle.on {
-    background: var(--accent-soft);
-    color: var(--accent);
-    border-color: var(--accent);
+    background: var(--active);
+    color: var(--fg-strong);
+    border-color: var(--border-strong);
   }
   .pop {
     position: absolute;
@@ -267,7 +267,7 @@
     background: var(--bg);
     color: var(--fg);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 6px;
     box-shadow: var(--shadow);
     cursor: default;
     font-size: 12.5px;
@@ -303,7 +303,7 @@
     width: 22px;
     height: 22px;
     border: 0;
-    border-radius: 5px;
+    border-radius: 4px;
     background: none;
     color: var(--muted);
   }
@@ -326,13 +326,24 @@
     cursor: default;
   }
   .swatch.on {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--fg-strong);
     outline-offset: 2px;
   }
   .custom {
     position: relative;
     overflow: hidden;
-    background: conic-gradient(#f55, #fd5, #5d5, #5bf, #a6f, #f5a, #f55);
+    background: var(--bg);
+  }
+  .custom::after {
+    content: '+';
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1;
+    pointer-events: none;
   }
   .custom input {
     position: absolute;
@@ -345,7 +356,7 @@
     min-height: 56px;
     padding: 7px 8px;
     border: 1px solid var(--border);
-    border-radius: 7px;
+    border-radius: 4px;
     background: var(--panel);
     color: var(--fg);
     font: inherit;
@@ -375,7 +386,7 @@
     gap: 5px;
     padding: 4px 9px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
     background: none;
     color: var(--danger);
     cursor: default;

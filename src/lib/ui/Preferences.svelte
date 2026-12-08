@@ -118,7 +118,7 @@
     max-height: calc(100vh - 60px);
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 6px;
     background: var(--bg);
     color: var(--fg);
     box-shadow: var(--shadow);
@@ -148,7 +148,7 @@
   .close {
     background: none;
     color: var(--muted);
-    border-radius: 6px;
+    border-radius: 4px;
     margin-left: auto;
     border: none;
     padding: 4px 8px;
@@ -169,7 +169,7 @@
     min-width: 0;
     padding: 5px 8px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
     background: var(--bg);
     color: var(--fg);
     font: inherit;
@@ -203,7 +203,7 @@
   }
   .sample {
     width: 36px;
-    border-radius: 6px;
+    border-radius: 4px;
   }
   .link {
     background: none;

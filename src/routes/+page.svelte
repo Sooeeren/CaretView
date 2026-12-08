@@ -1397,7 +1397,7 @@
           <div class="empty-card">
             <p class="empty-title">Open a PDF to start reading</p>
             <p class="empty-hint">Press Ctrl+O, or drop a PDF anywhere in this window.</p>
-            <button class="primary" onclick={openDialog}>Open PDF…</button>
+            <button class="open" onclick={openDialog}>Open PDF…</button>
             {#if recent.length}
               <h2 class="recent-title">Recent</h2>
               <ul class="recent" aria-label="Recent files">
@@ -1529,17 +1529,29 @@
   }
   .empty-title {
     margin: 0;
-    font-size: 22px;
+    font-size: 15px;
     font-weight: 600;
     color: var(--fg-strong);
   }
   .empty-hint {
-    margin: 6px 0 20px;
+    margin: 4px 0 16px;
     color: var(--muted);
   }
+  button.open {
+    padding: 5px 14px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--fg-strong);
+    font-weight: 500;
+    cursor: default;
+  }
+  button.open:hover {
+    background: var(--chrome-2);
+  }
   .recent-title {
-    margin: 36px 0 8px;
-    font-size: 14px;
+    margin: 32px 0 6px;
+    font-size: 13px;
     font-weight: 600;
     color: var(--fg-strong);
   }
@@ -1579,7 +1591,7 @@
   }
   button.primary {
     border: 0;
-    border-radius: 6px;
+    border-radius: 4px;
     padding: 7px 16px;
     background: var(--accent);
     color: var(--on-accent);
@@ -1598,7 +1610,7 @@
     padding: 8px 14px;
     background: var(--bg);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 6px;
     box-shadow: var(--shadow);
   }
   .toast.err {
@@ -1615,7 +1627,7 @@
     font-size: 17px;
     color: var(--accent);
     border: 2px dashed var(--accent);
-    border-radius: 12px;
+    border-radius: 6px;
     background: var(--accent-soft);
     opacity: 0.92;
     pointer-events: none;

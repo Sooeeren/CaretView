@@ -29,7 +29,7 @@
   const version = __APP_VERSION__;
 
   // One distinct hue per AI; human and template use neutral tones.
-  const AI_COLORS = ['#4c8dff', '#a46bff', '#2fbf8f', '#f2a33a', '#e5577a'];
+  const AI_COLORS = ['#2f7d66', '#c0703a', '#5b6f8c', '#a8576b', '#8a7a3a'];
   const HUMAN = '#9aa0a8';
   const TEMPLATE = '#6b7079';
 
@@ -144,7 +144,7 @@
     max-height: calc(100vh - 60px);
     padding: 0;
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 6px;
     background: var(--bg);
     color: var(--fg);
     box-shadow: var(--shadow);
@@ -163,7 +163,7 @@
   .logo {
     width: 44px;
     height: 44px;
-    border-radius: 10px;
+    border-radius: 6px;
     display: grid;
     place-content: center;
     font-weight: 700;
@@ -196,7 +196,7 @@
   .close {
     background: none;
     color: var(--muted);
-    border-radius: 6px;
+    border-radius: 4px;
     margin-left: auto;
     align-self: flex-start;
     border: none;
@@ -217,7 +217,7 @@
   }
   .bar {
     height: 14px;
-    border-radius: 7px;
+    border-radius: 4px;
   }
   .bar span {
     display: block;

@@ -947,7 +947,7 @@
           {:else if s!.subtype === 'square'}
             <rect x={r.x} y={r.y} width={r.width} height={r.height} fill={s!.fill ? rgbCss(s!.fill) : 'none'} stroke={c} stroke-width={w} stroke-dasharray={s!.cloud ? '2 4' : dash} />
           {:else}
-            <rect x={r.x} y={r.y} width={r.width} height={r.height} fill="rgb(56 128 255 / 0.08)" stroke="var(--accent)" stroke-width="1" stroke-dasharray="4 3" />
+            <rect x={r.x} y={r.y} width={r.width} height={r.height} fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1" stroke-dasharray="4 3" />
           {/if}
         {/if}
       {/each}
@@ -960,7 +960,7 @@
       {/if}
 
       {#if lasso}
-        <polygon points={lassoView} fill="rgb(56 128 255 / 0.08)" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="5 4" />
+        <polygon points={lassoView} fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.5" stroke-dasharray="5 4" />
       {/if}
 
       {#if shape && !SHAPE_TOOLS.has(tool) && down?.dragging}
@@ -972,7 +972,7 @@
             y={Math.min(shape.y0, shape.y1)}
             width={Math.abs(shape.x1 - shape.x0)}
             height={Math.abs(shape.y1 - shape.y0)}
-            fill="rgb(56 128 255 / 0.08)"
+            fill="var(--accent-soft)"
             stroke="var(--accent)"
             stroke-dasharray="4 3"
           />
@@ -1087,7 +1087,7 @@
     position: absolute;
     border: 1.5px dashed var(--accent);
     border-radius: 3px;
-    background: rgb(56 128 255 / 0.04);
+    background: transparent;
     cursor: move;
     pointer-events: auto;
     touch-action: none;
@@ -1137,7 +1137,7 @@
     background: var(--bg);
     color: var(--fg);
     border: 1px solid var(--border);
-    border-radius: 9px;
+    border-radius: 6px;
     box-shadow: var(--shadow);
     pointer-events: auto;
     white-space: nowrap;
@@ -1153,7 +1153,7 @@
     width: 28px;
     height: 26px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 4px;
     background: none;
     color: var(--fg);
   }

@@ -232,7 +232,7 @@
     place-items: center;
     width: 26px;
     height: 26px;
-    border-radius: 5px;
+    border-radius: 4px;
     color: var(--muted);
   }
   .icon:hover {
@@ -252,7 +252,7 @@
     gap: 9px;
     height: 32px;
     padding: 0 8px 0 10px;
-    border-radius: 6px;
+    border-radius: 4px;
     color: var(--fg);
     text-align: left;
   }
@@ -260,19 +260,9 @@
     background: var(--chrome-2);
   }
   .variants button.on {
-    background: var(--accent-soft);
+    background: var(--active);
     color: var(--fg-strong);
     font-weight: 500;
-  }
-  .variants button.on::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 8px;
-    width: 3px;
-    height: 16px;
-    border-radius: 2px;
-    background: var(--accent);
   }
   .lbl {
     flex: 1;
@@ -316,13 +306,24 @@
   .preset.on,
   .sig.on,
   .stamp.on {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--fg-strong);
     outline-offset: 2px;
   }
   .custom {
     position: relative;
     overflow: hidden;
-    background: conic-gradient(#f55, #fd5, #5d5, #5bf, #a6f, #f5a, #f55);
+    background: var(--bg);
+  }
+  .custom::after {
+    content: '+';
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1;
+    pointer-events: none;
   }
   .custom input {
     position: absolute;
@@ -339,7 +340,7 @@
     place-items: center;
     height: 26px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
     background: var(--bg);
   }
   .preset i {
@@ -372,13 +373,13 @@
     align-items: center;
     height: 28px;
     padding: 0 10px;
-    border-radius: 6px;
+    border-radius: 4px;
   }
   .choice:hover:not(.on) {
     background: var(--chrome-2);
   }
   .choice.on {
-    background: var(--accent-soft);
+    background: var(--active);
     color: var(--fg-strong);
     font-weight: 500;
   }
@@ -398,7 +399,7 @@
     color: var(--fg);
     background: var(--bg);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
     padding: 4px 6px;
   }
   .row select {
@@ -415,7 +416,7 @@
     height: 28px;
     padding: 0 8px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
     background: var(--bg);
     font-size: 12.5px;
   }
@@ -426,8 +427,8 @@
     border-color: var(--border-strong);
   }
   .toggle.on {
-    background: var(--accent-soft);
-    border-color: var(--accent);
+    background: var(--active);
+    border-color: var(--border-strong);
     color: var(--fg-strong);
   }
   .toggle.b {
@@ -441,7 +442,7 @@
     height: 40px;
     padding: 4px 8px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
     background: #fff;
   }
   .sig img {
@@ -457,7 +458,7 @@
   }
   .stamp {
     border: 1.5px solid;
-    border-radius: 5px;
+    border-radius: 4px;
     background: var(--bg);
     font-size: 10px;
     font-weight: 700;

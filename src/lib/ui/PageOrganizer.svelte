@@ -354,7 +354,7 @@
     justify-content: center;
     padding: 0 6px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 4px;
     background: none;
     color: var(--fg);
     font-size: 12px;
@@ -382,7 +382,7 @@
     color: var(--fg);
     background: var(--bg);
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 4px;
     padding: 2px 4px;
   }
   input[type='range'] {
@@ -406,7 +406,7 @@
     justify-content: end;
     gap: 6px;
     padding: 8px 6px 6px;
-    border-radius: 8px;
+    border-radius: 6px;
     min-height: calc(var(--size) + 40px);
     user-select: none;
   }

@@ -89,12 +89,11 @@
   .tabs button.active::after {
     content: '';
     position: absolute;
-    left: 15%;
-    right: 15%;
-    bottom: 0;
-    height: 3px;
-    border-radius: 2px 2px 0 0;
-    background: var(--accent);
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 2px;
+    background: var(--fg-strong);
   }
   .body {
     position: relative;

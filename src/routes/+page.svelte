@@ -105,6 +105,8 @@
   // The tool panel beside the rail. Only its own ‹ button or View > Tool Options hides
   // it (clicking the active tool only reopens it), and the choice is remembered.
   let toolPanelOpen = $state(localStorage.getItem('pdfreader.toolPanel') !== 'closed');
+  // Select and Hand have nothing to set up, so they get no panel.
+  const hasToolOptions = $derived(tools.category !== 'select' && tools.category !== 'hand');
   function toggleToolPanel() {
     toolPanelOpen = !toolPanelOpen;
     localStorage.setItem('pdfreader.toolPanel', toolPanelOpen ? 'open' : 'closed');
@@ -1366,8 +1368,8 @@
   <TitleBar {menus} oncommand={command} {tabs} {active} onselect={activate} onclose={closeTab} onopen={openDialog} onsearch={() => command('find')} />
 
   <div class="workspace">
-    <ToolRail handOverride={spaceHand} joined={toolPanelOpen} ontogglepanel={toggleToolPanel} />
-    {#if toolPanelOpen}<ToolPanel category={tools.category} onnewsignature={newSignature} oncollapse={toggleToolPanel} />{/if}
+    <ToolRail handOverride={spaceHand} joined={toolPanelOpen && hasToolOptions} ontogglepanel={toggleToolPanel} />
+    {#if toolPanelOpen && hasToolOptions}<ToolPanel category={tools.category} onnewsignature={newSignature} oncollapse={toggleToolPanel} />{/if}
 
     <main class="stage">
       {#if active}

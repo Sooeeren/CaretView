@@ -1,8 +1,8 @@
 <script lang="ts">
   // The active tool's options, docked right beside the tool rail (design A2). It used to
   // float over the top of the document, which split "pick a tool" (left) from "set it
-  // up" (top). It keeps one width for every tool, Select and Hand included, so
-  // switching tools never resizes the document area and fit-width never re-zooms.
+  // up" (top). Every tool that has options gets the same width, so switching between
+  // them never resizes the document area. Select and Hand have none and get no panel.
   import { CATEGORIES } from '$lib/features';
   import { tools, swatchesFor, rgbCss, hexToRgb, rgbToHex } from '$lib/tools.svelte';
   import { signatures } from '$lib/edit/library.svelte';

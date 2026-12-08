@@ -1567,7 +1567,7 @@
     border-radius: 7px;
     padding: 7px 18px;
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     font-weight: 600;
     cursor: default;
   }

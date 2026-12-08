@@ -1,77 +1,94 @@
-/* Palette and base styles.
-   Chrome colours follow CaretFlow (Paper, Ink, Sepia, Slate). --canvas is the grey
-   surface behind the pages, as in Acrobat-style readers. */
+/* Palette and base styles (design A2, "Unified").
+   Two surfaces frame the document: --chrome is the outer frame (title bar with tabs,
+   tool rail) and --panel the docked panels (tool options, side panel, status bar). The
+   active rail button takes the panel's colour, so it reads as a tab opening into it.
+   --bg is for fields, menus and dialogs; --canvas is the surface behind the pages.
+   Colours are plain hex/rgba, not color-mix(): WebKitGTK on Linux can be older than
+   WebView2. Fonts are bundled (IBM Plex), so Windows and Linux look the same offline. */
 
 :root {
-  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  --font-ui: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', 'Cascadia Code', Consolas, monospace;
 
   --bg: #ffffff;
-  --fg: #333333;
-  --fg-strong: #1f1f1f;
-  --muted: #8a8a8a;
-  --chrome: #f7f7f6;
-  --chrome-2: #ececea;
-  --border: #e5e5e2;
-  --accent: #4178c8;
-  --accent-soft: #e3ecf9;
-  --sel: #cfe0fb;
-  --canvas: #e9e9e7;
-  --page-shadow: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.12);
-  --shadow: 0 8px 30px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08);
-  --danger: #d9413a;
-  --warn: #9a6a00;
+  --fg: #2a2d34;
+  --fg-strong: #16181d;
+  --muted: #5d6370;
+  --chrome: #ffffff;
+  --panel: #f3f4f7;
+  --chrome-2: #e8eaef;
+  --border: #e0e3e9;
+  --border-strong: #c8ccd5;
+  --accent: #4f5bd5;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(79 91 213 / 0.12);
+  --sel: #d3d7f5;
+  --canvas: #e2e5ea;
+  --page-shadow: 0 0 0 1px rgb(0 0 0 / 0.07), 0 2px 6px rgb(0 0 0 / 0.08);
+  --shadow: 0 8px 28px rgb(20 22 30 / 0.14), 0 1px 3px rgb(20 22 30 / 0.08);
+  --danger: #c93a32;
+  --warn: #8a5f00;
   color-scheme: light;
 }
 
 :root[data-theme='sepia'] {
-  --bg: #f6efdf;
+  --bg: #fdf9f0;
   --fg: #5a4632;
   --fg-strong: #3d2e1f;
-  --muted: #9a8670;
-  --chrome: #eee5d0;
-  --chrome-2: #e4d8bd;
-  --border: #ddd0b4;
-  --accent: #a0622d;
-  --accent-soft: #ead9bd;
-  --sel: #e5d1aa;
-  --canvas: #e2d6bb;
-  --page-shadow: 0 0 0 1px rgb(80 60 30 / 0.08), 0 2px 8px rgb(80 60 30 / 0.16);
+  --muted: #7d6a54;
+  --chrome: #fdf9f0;
+  --panel: #f2e9d6;
+  --chrome-2: #e8dcc2;
+  --border: #e4d8bd;
+  --border-strong: #cfbe9b;
+  --accent: #9c5c27;
+  --accent-soft: rgb(156 92 39 / 0.14);
+  --sel: #ead6b0;
+  --canvas: #e4d8bd;
+  --page-shadow: 0 0 0 1px rgb(80 60 30 / 0.08), 0 2px 8px rgb(80 60 30 / 0.14);
 }
 
 :root[data-theme='ink'] {
   color-scheme: dark;
-  --bg: #1d1f23;
-  --fg: #d4d4cf;
-  --fg-strong: #ecece8;
-  --muted: #7c7f86;
-  --chrome: #18191c;
-  --chrome-2: #26282d;
-  --border: #2e3036;
-  --accent: #6aa0f0;
-  --accent-soft: #24344d;
-  --sel: #2f4a73;
-  --canvas: #2a2c31;
+  --bg: #2c2e34;
+  --fg: #d9dce3;
+  --fg-strong: #eceef2;
+  --muted: #a6abb6;
+  --chrome: #25272c;
+  --panel: #1b1c20;
+  --chrome-2: #33363d;
+  --border: #2f3239;
+  --border-strong: #42464f;
+  --accent: #8d94e4;
+  --on-accent: #111216;
+  --accent-soft: rgb(141 148 228 / 0.2);
+  --sel: #3a4170;
+  --canvas: #111216;
   --page-shadow: 0 0 0 1px rgb(0 0 0 / 0.4), 0 2px 10px rgb(0 0 0 / 0.45);
-  --shadow: 0 8px 30px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow: 0 8px 30px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+  --danger: #ef6b62;
   --warn: #f2c94c;
 }
 
 :root[data-theme='slate'] {
   color-scheme: dark;
-  --bg: #222833;
+  --bg: #2f3745;
   --fg: #cdd5e0;
   --fg-strong: #eef2f7;
-  --muted: #7d8899;
-  --chrome: #1c212a;
-  --chrome-2: #2a313d;
-  --border: #323a47;
+  --muted: #9aa5b6;
+  --chrome: #2a313d;
+  --panel: #1f252f;
+  --chrome-2: #38414f;
+  --border: #343c4a;
+  --border-strong: #46505f;
   --accent: #88b4e7;
-  --accent-soft: #2c3e57;
+  --on-accent: #12161c;
+  --accent-soft: rgb(136 180 231 / 0.18);
   --sel: #34507a;
-  --canvas: #2b313c;
+  --canvas: #161a21;
   --page-shadow: 0 0 0 1px rgb(0 0 0 / 0.35), 0 2px 10px rgb(0 0 0 / 0.4);
-  --shadow: 0 8px 30px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow: 0 8px 30px rgb(0 0 0 / 0.5), 0 1px 3px rgb(0 0 0 / 0.4);
+  --danger: #ef6b62;
   --warn: #f2c94c;
 }
 

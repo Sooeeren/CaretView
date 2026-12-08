@@ -368,7 +368,7 @@
   }
   .toolbar .done {
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     font-weight: 600;
     padding: 0 14px;
   }

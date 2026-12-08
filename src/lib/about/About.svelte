@@ -191,8 +191,8 @@
     font-weight: 700;
     font-size: 12px;
     letter-spacing: 0.04em;
-    background: linear-gradient(135deg, #4c8dff, #a46bff);
-    color: #fff;
+    background: var(--accent);
+    color: var(--on-accent);
   }
   h1 {
     margin: 0;

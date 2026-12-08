@@ -103,7 +103,7 @@
     word-break: break-all;
     padding: 6px 8px;
     border-radius: 6px;
-    background: var(--chrome);
+    background: var(--panel);
   }
   .error {
     color: var(--danger);
@@ -114,7 +114,7 @@
     padding: 7px 9px;
     border: 1px solid var(--border);
     border-radius: 7px;
-    background: var(--chrome);
+    background: var(--panel);
   }
   input:focus {
     outline: none;
@@ -139,7 +139,7 @@
   button.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     font-weight: 600;
   }
   button.primary:hover {

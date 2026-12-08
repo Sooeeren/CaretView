@@ -244,7 +244,7 @@
     flex: 1;
     border: 1px solid var(--border);
     border-radius: 5px;
-    background: var(--chrome);
+    background: var(--panel);
     color: var(--fg);
     padding: 2px 4px;
   }
@@ -343,7 +343,7 @@
     padding: 7px 8px;
     border: 1px solid var(--border);
     border-radius: 7px;
-    background: var(--chrome);
+    background: var(--panel);
     color: var(--fg);
     font: inherit;
   }

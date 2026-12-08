@@ -172,11 +172,11 @@
     padding: 6px 14px;
     border-radius: 6px;
     border: 1px solid var(--border);
-    background: var(--chrome);
+    background: var(--panel);
   }
   .buttons .primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
   }
 </style>

@@ -1589,18 +1589,6 @@
   .recent small {
     color: var(--muted);
   }
-  button.primary {
-    border: 0;
-    border-radius: 4px;
-    padding: 7px 16px;
-    background: var(--accent);
-    color: var(--on-accent);
-    font-weight: 600;
-    cursor: default;
-  }
-  button.primary:hover {
-    filter: brightness(1.08);
-  }
   .toast {
     position: absolute;
     left: 50%;

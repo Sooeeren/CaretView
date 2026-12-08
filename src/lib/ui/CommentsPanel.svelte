@@ -105,7 +105,7 @@
   .filters button {
     border: 1px solid var(--border);
     background: none;
-    border-radius: 6px;
+    border-radius: 4px;
     padding: 2px 8px;
     font-size: 11.5px;
     color: var(--muted);

@@ -218,7 +218,7 @@ One module converts between **PDF user space** (points, origin at bottom-left, a
 
 ## 4. Interface
 
-The look follows design **A2 ("Unified")**, chosen on 8 Dec 2026 from the concepts on the design canvas. A white outer frame (the title bar with its tabs, and the tool rail) surrounds light docked panels. There is one indigo accent, and IBM Plex is bundled so Windows and Linux look the same. Paper, Ink, Sepia and Slate keep this structure in their own colours.
+The look follows design **A2 ("Unified")**, chosen on 8 Dec 2026 from the concepts on the design canvas. A white outer frame (the title bar with its tabs, and the tool rail) surrounds light docked panels. There is one deep-green accent, kept to a few places (primary buttons, the current page, focus, the unsaved dot, the drop target). Selected rows and toggles use a neutral fill rather than an accent tint, controls have 4px corners and popovers and dialogs 6px. IBM Plex is bundled so Windows and Linux look the same. Paper, Ink, Sepia and Slate keep this structure in their own colours.
 
 ```
 ┌ ▤ File Edit View … │ report.pdf × │ notes.pdf × │ + ───── [⌕ Search  Ctrl F] ─ ☐ ✕ ┐

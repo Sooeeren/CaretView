@@ -102,8 +102,8 @@
   const author = $derived(effectiveAuthor(settings.value, accountName));
 
   let spaceHand = $state(false);
-  // The tool panel beside the rail; only its own collapse button (or clicking the
-  // active tool) hides it, and the choice is remembered.
+  // The tool panel beside the rail. Only its own ‹ button or View > Tool Options hides
+  // it (clicking the active tool only reopens it), and the choice is remembered.
   let toolPanelOpen = $state(localStorage.getItem('pdfreader.toolPanel') !== 'closed');
   function toggleToolPanel() {
     toolPanelOpen = !toolPanelOpen;
@@ -995,6 +995,7 @@
     fit_page: () => viewer?.fitPage(),
     fit_text: () => viewer?.fitText(),
     toggle_panel: () => (panelOpen = !panelOpen),
+    toggle_tool_panel: toggleToolPanel,
     toggle_theme: () => setTheme(dark ? 'paper' : 'ink'),
     about: () => (aboutOpen = true),
     preferences: () => (prefsOpen = true),
@@ -1119,6 +1120,7 @@
         soon('Horizontal Scrolling', 'M6'),
         soon('Rotate View', 'M6'),
         { sep: true },
+        { id: 'toggle_tool_panel', label: 'Tool Options', checked: toolPanelOpen },
         { id: 'toggle_panel', label: 'Side Panel', kbd: 'F4', checked: panelOpen },
         ...PANELS.map((p) => (p.comingIn ? soon(p.label, p.comingIn) : { id: `panel_${p.id}`, label: p.label, checked: panelOpen && panelTab === p.id })),
         { sep: true },

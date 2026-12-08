@@ -1,7 +1,8 @@
 <script lang="ts">
   // The tool rail: one button per tool category from features.ts. The active one takes
   // the tool panel's colour and loses its right-hand corners while the panel is open, so
-  // rail and panel read as one piece. Clicking the active tool shows or hides the panel.
+  // rail and panel read as one piece. Clicking the active tool reopens a hidden panel; it
+  // never closes it, since a habitual click would resize the page and re-zoom it.
   import { CATEGORIES, categoryComingIn } from '$lib/features';
   import { tools } from '$lib/tools.svelte';
   import Icon from './Icon.svelte';
@@ -32,7 +33,9 @@
         aria-pressed={activeCategory === id}
         title={tip(id)}
         onclick={() => {
-          if (id === activeCategory && !handOverride) ontogglepanel();
+          if (id === activeCategory && !handOverride) {
+            if (!joined) ontogglepanel();
+          }
           else tools.selectCategory(id);
         }}
       >

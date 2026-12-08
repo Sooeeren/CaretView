@@ -29,7 +29,6 @@
   import OutlinePanel from '$lib/ui/OutlinePanel.svelte';
   import SearchPanel from '$lib/ui/SearchPanel.svelte';
   import CommentsPanel from '$lib/ui/CommentsPanel.svelte';
-  import PageControls from '$lib/ui/PageControls.svelte';
   import StatusBar from '$lib/ui/StatusBar.svelte';
   import Dialog, { type DialogSpec } from '$lib/ui/Dialog.svelte';
   import Icon from '$lib/ui/Icon.svelte';
@@ -1369,18 +1368,6 @@
             }}
           />
         {/each}
-        <PageControls
-          {page}
-          {pages}
-          {zoom}
-          ongoto={(p) => {
-            // The arrows step one page; only a typed page number is a jump.
-            if (Math.abs(p - page) > 1) remember();
-            viewer?.goToPage(p);
-          }}
-          onzoom={(f) => viewer?.zoomBy(f)}
-          onfit={() => viewer?.fit()}
-        />
       {:else}
         <div class="empty">
           <div class="empty-card">
@@ -1462,12 +1449,20 @@
 
   <StatusBar
     path={filePath ?? fileName}
-    pageSize={pages[page] ?? null}
+    {pages}
     {page}
-    count={pages.length}
     {zoom}
     {dark}
+    {panelOpen}
     ontheme={() => command('toggle_theme')}
+    ongoto={(p) => {
+      // Typing a page number is a jump worth going back from; small steps are not.
+      if (Math.abs(p - page) > 1) remember();
+      viewer?.goToPage(p);
+    }}
+    onzoom={(f) => viewer?.zoomBy(f)}
+    onfit={() => viewer?.fit()}
+    ontogglepanel={() => command('toggle_panel')}
   />
 
   <About bind:open={aboutOpen} />

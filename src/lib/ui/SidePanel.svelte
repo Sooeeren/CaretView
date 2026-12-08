@@ -12,10 +12,10 @@
 </script>
 
 <script lang="ts">
-  // Right-hand panels: CaretFlow's uppercase pill tabs inside, plus an Acrobat-style
-  // icon rail on the far right that opens and closes them.
+  // Right-hand panel with underlined tabs (design A2). It opens and closes with F4,
+  // View > Side Panel or the status bar's panel button; the icon rail that used to do
+  // this is gone, so the tools on the left are the only rail.
   import type { Snippet } from 'svelte';
-  import Icon from './Icon.svelte';
 
   let {
     open = $bindable(true),
@@ -23,14 +23,6 @@
     hasDocument,
     content,
   }: { open?: boolean; tab?: PanelId; hasDocument: boolean; content: Snippet<[PanelId]> } = $props();
-
-  function railClick(id: PanelId) {
-    if (open && tab === id) open = false;
-    else {
-      tab = id;
-      open = true;
-    }
-  }
 
   const current = $derived(PANELS.find((p) => p.id === tab)!);
 </script>
@@ -59,55 +51,50 @@
   </aside>
 {/if}
 
-<div class="rail" role="toolbar" aria-orientation="vertical" aria-label="Panels">
-  {#each PANELS as p (p.id)}
-    <button
-      class:active={open && tab === p.id}
-      class:soon={!!p.comingIn}
-      title={p.comingIn ? `${p.label}: coming in ${p.comingIn}` : p.label}
-      aria-pressed={open && tab === p.id}
-      onclick={() => railClick(p.id)}
-    >
-      <Icon name={p.icon} size={18} />
-    </button>
-  {/each}
-</div>
 
 <style>
   .panel {
-    width: 256px;
+    width: 236px;
     flex: none;
     display: flex;
     flex-direction: column;
-    background: var(--chrome);
+    background: var(--panel);
     border-left: 1px solid var(--border);
     min-width: 0;
   }
   .tabs {
     display: flex;
-    gap: 2px;
-    padding: 6px 6px 0;
+    justify-content: space-between;
+    height: 44px;
+    padding: 0 14px;
     flex: none;
+    border-bottom: 1px solid var(--border);
   }
   .tabs button {
-    flex: 1;
+    position: relative;
     border: 0;
     background: none;
-    padding: 6px 0;
-    border-radius: 6px;
+    padding: 0;
     color: var(--muted);
-    font-size: 10.5px;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
+    font-size: 12.5px;
     cursor: default;
   }
   .tabs button:hover {
-    background: var(--chrome-2);
+    color: var(--fg-strong);
   }
   .tabs button.active {
     color: var(--fg-strong);
-    background: var(--chrome-2);
+    font-weight: 600;
+  }
+  .tabs button.active::after {
+    content: '';
+    position: absolute;
+    left: 15%;
+    right: 15%;
+    bottom: 0;
+    height: 3px;
+    border-radius: 2px 2px 0 0;
+    background: var(--accent);
   }
   .body {
     position: relative;
@@ -129,38 +116,5 @@
   }
   .soon p {
     margin: 4px 0 0;
-  }
-  .rail {
-    width: 40px;
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    padding: 8px 0;
-    background: var(--chrome);
-    border-left: 1px solid var(--border);
-  }
-  .rail button {
-    width: 30px;
-    height: 30px;
-    display: grid;
-    place-items: center;
-    border: 0;
-    border-radius: 7px;
-    background: none;
-    color: var(--fg);
-    cursor: default;
-  }
-  .rail button:hover {
-    background: var(--chrome-2);
-  }
-  .rail button.active {
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-  .rail button.soon {
-    color: var(--muted);
-    opacity: 0.55;
   }
 </style>

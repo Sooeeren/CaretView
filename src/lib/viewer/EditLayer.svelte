@@ -27,7 +27,10 @@
   //   of the page reaches the screen, so nothing flickers.
   // - Eraser (whole strokes or precise), lasso selection, text boxes, notes, pictures,
   //   signatures, stamps and shapes.
-  // - In the Select tool: handles to move and resize the selected annotation(s).
+  // - In the Select tool: handles to move and resize the selected annotation(s). Text
+  //   boxes and pictures get the same handles in their own tools, so one just placed can
+  //   be moved and resized at once; pressing on an existing one picks it up instead of
+  //   placing another.
   // Every change goes through doc.edit, so all of it can be undone.
   import { tick } from 'svelte';
   import type { DocState } from '$lib/doc.svelte';
@@ -73,6 +76,8 @@
 
   const DRAW_TOOLS = new Set(['pen', 'highlighter', 'eraser', 'lasso']);
   const CLICK_TOOLS = new Set(['textbox', 'typewriter', 'callout', 'note', 'image', 'snapshot', 'signature', 'stamp', 'datestamp']);
+  /** Tools that place a text box or picture, whose results can be moved in the same tool. */
+  const PLACE_TOOLS = new Set(['textbox', 'callout', 'image', 'signature', 'stamp', 'datestamp']);
   const SHAPE_TOOLS = new Set(['rect', 'ellipse', 'cloud', 'line', 'arrow', 'polygon']);
   /** Whether this layer takes pointer input (otherwise the text layer below does). */
   const active = $derived(!hand && (DRAW_TOOLS.has(tool) || CLICK_TOOLS.has(tool) || SHAPE_TOOLS.has(tool)));
@@ -445,7 +450,8 @@
       const line: AnnotSpec = { ...base('line', ed.color), line: [x, y, ed.tip.x, ed.tip.y], arrows: [false, true], width: 1 };
       ops.push({ type: 'addAnnot', annot: line });
     }
-    commit(ed.tip ? 'Callout' : 'Text box', ops);
+    // Select the new box, so its handles show and it can be moved or resized right away.
+    commit(ed.tip ? 'Callout' : 'Text box', ops, spec.id);
   }
 
   function editorKey(e: KeyboardEvent) {
@@ -547,7 +553,7 @@
 
   /** What's selected on this page and can be moved: one annotation or a lasso group. */
   const selection = $derived.by((): AnnotInfo[] => {
-    if (tool !== 'select' || hand) return [];
+    if (hand || (tool !== 'select' && !PLACE_TOOLS.has(tool))) return [];
     const g = doc.selectedGroup;
     if (g?.page === page) return annots.filter((a) => g.ids.includes(a.id) && a.spec);
     const s = doc.selectedAnnot;
@@ -735,6 +741,18 @@
     if (g.length) doc.edit('Delete', g.map((a) => ({ type: 'removeAnnot' as const, page, id: a.id })));
   }
 
+  /** The topmost text box or picture under a view point, if any. */
+  function placedAt(v: Point): AnnotInfo | undefined {
+    const p = toPage(v);
+    for (let i = annots.length - 1; i >= 0; i--) {
+      const s = annots[i].spec;
+      if (!s?.rect || !annots[i].editable || (s.subtype !== 'freetext' && s.subtype !== 'stamp')) continue;
+      const r = s.rect;
+      if (p.x >= r.left && p.x <= r.right && p.y >= r.bottom && p.y <= r.top) return annots[i];
+    }
+    return undefined;
+  }
+
   // ---- pointer routing -----------------------------------------------------------------------------------------------
 
   let down = $state<{ v: Point; id: number; dragging: boolean } | null>(null);
@@ -745,6 +763,21 @@
     if (penSeen && e.pointerType === 'touch' && DRAW_TOOLS.has(tool)) return; // palm or finger: let it scroll
     if (editor) return textarea?.blur(); // clicking away commits the text being typed
     const v = local(e);
+    if (PLACE_TOOLS.has(tool)) {
+      // Pressing on a text box or picture picks it up; pressing elsewhere while one is
+      // selected only deselects it, so a click meant to let go doesn't place another.
+      const hit = placedAt(v);
+      if (hit) {
+        doc.selectedGroup = null;
+        doc.selectedAnnot = { page, id: hit.id };
+        return startMove(e, 'move');
+      }
+      if (selection.length) {
+        doc.selectedAnnot = null;
+        doc.selectedGroup = null;
+        return;
+      }
+    }
     e.preventDefault();
     el.setPointerCapture(e.pointerId);
     doc.selection = null;
@@ -1150,7 +1183,7 @@
     margin: 0;
     border: 1px dashed var(--accent);
     border-radius: 2px;
-    background: rgb(255 255 255 / 0.85);
+    background: transparent;
     line-height: 1.2;
     resize: none;
     outline: none;

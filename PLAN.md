@@ -235,7 +235,7 @@ The look follows design **A2 ("Unified")**, chosen on 8 Dec 2026 from the concep
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Tools and their options stay together on the left.** The active tool's rail button joins a 176px tool panel holding its variants, shortcut keys, colour, width, font, signatures or stamps. The panel keeps one width for every tool, so switching tools never re-zooms the page. Clicking the active tool, or the panel's ‹ button, hides it.
+- **Tools and their options stay together on the left.** The active tool's rail button joins a 176px tool panel holding its variants, shortcut keys, colour, width, font, signatures or stamps. Select and Hand have nothing to set up, so they get no panel; every other tool's panel has the same width. The panel's ‹ button or View › Tool Options hides it, and clicking the active tool brings it back.
 - **Tabs live in the title bar.** Search sits on the right of the bar and opens the Search panel.
 - **Page and zoom live in the status bar.** Nothing floats over the document.
 - **Only shipped features are shown.** Planned tools and menu items keep their `comingIn` milestone in code but stay hidden until they ship. The roadmap lives here, not in the UI.
@@ -275,7 +275,7 @@ Opened from **Help → About** in the menu or from the command palette. It shows
 - **AI authorship:**
   - The AI used: **Claude (model Opus 5.5, id `claude-opus-5-5`) by Anthropic, working through Claude Code**.
   - **Lines written by AI** and **lines written by people**, as totals and as a share of the code.
-  - A breakdown by area (viewer, editor, worker, Rust, styles) and the date the numbers were generated.
+  - The AI models used, with their lines and commits, and the date the numbers were generated. (A breakdown by area was dropped on 8 Dec 2026 at the user's request.)
 - Open-source licence notices (generated, see below).
 
 ### How the line count works (so it stays honest)

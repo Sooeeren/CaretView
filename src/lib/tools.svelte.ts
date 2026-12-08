@@ -70,7 +70,8 @@ const BASE: ToolOptions = {
   fill: false,
   dash: false,
   font: { family: 'helvetica', size: 12 },
-  boxed: true,
+  // Text boxes start transparent and borderless, like typed text; "White background" adds both.
+  boxed: false,
   eraser: 'stroke',
   stamp: 'approved',
   signature: 0,

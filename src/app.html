@@ -6,13 +6,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PDF Reader</title>
     <script>
-      // Apply the saved theme before first paint (no flash). Mirrors src/lib/ui/theme.ts.
+      // Apply the saved theme and accent before first paint (no flash). Mirrors src/lib/ui/theme.ts.
       try {
         var t = localStorage.getItem('pdfreader.theme') || 'system';
         if (t === 'system') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'ink' : 'paper';
         document.documentElement.dataset.theme = t;
+        var a = localStorage.getItem('pdfreader.accent');
+        document.documentElement.dataset.accent = /^(green|brick|blue|graphite)$/.test(a) ? a : 'green';
       } catch (e) {
         document.documentElement.dataset.theme = 'paper';
+        document.documentElement.dataset.accent = 'green';
       }
     </script>
     %sveltekit.head%

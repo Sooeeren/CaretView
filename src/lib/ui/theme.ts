@@ -3,7 +3,7 @@
 // src/app.html applies the saved theme before first paint so there is no flash.
 
 export const THEMES = [
-  { id: 'system', label: 'Match Windows' },
+  { id: 'system', label: 'Match system' },
   { id: 'paper', label: 'Paper' },
   { id: 'ink', label: 'Ink' },
   { id: 'sepia', label: 'Sepia' },
@@ -42,4 +42,29 @@ export function applyTheme(choice: ThemeChoice) {
 export function isDarkTheme() {
   const t = document.documentElement.dataset.theme;
   return t === 'ink' || t === 'slate';
+}
+
+// The accent colour, chosen separately from the theme (in the setup assistant or
+// Preferences). app.css holds a light and a dark shade of each; `swatch` is the light one,
+// for pickers. app.html applies the saved accent before first paint, like the theme.
+export const ACCENTS = [
+  { id: 'green', label: 'Green', swatch: '#1d6b5a' },
+  { id: 'brick', label: 'Brick', swatch: '#b4441e' },
+  { id: 'blue', label: 'Blue', swatch: '#1f62b8' },
+  { id: 'graphite', label: 'Graphite', swatch: '#3a3e46' },
+] as const;
+
+export type AccentChoice = (typeof ACCENTS)[number]['id'];
+
+const ACCENT_KEY = 'pdfreader.accent';
+
+/** A stored accent, or green when it is missing or unknown. */
+export const parseAccent = (v: string | null): AccentChoice =>
+  ACCENTS.some((a) => a.id === v) ? (v as AccentChoice) : 'green';
+
+export const savedAccent = () => parseAccent(localStorage.getItem(ACCENT_KEY));
+
+export function applyAccent(choice: AccentChoice) {
+  localStorage.setItem(ACCENT_KEY, choice);
+  document.documentElement.dataset.accent = choice;
 }

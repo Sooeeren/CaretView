@@ -3,7 +3,7 @@
   // to forget. Theme and pen presets are edited where they already live (theme.ts and
   // the tool state), so the View menu and the options bar stay in step.
   import { MEMORY_CHOICES, ZOOM_CHOICES, settings, type MemoryChoice, type ZoomChoice } from '../settings.svelte';
-  import { THEMES, type ThemeChoice } from './theme';
+  import { ACCENTS, THEMES, type AccentChoice, type ThemeChoice } from './theme';
   import { hexToRgb, rgbCss, rgbToHex, tools } from '../tools.svelte';
   import { isTauri } from '../files';
 
@@ -11,8 +11,17 @@
     open = $bindable(false),
     theme,
     ontheme,
+    accent,
+    onaccent,
     accountName,
-  }: { open?: boolean; theme: ThemeChoice; ontheme: (t: ThemeChoice) => void; accountName: string } = $props();
+  }: {
+    open?: boolean;
+    theme: ThemeChoice;
+    ontheme: (t: ThemeChoice) => void;
+    accent: AccentChoice;
+    onaccent: (a: AccentChoice) => void;
+    accountName: string;
+  } = $props();
 
   let dialog: HTMLDialogElement;
   $effect(() => {
@@ -71,6 +80,22 @@
           {#each THEMES as t (t.id)}<option value={t.id}>{t.label}</option>{/each}
         </select>
       </label>
+      <div class="row">
+        <span>Accent</span>
+        <div class="accents" role="radiogroup" aria-label="Accent colour">
+          {#each ACCENTS as a (a.id)}
+            <button
+              role="radio"
+              aria-checked={accent === a.id}
+              aria-label={a.label}
+              title={a.label}
+              class:on={accent === a.id}
+              style:background={a.swatch}
+              onclick={() => onaccent(a.id)}
+            ></button>
+          {/each}
+        </div>
+      </div>
 
       <h2>Pen presets</h2>
       {#each tools.presets as p, i (i)}
@@ -128,6 +153,22 @@
   }
   .body {
     padding: 20px 26px 22px;
+  }
+  .accents {
+    display: flex;
+    gap: 10px;
+  }
+  .accents button {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    cursor: default;
+  }
+  .accents button.on {
+    outline: 2px solid var(--fg-strong);
+    outline-offset: 2px;
   }
   header {
     display: flex;

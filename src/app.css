@@ -9,7 +9,8 @@
    unsaved dot, drop target); selected rows and toggles use the neutral --active fill
    instead of an accent tint. Corners: 4px for controls, 6px for popovers and dialogs. */
 
-:root {
+:root,
+[data-theme='paper'] {
   --font-ui: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
   --font-mono: 'IBM Plex Mono', 'Cascadia Code', Consolas, monospace;
 
@@ -35,7 +36,8 @@
   color-scheme: light;
 }
 
-:root[data-theme='sepia'] {
+:root[data-theme='sepia'],
+[data-theme='sepia'] {
   --bg: #fdf9f0;
   --fg: #5a4632;
   --fg-strong: #3d2e1f;
@@ -53,7 +55,8 @@
   --page-shadow: 0 0 0 1px rgb(80 60 30 / 0.08), 0 2px 8px rgb(80 60 30 / 0.14);
 }
 
-:root[data-theme='ink'] {
+:root[data-theme='ink'],
+[data-theme='ink'] {
   color-scheme: dark;
   --bg: #2c2e34;
   --fg: #d9dce3;
@@ -76,7 +79,8 @@
   --warn: #f2c94c;
 }
 
-:root[data-theme='slate'] {
+:root[data-theme='slate'],
+[data-theme='slate'] {
   color-scheme: dark;
   --bg: #2f3745;
   --fg: #cdd5e0;
@@ -99,6 +103,49 @@
   --warn: #f2c94c;
 }
 
+/* Accents (src/lib/ui/theme.ts). They come after the themes so they win over each theme's
+   own accent; dark themes get a lighter shade with dark text on it. All pairs reach 4.5:1. */
+:root[data-accent='green'] {
+  --accent: #1d6b5a;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(29 107 90 / 0.12);
+}
+:root[data-accent='brick'] {
+  --accent: #b4441e;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(180 68 30 / 0.12);
+}
+:root[data-accent='blue'] {
+  --accent: #1f62b8;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(31 98 184 / 0.12);
+}
+:root[data-accent='graphite'] {
+  --accent: #3a3e46;
+  --on-accent: #ffffff;
+  --accent-soft: rgb(58 62 70 / 0.12);
+}
+:root[data-accent='green']:is([data-theme='ink'], [data-theme='slate']) {
+  --accent: #6cc0a8;
+  --on-accent: #111216;
+  --accent-soft: rgb(108 192 168 / 0.18);
+}
+:root[data-accent='brick']:is([data-theme='ink'], [data-theme='slate']) {
+  --accent: #e8896a;
+  --on-accent: #111216;
+  --accent-soft: rgb(232 137 106 / 0.18);
+}
+:root[data-accent='blue']:is([data-theme='ink'], [data-theme='slate']) {
+  --accent: #7fb0e6;
+  --on-accent: #111216;
+  --accent-soft: rgb(127 176 230 / 0.18);
+}
+:root[data-accent='graphite']:is([data-theme='ink'], [data-theme='slate']) {
+  --accent: #c8ccd4;
+  --on-accent: #111216;
+  --accent-soft: rgb(200 204 212 / 0.16);
+}
+
 * {
   box-sizing: border-box;
 }
@@ -118,6 +165,7 @@ button,
 input {
   font: inherit;
   color: inherit;
+  accent-color: var(--accent);
 }
 [hidden] {
   display: none !important;

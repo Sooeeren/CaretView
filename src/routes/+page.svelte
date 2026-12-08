@@ -34,7 +34,7 @@
   import CommandPalette from '$lib/ui/CommandPalette.svelte';
   import type { PaletteCommand } from '$lib/palette';
   import { addRecent, loadRecent, removeRecent, storeRecent } from '$lib/recent';
-  import { THEMES, applyTheme, isDarkTheme, savedTheme, type ThemeChoice } from '$lib/ui/theme';
+  import { THEMES, applyAccent, applyTheme, isDarkTheme, savedAccent, savedTheme, type AccentChoice, type ThemeChoice } from '$lib/ui/theme';
   import { CATEGORIES, type Milestone } from '$lib/features';
   import { tools, SWATCHES } from '$lib/tools.svelte';
   import type { DocState } from '$lib/doc.svelte';
@@ -114,6 +114,7 @@
   let panelOpen = $state(true);
   let panelTab = $state<PanelId>('pages');
   let theme = $state<ThemeChoice>(savedTheme());
+  let accent = $state<AccentChoice>(savedAccent());
   let dark = $state(false);
 
   const pages = $derived(doc.pages);
@@ -943,6 +944,11 @@
     dark = isDarkTheme();
   }
 
+  function setAccent(a: AccentChoice) {
+    accent = a;
+    applyAccent(a);
+  }
+
   const commands: Record<string, () => unknown> = {
     open: openDialog,
     save: () => save(),
@@ -1308,6 +1314,7 @@
     // Settings and theme changed in another window.
     const onStorage = (e: StorageEvent) => {
       if (e.key === 'pdfreader.theme') setTheme(savedTheme());
+      if (e.key === 'pdfreader.accent') setAccent(savedAccent());
       if (e.key === 'pdfreader.settings') settings.reload();
     };
     window.addEventListener('storage', onStorage);
@@ -1491,7 +1498,7 @@
 
   <About bind:open={aboutOpen} />
   <PrintDialog bind:open={printOpen} engine={active?.engine ?? null} count={pages.length} current={page} currentLabel={pageLabel(pages, page)} />
-  <Preferences bind:open={prefsOpen} {theme} ontheme={setTheme} {accountName} />
+  <Preferences bind:open={prefsOpen} {theme} ontheme={setTheme} {accent} onaccent={setAccent} {accountName} />
   <CommandPalette bind:open={paletteOpen} commands={paletteCommands} onrun={command} />
   <Dialog spec={dialog} onclose={closeDialog} />
   <SignaturePad bind:open={signatureOpen} onsave={onSignatureSaved} />

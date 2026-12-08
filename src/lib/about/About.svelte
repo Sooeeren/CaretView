@@ -115,28 +115,6 @@
           </p>
         {/if}
 
-        <h3>By area</h3>
-        <table class="areas">
-          <tbody>
-            {#each stats.areas as a (a.area)}
-              {@const total = a.ai + a.human + a.template}
-              <tr>
-                <td>{a.area}</td>
-                <td>
-                  <div class="mini">
-                  <span style:width="{pct(a.ai, total)}%" style:background={AI_COLORS[0]}></span><span
-                    style:width="{pct(a.human, total)}%"
-                    style:background={HUMAN}
-                  ></span><span style:width="{pct(a.template, total)}%" style:background={TEMPLATE}></span>
-                  </div>
-                </td>
-                <td class="num">{fmtPct(a.ai, total)} AI</td>
-                <td class="num muted">{fmt(total)} lines</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-
         <p class="note">
           Measured with <code>git blame</code> at commit <code>{stats.commit}</code> ({fmtDate(stats.commitDate)}).
           Counts non-blank lines of hand-written code and docs, not generated files, lockfiles or binaries. A
@@ -232,8 +210,7 @@
     font-size: 22px;
     color: var(--fg-strong);
   }
-  .bar,
-  .mini {
+  .bar {
     display: flex;
     gap: 2px;
     overflow: hidden;
@@ -242,8 +219,7 @@
     height: 14px;
     border-radius: 7px;
   }
-  .bar span,
-  .mini span {
+  .bar span {
     display: block;
     min-width: 0;
   }
@@ -283,17 +259,6 @@
     text-align: right;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-  }
-  .areas td:first-child {
-    width: 110px;
-  }
-  .mini {
-    height: 8px;
-    border-radius: 4px;
-    background: var(--chrome-2);
-  }
-  .mini span {
-    height: 100%;
   }
   .note {
     margin-top: 12px;

@@ -1027,9 +1027,27 @@
     commands[id]?.();
   }
 
+  // Planned items stay declared here (so shipping one is a one-line change) but are not
+  // shown: menus list what the app can do today, and the roadmap lives in PLAN.md.
   const soon = (label: string, m: Milestone): MenuItem => ({ id: '', label, badge: m });
 
-  const menus = $derived<MenuDef[]>([
+  /** Drops planned items, then any heading or separator they leave stranded. */
+  function shipped(items: MenuItem[]): MenuItem[] {
+    const kept = items.filter((it) => !('badge' in it && it.badge));
+    const out: MenuItem[] = [];
+    kept.forEach((it, i) => {
+      if ('heading' in it) {
+        const next = kept[i + 1];
+        if (!next || 'sep' in next || 'heading' in next) return;
+      }
+      if ('sep' in it && (!out.length || 'sep' in out[out.length - 1])) return;
+      out.push(it);
+    });
+    while (out.length && 'sep' in out[out.length - 1]) out.pop();
+    return out;
+  }
+
+  const allMenus = $derived<MenuDef[]>([
     {
       label: 'File',
       items: [
@@ -1172,6 +1190,8 @@
   ]);
 
   /** Everything the menus can do right now, for the command palette. */
+  const menus = $derived<MenuDef[]>(allMenus.map((m) => ({ ...m, items: shipped(m.items) })));
+
   const paletteCommands = $derived.by(() => {
     const all = menus.flatMap((m) =>
       m.items.flatMap((i): PaletteCommand[] =>

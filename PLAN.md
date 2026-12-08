@@ -218,23 +218,27 @@ One module converts between **PDF user space** (points, origin at bottom-left, a
 
 ## 4. Interface
 
-The look combines CaretFlow's and Acrobat's. **CaretFlow** supplies the custom title bar with the menus inside it, the centred title, the uppercase pill tabs, the quiet status bar, and the Paper, Ink, Sepia and Slate themes. **Acrobat-style readers** supply the layout: a tool rail on the left, a grey canvas behind the pages, floating page and zoom controls, and panels on the right with their own icon rail.
+The look follows design **A2 ("Unified")**, chosen on 8 Dec 2026 from the concepts on the design canvas. A white outer frame (the title bar with its tabs, and the tool rail) surrounds light docked panels. There is one indigo accent, and IBM Plex is bundled so Windows and Linux look the same. Paper, Ink, Sepia and Slate keep this structure in their own colours.
 
 ```
-┌ File Edit View Tools Help ──────── report.pdf — PDF Reader ────────── ─ ☐ ✕ ┐
-├────┬───────────────────────────────────────────────┬──────────────────┬────┤
-│ ↖  │                                               │ PAGES OUTLINE …  │ ▦  │
-│ ✋ │              grey canvas + pages              │                  │ ☰  │
-│ ── │                                               │   thumbnails     │ ⌕  │
-│ 🖍 │                                        ┌────┐ │                  │ 💬 │
-│ ✎  │                                        │ ▲  │ │                  │    │
-│ T  │                                        │3/42│ │                  │    │
-│ …  │                                        │ ＋ │ │                  │    │
-│    │                                        └────┘ │                  │    │
-├────┴───────────────────────────────────────────────┴──────────────────┴────┤
-│ C:\Docs\report.pdf                Letter · 8.5 × 11 in · Page 3 · 125% ☾ │
-└────────────────────────────────────────────────────────────────────────────┘
+┌ ▤ File Edit View … │ report.pdf × │ notes.pdf × │ + ───── [⌕ Search  Ctrl F] ─ ☐ ✕ ┐
+├────┬──────────────┬───────────────────────────────────┬─────────────────────────┤
+│ ↖  │ Mark text  ‹ │                                   │ Pages Outline Search …  │
+│ ✋ │▌Highlight  H │                                   │ ─────                   │
+│ ── │ Underline  U │        grey canvas + pages        │   thumbnails            │
+│[🖍]│ Strikeout  K │                                   │                         │
+│ ✎  │ ──────────── │                                   │                         │
+│ T  │ Colour ●●●●● │                                   │                         │
+│ …  │ hint         │                                   │                         │
+├────┴──────────────┴───────────────────────────────────┴─────────────────────────┤
+│ Docs / report.pdf        A4 · 210 × 297 mm │ Page [3] of 42 │ Fit width − ━●━ + 125% ▣ ☾ │
+└───────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+- **Tools and their options stay together on the left.** The active tool's rail button joins a 176px tool panel holding its variants, shortcut keys, colour, width, font, signatures or stamps. The panel keeps one width for every tool, so switching tools never re-zooms the page. Clicking the active tool, or the panel's ‹ button, hides it.
+- **Tabs live in the title bar.** Search sits on the right of the bar and opens the Search panel.
+- **Page and zoom live in the status bar.** Nothing floats over the document.
+- **Only shipped features are shown.** Planned tools and menu items keep their `comingIn` milestone in code but stay hidden until they ship. The roadmap lives here, not in the UI.
 
 - **Modes:** Read is the default. Each editing mode shows its own small sub-toolbar. Esc always returns to Read.
 - **Properties panel:** shows the settings of the current tool, or of the selected object.

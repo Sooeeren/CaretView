@@ -8,15 +8,16 @@
 
   let { handOverride = false, joined = true, ontogglepanel }: { handOverride?: boolean; joined?: boolean; ontogglepanel: () => void } = $props();
 
-  const groups = [['select', 'hand'], ['markup', 'draw', 'text'], ['image', 'sign', 'shapes', 'measure']];
+  // Categories with nothing shipped yet are left out; they appear once a tool ships.
+  const groups = [['select', 'hand'], ['markup', 'draw', 'text'], ['image', 'sign', 'shapes', 'measure']].map((g) =>
+    g.filter((id) => !categoryComingIn(CATEGORIES.find((c) => c.id === id)!)),
+  );
   const byId = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
 
   const activeCategory = $derived(handOverride ? 'hand' : tools.category);
 
   function tip(id: string) {
     const c = byId[id];
-    const soon = categoryComingIn(c);
-    if (soon) return `${c.label}: coming in ${soon}`;
     const keys = c.variants.filter((v) => v.key && !v.comingIn).map((v) => v.key);
     return keys.length ? `${c.label} (${keys.join(', ')})` : c.id === 'hand' ? 'Hand (hold Space)' : c.label;
   }
@@ -26,21 +27,16 @@
   {#each groups as group, g (g)}
     {#if g > 0}<div class="sep"></div>{/if}
     {#each group as id (id)}
-      {@const soon = categoryComingIn(byId[id])}
       <button
         class:active={activeCategory === id}
-        class:soon={!!soon}
         aria-pressed={activeCategory === id}
-        aria-disabled={!!soon}
         title={tip(id)}
         onclick={() => {
-          if (soon) return;
           if (id === activeCategory && !handOverride) ontogglepanel();
           else tools.selectCategory(id);
         }}
       >
         <Icon name={byId[id].icon} size={19} />
-        {#if soon}<span class="badge">{soon}</span>{/if}
       </button>
     {/each}
   {/each}
@@ -87,27 +83,6 @@
     width: 46px;
     margin-right: 0;
     border-radius: 7px 0 0 7px;
-  }
-  button.soon {
-    color: var(--muted);
-  }
-  button.soon :global(svg) {
-    opacity: 0.5;
-  }
-  button.soon:hover {
-    background: none;
-  }
-  .badge {
-    position: absolute;
-    right: -1px;
-    bottom: 0;
-    padding: 0 2px;
-    border-radius: 3px;
-    background: var(--chrome-2);
-    color: var(--muted);
-    font-size: 8.5px;
-    font-weight: 700;
-    line-height: 11px;
   }
   .sep {
     width: 24px;

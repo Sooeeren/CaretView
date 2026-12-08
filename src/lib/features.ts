@@ -1,7 +1,7 @@
 // Every editing tool in PLAN.md, with the milestone that brings it. The tool rail,
-// the options bar and the Tools menu are all built from this list, so a planned
-// tool shows in the UI from day one, labelled "Coming in Mxx", until it ships.
-// When a tool ships: remove its `comingIn`.
+// the tool panel and the Tools menu are all built from this list. A tool with a
+// `comingIn` is planned but not shown anywhere: the UI lists only what works today,
+// and the roadmap stays in PLAN.md. When a tool ships: remove its `comingIn`.
 
 import type { IconName } from './ui/Icon.svelte';
 

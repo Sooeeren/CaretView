@@ -48,6 +48,7 @@
     quote: 'M6 17c2-1 3-3 3-6V7H5v4h4M15 17c2-1 3-3 3-6V7h-4v4h4',
     trash: 'M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3',
     chevron: 'M9 6l6 6-6 6',
+    left: 'M15 6l-6 6 6 6',
     ocr: 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M8 9h8M8 12h8M8 15h5',
     close: 'M6 6l12 12M18 6L6 18',
     rotateLeft: 'M4 4v5h5M4.6 9A8 8 0 1 1 6 16.5',

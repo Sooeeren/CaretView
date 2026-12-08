@@ -23,7 +23,7 @@
   import { effectiveAuthor, memoryFactor, settings, zoomFor } from '$lib/settings.svelte';
   import TitleBar, { type MenuDef, type MenuItem } from '$lib/ui/TitleBar.svelte';
   import ToolRail from '$lib/ui/ToolRail.svelte';
-  import OptionsBar from '$lib/ui/OptionsBar.svelte';
+  import ToolPanel from '$lib/ui/ToolPanel.svelte';
   import SidePanel, { PANELS, type PanelId } from '$lib/ui/SidePanel.svelte';
   import Thumbnails from '$lib/ui/Thumbnails.svelte';
   import OutlinePanel from '$lib/ui/OutlinePanel.svelte';
@@ -104,6 +104,13 @@
   const author = $derived(effectiveAuthor(settings.value, accountName));
 
   let spaceHand = $state(false);
+  // The tool panel beside the rail; only its own collapse button (or clicking the
+  // active tool) hides it, and the choice is remembered.
+  let toolPanelOpen = $state(localStorage.getItem('pdfreader.toolPanel') !== 'closed');
+  function toggleToolPanel() {
+    toolPanelOpen = !toolPanelOpen;
+    localStorage.setItem('pdfreader.toolPanel', toolPanelOpen ? 'open' : 'closed');
+  }
   let panelOpen = $state(true);
   let panelTab = $state<PanelId>('pages');
   let theme = $state<ThemeChoice>(savedTheme());
@@ -1339,7 +1346,8 @@
   <TitleBar {menus} oncommand={command} {tabs} {active} onselect={activate} onclose={closeTab} onopen={openDialog} onsearch={() => command('find')} />
 
   <div class="workspace">
-    <ToolRail handOverride={spaceHand} />
+    <ToolRail handOverride={spaceHand} joined={toolPanelOpen} ontogglepanel={toggleToolPanel} />
+    {#if toolPanelOpen}<ToolPanel category={tools.category} onnewsignature={newSignature} oncollapse={toggleToolPanel} />{/if}
 
     <main class="stage">
       {#if active}
@@ -1361,7 +1369,6 @@
             }}
           />
         {/each}
-        {#if !spaceHand}<OptionsBar category={tools.category} onnewsignature={newSignature} />{/if}
         <PageControls
           {page}
           {pages}

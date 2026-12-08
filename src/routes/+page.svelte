@@ -68,7 +68,6 @@
   } from '$lib/files';
   import { findByPath, neighbour, serial, step } from '$lib/tabs';
   import { Tab, NO_DOC } from '$lib/tab.svelte';
-  import TabStrip from '$lib/ui/TabStrip.svelte';
 
   // Replaced, never mutated, so the strip updates. Each tab keeps its own reactive state.
   let tabs = $state.raw<Tab[]>([]);
@@ -1337,8 +1336,7 @@
   ondragleave={() => !isTauri && (dragging = false)}
   ondrop={onBrowserDrop}
 >
-  <TitleBar {menus} {title} oncommand={command} />
-  {#if tabs.length}<TabStrip {tabs} {active} onselect={activate} onclose={closeTab} onopen={openDialog} />{/if}
+  <TitleBar {menus} oncommand={command} {tabs} {active} onselect={activate} onclose={closeTab} onopen={openDialog} onsearch={() => command('find')} />
 
   <div class="workspace">
     <ToolRail handOverride={spaceHand} />

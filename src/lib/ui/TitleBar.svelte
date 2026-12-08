@@ -10,12 +10,34 @@
 </script>
 
 <script lang="ts">
-  // CaretFlow-style title bar: menus on the left, the title centred, custom window
-  // controls on the right. The whole bar drags the window; double-click maximizes.
+  // The one bar above the document (design A2): menus, then the open documents as
+  // tabs, a search field and the window controls. Only the empty space drags the
+  // window (Tauri 2 checks data-tauri-drag-region on the clicked element itself, so
+  // tabs and buttons stay clickable); double-clicking that space maximizes.
   import { onMount } from 'svelte';
   import { isTauri } from '$lib/files';
+  import type { Tab } from '$lib/tab.svelte';
+  import Icon from './Icon.svelte';
 
-  let { menus, title, oncommand }: { menus: MenuDef[]; title: string; oncommand: (id: string) => void } = $props();
+  let {
+    menus,
+    oncommand,
+    tabs,
+    active,
+    onselect,
+    onclose,
+    onopen,
+    onsearch,
+  }: {
+    menus: MenuDef[];
+    oncommand: (id: string) => void;
+    tabs: Tab[];
+    active: Tab | null;
+    onselect: (t: Tab) => void;
+    onclose: (t: Tab) => void;
+    onopen: () => void;
+    onsearch: () => void;
+  } = $props();
 
   let openIndex = $state<number | null>(null);
   let maximized = $state(false);
@@ -60,6 +82,10 @@
 </script>
 
 <header class="titlebar" class:native={isTauri} bind:this={bar} data-tauri-drag-region>
+  <svg class="mark" viewBox="0 0 18 18" aria-hidden="true" data-tauri-drag-region>
+    <path d="M3 2h8l4 4v10H3z" fill="var(--accent)" />
+    <path d="M11 2v4h4M6 10h6M6 13h4" fill="none" stroke="var(--chrome)" stroke-width="1.4" />
+  </svg>
   <nav class="menus">
     {#each menus as menu, i (menu.label)}
       <div class="menu-root">
@@ -98,7 +124,34 @@
     {/each}
   </nav>
 
-  <div class="title" data-tauri-drag-region>{title}</div>
+  <div class="tabs" role="tablist" aria-label="Open documents">
+    {#each tabs as t (t.id)}
+      <div class="tab" class:on={t === active}>
+        <button
+          class="name"
+          role="tab"
+          aria-selected={t === active}
+          title={t.filePath ?? t.fileName}
+          onclick={() => onselect(t)}
+          onmousedown={(e) => e.button === 1 && e.preventDefault()}
+          onauxclick={(e) => e.button === 1 && onclose(t)}
+        >
+          <span>{t.fileName}</span>
+          {#if t.dirty}<i class="dot" aria-label="Unsaved changes"></i>{/if}
+        </button>
+        <button class="close" title="Close (Ctrl+W)" aria-label="Close {t.fileName}" onclick={() => onclose(t)}><Icon name="close" size={11} /></button>
+      </div>
+    {/each}
+    <button class="add" title="Open a PDF (Ctrl+O)" aria-label="Open a PDF" onclick={onopen}><Icon name="plus" size={13} /></button>
+  </div>
+
+  <div class="drag" data-tauri-drag-region></div>
+
+  <button class="search" title="Search the document (Ctrl+F)" disabled={!active} onclick={onsearch}>
+    <Icon name="search" size={14} />
+    <span class="label">Search document</span>
+    <kbd>Ctrl F</kbd>
+  </button>
 
   {#if isTauri}
     <div class="win-controls">
@@ -122,24 +175,31 @@
 <style>
   .titlebar {
     display: flex;
-    align-items: center;
-    height: 32px;
-    padding: 0 6px;
+    align-items: flex-end;
+    height: 40px;
+    padding-left: 12px;
     background: var(--chrome);
-    border-bottom: 1px solid var(--border);
     user-select: none;
     flex: none;
     position: relative;
     z-index: 50;
   }
   .titlebar.native {
-    height: 36px;
-    padding-right: 0;
+    height: 44px;
+  }
+  .mark {
+    align-self: center;
+    width: 18px;
+    height: 18px;
+    flex: none;
+    margin-right: 8px;
   }
   .menus {
+    align-self: center;
     display: flex;
     align-items: center;
     flex: none;
+    margin-right: 10px;
   }
   .menu-root {
     position: relative;
@@ -147,17 +207,19 @@
   .menu-root > button {
     border: 0;
     background: none;
-    padding: 4px 10px;
+    padding: 5px 8px;
     border-radius: 5px;
+    color: var(--muted);
     cursor: default;
   }
   .menu-root > button:hover,
   .menu-root > button.open {
     background: var(--chrome-2);
+    color: var(--fg-strong);
   }
   .menu-pop {
     position: absolute;
-    top: calc(100% + 4px);
+    top: calc(100% + 6px);
     left: 0;
     min-width: 250px;
     max-height: calc(100vh - 60px);
@@ -182,12 +244,10 @@
     cursor: default;
     white-space: nowrap;
   }
+  /* A quiet tint, not an accent fill: the accent marks what is chosen, not what is under the mouse. */
   .menu-item:hover:not(:disabled) {
-    background: var(--accent);
-    color: #fff;
-  }
-  .menu-item:hover:not(:disabled) .kbd {
-    color: rgb(255 255 255 / 0.8);
+    background: var(--chrome-2);
+    color: var(--fg-strong);
   }
   .menu-item:disabled {
     opacity: 0.45;
@@ -198,7 +258,7 @@
   }
   .badge {
     font-size: 10px;
-    font-weight: 700;
+    font-weight: 600;
     padding: 0 5px;
     border-radius: 4px;
     background: var(--chrome-2);
@@ -209,63 +269,184 @@
     font-size: 11px;
     font-weight: 600;
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
   }
   .menu-item.checked::before {
     content: '✓';
     position: absolute;
     left: 9px;
+    color: var(--accent);
   }
   .lbl {
     flex: 1;
   }
   .kbd {
     color: var(--muted);
-    font-size: 12px;
+    font-family: var(--font-mono);
+    font-size: 11px;
   }
   .menu-sep {
     height: 1px;
     margin: 5px 6px;
     background: var(--border);
   }
-  .title {
-    flex: 1;
-    align-self: stretch;
+
+  /* Tabs grow out of the bar into the document area below, so the open one shares
+     the panel colour and has no bottom edge. */
+  .tabs {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    min-width: 0;
+    flex: 0 1 auto;
+  }
+  .tab {
     display: flex;
     align-items: center;
-    justify-content: center;
-    min-width: 0;
-    padding: 0 12px;
+    flex: 0 1 210px;
+    min-width: 72px;
+    height: 34px;
+    padding: 0 6px 0 12px;
+    border-radius: 8px 8px 0 0;
     color: var(--muted);
-    font-size: 12.5px;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+  }
+  .tab:hover {
+    background: var(--chrome-2);
+  }
+  .tab.on {
+    background: var(--panel);
+    color: var(--fg-strong);
+  }
+  .tab button {
+    border: 0;
+    background: none;
+    color: inherit;
+    padding: 0;
     cursor: default;
   }
+  .name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    font-size: 12.5px;
+  }
+  .tab.on .name {
+    font-weight: 500;
+  }
+  .name span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-right: 2px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .tab .close,
+  .add {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    color: var(--muted);
+  }
+  .tab .close:hover,
+  .add:hover {
+    background: var(--chrome-2);
+    color: var(--fg-strong);
+  }
+  .add {
+    align-self: center;
+    width: 28px;
+    height: 28px;
+    margin-left: 2px;
+    border: 0;
+    background: none;
+    cursor: default;
+  }
+  .drag {
+    flex: 1;
+    align-self: stretch;
+    min-width: 24px;
+  }
+
+  .search {
+    align-self: center;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+    width: 210px;
+    height: 30px;
+    padding: 0 10px;
+    margin-right: 6px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: left;
+    cursor: text;
+  }
+  .search:hover:not(:disabled) {
+    border-color: var(--border-strong);
+  }
+  .search:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .search .label {
+    flex: 1;
+  }
+  kbd {
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  /* In a narrow window the search field shrinks to its icon before tabs get squeezed. */
+  @media (max-width: 900px) {
+    .search {
+      width: 32px;
+      padding: 0;
+      justify-content: center;
+    }
+    .search .label,
+    .search kbd {
+      display: none;
+    }
+  }
+
   .win-controls {
     display: flex;
     align-self: stretch;
     flex: none;
   }
   .win-controls button {
-    width: 46px;
+    width: 44px;
     border: 0;
     background: none;
     display: grid;
     place-items: center;
-    color: var(--fg);
+    color: var(--muted);
   }
   .win-controls svg {
     width: 10px;
     height: 10px;
     fill: none;
     stroke: currentColor;
-    stroke-width: 1.1;
+    stroke-width: 1.2;
+    stroke-linecap: round;
   }
   .win-controls button:hover {
     background: var(--chrome-2);
+    color: var(--fg-strong);
   }
   .win-controls .close:hover {
     background: var(--danger);

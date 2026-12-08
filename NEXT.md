@@ -7,6 +7,8 @@ Where work stopped on 5 Dec 2026. PLAN.md has the details under M6.
 - Earlier on 5 Dec: the three requests from testing M3–M5, double-click fixes, and from M6 the command palette, recent files, form filling and flattened export, the `.pdf` file association, and tabs.
 - Later on 5 Dec: Preferences (Edit → Preferences…, Ctrl+,): your name for comments, default zoom, reopening where you left off, theme, pen presets and memory for rendered pages.
 
+- 8 Dec: the A2 redesign (PLAN.md section 4). It brings a new palette and bundled IBM Plex, tabs and search in the title bar, the tool options docked beside the tool rail, page and zoom in the status bar, underlined side panel tabs, a start page instead of the centred card, and no planned-feature badges in the UI. It was checked in the browser preview only, in light and dark and in a narrow window.
+
 ## Next
 
 Working through 14 features the user approved on 5 Dec (one commit each):
@@ -19,6 +21,8 @@ Then the rest of M6: night reading, presentation mode, other page layouts, docum
 ## To check by hand
 
 In the desktop app (`npm run tauri dev`), first:
+
+- The A2 title bar. Dragging the window by the empty part of the bar and double-clicking it to maximize. Tabs, the + button and the search field should not drag. Also check the window buttons, and that IBM Plex loads (no fallback font).
 
 - That it builds at all: the capability now allows `doc-*` windows and creating windows, which is only checked at build time.
 - Move Tab to New Window with a saved tab and with a changed one; closing windows; Exit with two windows open.

@@ -31,7 +31,6 @@
   import CommentsPanel from '$lib/ui/CommentsPanel.svelte';
   import StatusBar from '$lib/ui/StatusBar.svelte';
   import Dialog, { type DialogSpec } from '$lib/ui/Dialog.svelte';
-  import Icon from '$lib/ui/Icon.svelte';
   import CommandPalette from '$lib/ui/CommandPalette.svelte';
   import type { PaletteCommand } from '$lib/palette';
   import { addRecent, loadRecent, removeRecent, storeRecent } from '$lib/recent';
@@ -1389,13 +1388,14 @@
           />
         {/each}
       {:else}
+        <!-- A start page that does a job (open, or pick up a recent file), not a centred card. -->
         <div class="empty">
           <div class="empty-card">
-            <div class="empty-icon"><Icon name="open" size={28} stroke={1.4} /></div>
             <p class="empty-title">Open a PDF to start reading</p>
             <p class="empty-hint">Press Ctrl+O, or drop a PDF anywhere in this window.</p>
-            <button class="primary" onclick={openDialog}>Open PDF</button>
+            <button class="primary" onclick={openDialog}>Open PDF…</button>
             {#if recent.length}
+              <h2 class="recent-title">Recent</h2>
               <ul class="recent" aria-label="Recent files">
                 {#each recent as p (p)}
                   <li>
@@ -1514,59 +1514,50 @@
   .empty {
     position: absolute;
     inset: 0;
-    display: grid;
-    place-items: center;
+    overflow: auto;
+    padding: 56px 64px;
   }
   .empty-card {
     display: flex;
     flex-direction: column;
-    align-items: center;
-    padding: 34px 44px 30px;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    box-shadow: var(--shadow);
-    text-align: center;
-  }
-  .empty-icon {
-    display: grid;
-    place-items: center;
-    width: 56px;
-    height: 56px;
-    margin-bottom: 14px;
-    border-radius: 14px;
-    background: var(--accent-soft);
-    color: var(--accent);
+    align-items: flex-start;
+    max-width: 520px;
   }
   .empty-title {
     margin: 0;
-    font-size: 17px;
+    font-size: 22px;
     font-weight: 600;
     color: var(--fg-strong);
   }
   .empty-hint {
-    margin: 6px 0 18px;
+    margin: 6px 0 20px;
     color: var(--muted);
   }
+  .recent-title {
+    margin: 36px 0 8px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
   .recent {
-    width: 320px;
-    max-height: 30vh;
-    overflow: auto;
-    margin: 18px 0 0;
-    padding: 10px 0 0;
-    border-top: 1px solid var(--border);
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--border-strong);
     list-style: none;
-    text-align: left;
+  }
+  .recent li {
+    border-bottom: 1px solid var(--border);
   }
   .recent button {
     display: flex;
     flex-direction: column;
+    gap: 1px;
     width: 100%;
-    padding: 5px 8px;
+    padding: 9px 10px;
     border: 0;
-    border-radius: 6px;
     background: none;
-    color: var(--fg);
+    color: var(--fg-strong);
     text-align: left;
     cursor: default;
   }
@@ -1584,8 +1575,8 @@
   }
   button.primary {
     border: 0;
-    border-radius: 7px;
-    padding: 7px 18px;
+    border-radius: 6px;
+    padding: 7px 16px;
     background: var(--accent);
     color: var(--on-accent);
     font-weight: 600;

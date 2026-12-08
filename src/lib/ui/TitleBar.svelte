@@ -292,7 +292,10 @@
 
   /* Tabs grow out of the bar into the document area below, so the open one shares
      the panel colour and has no bottom edge. */
+  /* Stretch to the bar's full height so the + button can centre on the menus' line
+     while the tabs still sit on the bottom edge. */
   .tabs {
+    align-self: stretch;
     display: flex;
     align-items: flex-end;
     gap: 2px;

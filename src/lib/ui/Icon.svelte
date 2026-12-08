@@ -39,8 +39,10 @@
     ellipse: 'M12 5c4.4 0 8 3.1 8 7s-3.6 7-8 7-8-3.1-8-7 3.6-7 8-7z',
     line: 'M5 19L19 5',
     arrow: 'M5 19L19 5M10 5h9v9',
-    polygon: 'M12 3.5l8 6-3 10H7l-3-10z',
-    cloud: 'M7 18a4 4 0 0 1-.6-8A5.5 5.5 0 0 1 17 8.5 4.8 4.8 0 0 1 17.5 18z',
+    // An irregular outline, since the tool draws any polygon, not a regular pentagon.
+    polygon: 'M4.5 17.5L7 6l9-2.5 4 9.5-7 5.5z',
+    // A revision cloud (a scalloped box, which is what the tool draws), not a weather cloud.
+    cloud: 'M6 8a2 2 0 0 1 4 0a2 2 0 0 1 4 0a2 2 0 0 1 4 0a2 2 0 0 1 0 4a2 2 0 0 1 0 4a2 2 0 0 1-4 0a2 2 0 0 1-4 0a2 2 0 0 1-4 0a2 2 0 0 1 0-4a2 2 0 0 1 0-4z',
     ruler: 'M3 15.5L15.5 3 21 8.5 8.5 21zM7 11.5l2 2M10 8.5l2 2M13 5.5l2 2',
     calendar: 'M5 5h14v15H5zM5 10h14M9 3v4M15 3v4',
     layers: 'M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4',

@@ -31,6 +31,7 @@ import type {
   ToWorker,
 } from './protocol';
 import { widenRight, type Rotation } from './coords';
+import { createMem, type WasmMem } from './wasmmem';
 import { findAll, type FindOptions } from './text';
 
 const FPDF_ANNOT = 0x01;
@@ -59,6 +60,8 @@ const CREATE_CODES = Object.fromEntries(Object.entries(SUBTYPE_CODES).map(([code
 const HIDDEN_SUBTYPES = new Set([2, 16, 20]); // link, popup, form widget
 
 let lib: WrappedPdfiumModule | null = null;
+/** Created once PDFium has initialised (see `ready`). */
+let mem!: WasmMem;
 let doc = 0;
 let docPtr = 0; // PDFium reads from this buffer for the document's lifetime
 let pendingBytes: Uint8Array | null = null; // kept while waiting for a password
@@ -74,6 +77,7 @@ const ready = (async () => {
   const wasmBinary = await (await fetch(wasmUrl)).arrayBuffer();
   lib = await init({ wasmBinary });
   lib.PDFiumExt_Init();
+  mem = createMem(lib);
 })();
 
 function post(msg: FromWorker, transfer: Transferable[] = []) {
@@ -92,19 +96,12 @@ const f32 = (ptr: number, n: number) => new Float32Array(heap().buffer, ptr, n);
 const f64 = (ptr: number, n: number) => new Float64Array(heap().buffer, ptr, n);
 const i32 = (ptr: number, n: number) => new Int32Array(heap().buffer, ptr, n);
 const u32 = (ptr: number, n: number) => new Uint32Array(heap().buffer, ptr, n);
-const malloc = (n: number) => M().pdfium.wasmExports.malloc(n);
-const free = (p: number) => M().pdfium.wasmExports.free(p);
+// The helpers below delegate to this.
+const malloc = (n: number) => mem.malloc(n);
+const free = (p: number) => mem.free(p);
 
 /** Run fn with a zeroed scratch buffer of `bytes` bytes. */
-function scratch<T>(bytes: number, fn: (ptr: number) => T): T {
-  const p = malloc(bytes);
-  heap().fill(0, p, p + bytes);
-  try {
-    return fn(p);
-  } finally {
-    free(p);
-  }
-}
+const scratch = <T>(bytes: number, fn: (ptr: number) => T): T => mem.scratch(bytes, fn);
 
 /** UTF-16 string in WASM memory, for PDFium's FPDF_WIDESTRING parameters. */
 function withWide<T>(s: string, fn: (ptr: number) => T): T {

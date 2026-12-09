@@ -61,6 +61,33 @@ export type EditableSubtype = Exclude<AnnotSubtype, 'other'>;
 
 export type RGB = [number, number, number]; // 0-255
 
+/** A font as used by text already on a page (M8 content editing). */
+export interface FontInfo {
+  name: string;
+  family: string;
+  flags: number;
+  embedded: boolean;
+  subset: boolean;
+  bold: boolean;
+  italic: boolean;
+  serif: boolean;
+  mono: boolean;
+}
+
+/** One text object on a page. `id` is its index in the page's object list at listing time. */
+export interface TextRun {
+  id: number;
+  text: string;
+  bounds: PdfRect;
+  /** Where the text starts, from the object matrix. PDF points. */
+  baseline: { x: number; y: number };
+  /** Radians counter-clockwise from the page's x axis. */
+  angle: number;
+  fontSize: number;
+  font: FontInfo;
+  color: RGB;
+}
+
 export type FontFamily = 'helvetica' | 'times' | 'courier';
 export interface FontSpec {
   family: FontFamily;

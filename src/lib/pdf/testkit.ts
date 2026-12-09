@@ -2,6 +2,7 @@
 // directly so editing behaviour can be checked without a browser.
 import { readFileSync } from 'node:fs';
 import { init, type WrappedPdfiumModule } from '@embedpdf/pdfium';
+import { createMem, type WasmMem } from './wasmmem';
 
 let cached: Promise<WrappedPdfiumModule> | null = null;
 
@@ -20,18 +21,19 @@ export function loadPdfium(): Promise<WrappedPdfiumModule> {
 
 // Views are re-created on every call: they are replaced when WASM memory grows.
 export const heap = (m: WrappedPdfiumModule) => (m.pdfium as unknown as { HEAPU8: Uint8Array }).HEAPU8;
-const malloc = (m: WrappedPdfiumModule, n: number) => m.pdfium.wasmExports.malloc(n);
-const free = (m: WrappedPdfiumModule, p: number) => m.pdfium.wasmExports.free(p);
+// One WasmMem per module; the helpers below keep their (m, ...) signatures for callers.
+const mems = new WeakMap<WrappedPdfiumModule, WasmMem>();
+const memOf = (m: WrappedPdfiumModule): WasmMem => {
+  let mem = mems.get(m);
+  if (!mem) mems.set(m, (mem = createMem(m)));
+  return mem;
+};
+const malloc = (m: WrappedPdfiumModule, n: number) => memOf(m).malloc(n);
+const free = (m: WrappedPdfiumModule, p: number) => memOf(m).free(p);
 
 /** Run fn with a zeroed scratch buffer. */
 export function scratch<T>(m: WrappedPdfiumModule, bytes: number, fn: (ptr: number) => T): T {
-  const p = malloc(m, bytes);
-  heap(m).fill(0, p, p + bytes);
-  try {
-    return fn(p);
-  } finally {
-    free(m, p);
-  }
+  return memOf(m).scratch(bytes, fn);
 }
 
 /** UTF-16 string in WASM memory, for FPDF_WIDESTRING parameters. */
@@ -43,7 +45,7 @@ export function withWide<T>(m: WrappedPdfiumModule, s: string, fn: (ptr: number)
   });
 }
 
-export interface TextLine {
+export interface TextSpec {
   text: string;
   x: number;
   y: number;
@@ -53,7 +55,7 @@ export interface TextLine {
 }
 
 /** A new document with one 612x792 page holding the given lines; returns the open document. */
-export function makeTextDoc(m: WrappedPdfiumModule, lines: TextLine[]): number {
+export function makeTextDoc(m: WrappedPdfiumModule, lines: TextSpec[]): number {
   const doc = m.FPDF_CreateNewDocument();
   const page = m.FPDFPage_New(doc, 0, 612, 792);
   for (const line of lines) {

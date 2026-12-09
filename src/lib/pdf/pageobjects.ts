@@ -47,20 +47,30 @@ function readFont(m: WrappedPdfiumModule, font: number): FontInfo {
 }
 
 /**
- * The text each object on the page holds, from one pass over a text page. Characters PDFium
- * generates (spaces and line breaks it infers between objects) are left out: they belong to
- * the layout, not the object, and depend on what is next to it.
+ * The text each object on the page holds, from one pass over a text page. Spaces and line
+ * breaks PDFium infers between two objects are left out: they belong to the layout, not the
+ * object, and change with whatever is next to it.
  */
 function objectTexts(m: WrappedPdfiumModule, page: number): Map<number, string> {
   const out = new Map<number, string>();
   const tp = m.FPDFText_LoadPage(page);
   try {
     const n = m.FPDFText_CountChars(tp);
+    // Generated characters are held back until the next real one: inside an object they are
+    // word spaces drawn as a gap (`[(Hello) -1000 (world)] TJ`) and belong to its text.
+    let last = 0;
+    let held = '';
     for (let i = 0; i < n; i++) {
-      if (m.FPDFText_IsGenerated(tp, i) === 1) continue;
+      const ch = String.fromCodePoint(m.FPDFText_GetUnicode(tp, i));
+      if (m.FPDFText_IsGenerated(tp, i) === 1) {
+        held += ch;
+        continue;
+      }
       const obj = m.FPDFText_GetTextObject(tp, i);
       if (!obj) continue;
-      out.set(obj, (out.get(obj) ?? '') + String.fromCodePoint(m.FPDFText_GetUnicode(tp, i)));
+      out.set(obj, (out.get(obj) ?? '') + (obj === last ? held : '') + ch);
+      last = obj;
+      held = '';
     }
   } finally {
     m.FPDFText_ClosePage(tp);

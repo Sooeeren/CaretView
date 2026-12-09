@@ -1,6 +1,7 @@
 <script lang="ts" module>
   export type MenuItem =
     | { id: string; label: string; kbd?: string; disabled?: boolean; checked?: boolean; badge?: string }
+    | { label: string; submenu: MenuItem[]; disabled?: boolean }
     | { sep: true }
     | { heading: string };
   export interface MenuDef {
@@ -40,11 +41,14 @@
   } = $props();
 
   let openIndex = $state<number | null>(null);
+  /** The submenu open in each nesting level, by label. */
+  let subPath = $state<string[]>([]);
   let maximized = $state(false);
   let bar: HTMLElement;
 
   function run(id: string) {
     openIndex = null;
+    subPath = [];
     oncommand(id);
   }
 
@@ -81,6 +85,48 @@
   });
 </script>
 
+{#snippet list(items: MenuItem[], depth: number)}
+  {#each items as item, j (j)}
+    {#if 'sep' in item}
+      <div class="menu-sep"></div>
+    {:else if 'heading' in item}
+      <div class="menu-heading">{item.heading}</div>
+    {:else if 'submenu' in item}
+      <div class="sub-root" onpointerenter={() => (subPath = [...subPath.slice(0, depth), item.label])} role="none">
+        <button
+          class="menu-item has-sub"
+          class:open={subPath[depth] === item.label}
+          disabled={item.disabled}
+          role="menuitem"
+          aria-haspopup="menu"
+          aria-expanded={subPath[depth] === item.label}
+          onclick={() => (subPath = [...subPath.slice(0, depth), item.label])}
+        >
+          <span class="lbl">{item.label}</span>
+          <span class="chev" aria-hidden="true">›</span>
+        </button>
+        {#if subPath[depth] === item.label}
+          <div class="menu-pop flyout" role="menu">{@render list(item.submenu, depth + 1)}</div>
+        {/if}
+      </div>
+    {:else}
+      <button
+        class="menu-item"
+        class:checked={item.checked}
+        class:soon={!!item.badge}
+        disabled={item.disabled || !!item.badge}
+        role="menuitem"
+        title={item.badge ? `Coming in ${item.badge}` : undefined}
+        onpointerenter={() => (subPath = subPath.slice(0, depth))}
+        onclick={() => run(item.id)}
+      >
+        <span class="lbl">{item.label}</span>
+        {#if item.badge}<span class="badge">{item.badge}</span>{:else if item.kbd}<span class="kbd">{item.kbd}</span>{/if}
+      </button>
+    {/if}
+  {/each}
+{/snippet}
+
 <header class="titlebar" class:native={isTauri} bind:this={bar} data-tauri-drag-region>
   <svg class="mark" viewBox="0 0 18 18" aria-hidden="true" data-tauri-drag-region>
     <path d="M3 2h8l4 4v10H3z" fill="var(--accent)" />
@@ -91,33 +137,14 @@
       <div class="menu-root">
         <button
           class:open={openIndex === i}
-          onclick={() => (openIndex = openIndex === i ? null : i)}
-          onpointerenter={() => openIndex !== null && (openIndex = i)}
+          onclick={() => ((openIndex = openIndex === i ? null : i), (subPath = []))}
+          onpointerenter={() => openIndex !== null && openIndex !== i && ((openIndex = i), (subPath = []))}
         >
           {menu.label}
         </button>
         {#if openIndex === i}
           <div class="menu-pop" role="menu">
-            {#each menu.items as item, j (j)}
-              {#if 'sep' in item}
-                <div class="menu-sep"></div>
-              {:else if 'heading' in item}
-                <div class="menu-heading">{item.heading}</div>
-              {:else}
-                <button
-                  class="menu-item"
-                  class:checked={item.checked}
-                  class:soon={!!item.badge}
-                  disabled={item.disabled || !!item.badge}
-                  role="menuitem"
-                  title={item.badge ? `Coming in ${item.badge}` : undefined}
-                  onclick={() => run(item.id)}
-                >
-                  <span class="lbl">{item.label}</span>
-                  {#if item.badge}<span class="badge">{item.badge}</span>{:else if item.kbd}<span class="kbd">{item.kbd}</span>{/if}
-                </button>
-              {/if}
-            {/each}
+            {@render list(menu.items, 0)}
           </div>
         {/if}
       </div>
@@ -222,13 +249,29 @@
     top: calc(100% + 6px);
     left: 0;
     min-width: 250px;
-    max-height: calc(100vh - 60px);
-    overflow-y: auto;
     padding: 5px;
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 6px;
     box-shadow: var(--shadow);
+  }
+  /* Flyouts open beside their row; the popup can't scroll, or it would clip them. */
+  .sub-root {
+    position: relative;
+  }
+  .flyout {
+    top: -6px;
+    left: calc(100% - 2px);
+    z-index: 1;
+  }
+  .menu-item.open {
+    background: var(--chrome-2);
+    color: var(--fg-strong);
+  }
+  .chev {
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1;
   }
   .menu-item {
     position: relative;

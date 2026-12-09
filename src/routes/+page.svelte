@@ -1045,7 +1045,10 @@
 
   /** Drops planned items, then any heading or separator they leave stranded. */
   function shipped(items: MenuItem[]): MenuItem[] {
-    const kept = items.filter((it) => !('badge' in it && it.badge));
+    const kept = items
+      .filter((it) => !('badge' in it && it.badge))
+      .map((it): MenuItem => ('submenu' in it ? { ...it, submenu: shipped(it.submenu) } : it))
+      .filter((it) => !('submenu' in it && !it.submenu.length));
     const out: MenuItem[] = [];
     kept.forEach((it, i) => {
       if ('heading' in it) {
@@ -1065,26 +1068,42 @@
       items: [
         { id: 'open', label: 'Open…', kbd: 'Ctrl+O' },
         { id: 'close_tab', label: 'Close Tab', kbd: 'Ctrl+W', disabled: !hasDoc },
-        { id: 'next_tab', label: 'Next Tab', kbd: 'Ctrl+Tab', disabled: tabs.length < 2 },
-        { id: 'prev_tab', label: 'Previous Tab', kbd: 'Ctrl+Shift+Tab', disabled: tabs.length < 2 },
-        ...(isTauri ? [{ id: 'move_to_window', label: 'Move Tab to New Window', disabled: tabs.length < 2 }] : []),
         ...(recent.length
           ? [
-              { heading: 'Open recent' },
-              ...recent.map((p): MenuItem => ({ id: `recent:${p}`, label: nameOf(p) })),
-              { id: 'clear_recent', label: 'Clear Recent Files' },
+              {
+                label: 'Open Recent',
+                submenu: [
+                  ...recent.map((p): MenuItem => ({ id: `recent:${p}`, label: nameOf(p) })),
+                  { sep: true } as const,
+                  { id: 'clear_recent', label: 'Clear Recent Files' },
+                ],
+              },
             ]
           : []),
+        {
+          label: 'Tabs',
+          disabled: tabs.length < 2,
+          submenu: [
+            { id: 'next_tab', label: 'Next Tab', kbd: 'Ctrl+Tab' },
+            { id: 'prev_tab', label: 'Previous Tab', kbd: 'Ctrl+Shift+Tab' },
+            ...(isTauri ? [{ id: 'move_to_window', label: 'Move Tab to New Window' }] : []),
+          ],
+        },
         { sep: true },
         { id: 'save', label: 'Save', kbd: 'Ctrl+S', disabled: !hasDoc },
         { id: 'save_as', label: 'Save As…', kbd: 'Ctrl+Shift+S', disabled: !hasDoc },
         { id: 'print', label: 'Print…', kbd: 'Ctrl+P', disabled: !hasDoc },
         { sep: true },
-        { heading: 'Export' },
-        { id: 'export_highlights', label: 'Highlights and Notes to Markdown…', disabled: !hasDoc },
-        { id: 'export_anki', label: 'Highlights as Anki Flashcards…', disabled: !hasDoc },
-        { id: 'flatten', label: 'Flattened PDF…', disabled: !hasDoc },
-        soon('Pages as Images…', 'M6'),
+        {
+          label: 'Export',
+          disabled: !hasDoc,
+          submenu: [
+            { id: 'export_highlights', label: 'Highlights and Notes to Markdown…' },
+            { id: 'export_anki', label: 'Highlights as Anki Flashcards…' },
+            { id: 'flatten', label: 'Flattened PDF…' },
+            soon('Pages as Images…', 'M6'),
+          ],
+        },
         { sep: true },
         { id: 'merge', label: 'Merge PDFs…' },
         soon('Password Protect…', 'M7'),
@@ -1105,9 +1124,15 @@
         { id: 'insert_image', label: 'Insert Image…', disabled: !hasDoc },
         { id: 'new_signature', label: 'New Signature…' },
         { sep: true },
-        { id: 'find', label: 'Find…', kbd: 'Ctrl+F', disabled: !hasDoc },
-        { id: 'find_next', label: 'Find Next', kbd: 'F3', disabled: !doc.search.matches.length },
-        { id: 'find_prev', label: 'Find Previous', kbd: 'Shift+F3', disabled: !doc.search.matches.length },
+        {
+          label: 'Find',
+          disabled: !hasDoc,
+          submenu: [
+            { id: 'find', label: 'Find…', kbd: 'Ctrl+F' },
+            { id: 'find_next', label: 'Find Next', kbd: 'F3', disabled: !doc.search.matches.length },
+            { id: 'find_prev', label: 'Find Previous', kbd: 'Shift+F3', disabled: !doc.search.matches.length },
+          ],
+        },
         { sep: true },
         { id: 'preferences', label: 'Preferences…', kbd: 'Ctrl+,' },
       ],
@@ -1115,26 +1140,41 @@
     {
       label: 'View',
       items: [
-        { id: 'zoom_in', label: 'Zoom In', kbd: 'Ctrl+=', disabled: !hasDoc },
-        { id: 'zoom_out', label: 'Zoom Out', kbd: 'Ctrl+−', disabled: !hasDoc },
-        { id: 'actual_size', label: 'Actual Size', kbd: 'Ctrl+1', disabled: !hasDoc },
-        { id: 'fit_width', label: 'Fit Width', kbd: 'Ctrl+0', disabled: !hasDoc },
-        { id: 'fit_page', label: 'Fit Page', kbd: 'Ctrl+2', disabled: !hasDoc },
-        { id: 'fit_text', label: 'Fit Text', kbd: 'Ctrl+3', disabled: !hasDoc },
-        { sep: true },
+        {
+          label: 'Zoom',
+          disabled: !hasDoc,
+          submenu: [
+            { id: 'zoom_in', label: 'Zoom In', kbd: 'Ctrl+=' },
+            { id: 'zoom_out', label: 'Zoom Out', kbd: 'Ctrl+−' },
+            { sep: true },
+            { id: 'actual_size', label: 'Actual Size', kbd: 'Ctrl+1' },
+            { id: 'fit_width', label: 'Fit Width', kbd: 'Ctrl+0' },
+            { id: 'fit_page', label: 'Fit Page', kbd: 'Ctrl+2' },
+            { id: 'fit_text', label: 'Fit Text', kbd: 'Ctrl+3' },
+          ],
+        },
         { id: 'nav_back', label: 'Back', kbd: 'Alt+←', disabled: !active?.canBack },
         { id: 'nav_forward', label: 'Forward', kbd: 'Alt+→', disabled: !active?.canForward },
         { sep: true },
-        { heading: 'Page layout' },
-        { id: 'layout_continuous', label: 'Continuous', checked: true },
-        soon('Single Page', 'M6'),
-        soon('Two-Page Spread', 'M6'),
-        soon('Horizontal Scrolling', 'M6'),
-        soon('Rotate View', 'M6'),
-        { sep: true },
-        { id: 'toggle_tool_panel', label: 'Tool Options', checked: toolPanelOpen },
-        { id: 'toggle_panel', label: 'Side Panel', kbd: 'F4', checked: panelOpen },
-        ...PANELS.map((p) => (p.comingIn ? soon(p.label, p.comingIn) : { id: `panel_${p.id}`, label: p.label, checked: panelOpen && panelTab === p.id })),
+        {
+          label: 'Page Layout',
+          submenu: [
+            { id: 'layout_continuous', label: 'Continuous', checked: true },
+            soon('Single Page', 'M6'),
+            soon('Two-Page Spread', 'M6'),
+            soon('Horizontal Scrolling', 'M6'),
+            soon('Rotate View', 'M6'),
+          ],
+        },
+        {
+          label: 'Panels',
+          submenu: [
+            { id: 'toggle_tool_panel', label: 'Tool Options', checked: toolPanelOpen },
+            { id: 'toggle_panel', label: 'Side Panel', kbd: 'F4', checked: panelOpen },
+            { sep: true },
+            ...PANELS.map((p) => (p.comingIn ? soon(p.label, p.comingIn) : { id: `panel_${p.id}`, label: p.label, checked: panelOpen && panelTab === p.id })),
+          ],
+        },
         { sep: true },
         soon('Night Reading', 'M6'),
         soon('Presentation Mode', 'M6'),
@@ -1143,22 +1183,22 @@
         soon('Magnifier', 'M7'),
         soon('Split View', 'M7'),
         { sep: true },
-        { heading: 'Theme' },
-        ...THEMES.map((t) => ({ id: `theme_${t.id}`, label: t.label, checked: theme === t.id })),
+        { label: 'Theme', submenu: THEMES.map((t) => ({ id: `theme_${t.id}`, label: t.label, checked: theme === t.id })) },
       ],
     },
     {
       label: 'Tools',
       items: [
-        ...CATEGORIES.flatMap((c, i): MenuItem[] => [
-          ...(i > 1 ? [{ heading: c.label }] : []),
-          ...c.variants.map(
+        ...CATEGORIES.flatMap((c, i): MenuItem[] => {
+          const variants = c.variants.map(
             (v): MenuItem =>
               v.comingIn
                 ? soon(v.label, v.comingIn)
                 : { id: `tool_${v.id}`, label: v.label, kbd: v.id === 'hand' ? 'Space' : v.key, checked: tools.active === v.id },
-          ),
-        ]),
+          );
+          // The first categories (hand, select) are single tools; the rest are families.
+          return i > 1 ? [{ label: c.label, submenu: variants }] : variants;
+        }),
         { sep: true },
         { heading: 'More' },
         { id: 'palette', label: 'Command Palette…', kbd: 'Ctrl+K' },
@@ -1171,26 +1211,43 @@
     {
       label: 'Document',
       items: [
-        { heading: 'Pages' },
-        { id: 'organize', label: 'Organize Pages…', kbd: 'Ctrl+Shift+O', disabled: !hasDoc },
-        { id: 'rotate_right', label: 'Rotate Page Right', kbd: 'Ctrl+]', disabled: !hasDoc },
-        { id: 'rotate_left', label: 'Rotate Page Left', kbd: 'Ctrl+[', disabled: !hasDoc },
-        { id: 'insert_blank', label: 'Insert Blank Page', disabled: !hasDoc },
-        { id: 'insert_pdf', label: 'Insert Pages from PDF…', disabled: !hasDoc },
-        { id: 'duplicate_page', label: 'Duplicate Page', disabled: !hasDoc },
-        { id: 'delete_page', label: 'Delete Page', disabled: !hasDoc || pages.length < 2 },
-        { id: 'extract_page', label: 'Extract This Page…', disabled: !hasDoc },
-        { id: 'split', label: 'Split Document…', disabled: !hasDoc || pages.length < 2 },
-        { id: 'trim_margins', label: 'Trim White Margins', disabled: !hasDoc },
-        { id: 'reset_crop', label: 'Reset Crop', disabled: !hasDoc },
-        { id: 'note_margin', label: 'Add Note Margin to This Page', disabled: !hasDoc },
-        { id: 'note_margin_all', label: 'Add Note Margin to All Pages', disabled: !hasDoc },
-        soon('Page Numbers and Headers…', 'M7'),
-        { heading: 'Forms' },
-        { id: 'fill_form', label: 'Fill In Form', disabled: !hasDoc },
-        { id: 'flatten', label: 'Flatten Form and Annotations…', disabled: !hasDoc },
-        soon('Create Form Fields', 'M7'),
-        { heading: 'Structure' },
+        {
+          label: 'Pages',
+          submenu: [
+            { id: 'organize', label: 'Organize Pages…', kbd: 'Ctrl+Shift+O', disabled: !hasDoc },
+            { sep: true },
+            { id: 'rotate_right', label: 'Rotate Page Right', kbd: 'Ctrl+]', disabled: !hasDoc },
+            { id: 'rotate_left', label: 'Rotate Page Left', kbd: 'Ctrl+[', disabled: !hasDoc },
+            { sep: true },
+            { id: 'insert_blank', label: 'Insert Blank Page', disabled: !hasDoc },
+            { id: 'insert_pdf', label: 'Insert Pages from PDF…', disabled: !hasDoc },
+            { id: 'duplicate_page', label: 'Duplicate Page', disabled: !hasDoc },
+            { id: 'delete_page', label: 'Delete Page', disabled: !hasDoc || pages.length < 2 },
+            { sep: true },
+            { id: 'extract_page', label: 'Extract This Page…', disabled: !hasDoc },
+            { id: 'split', label: 'Split Document…', disabled: !hasDoc || pages.length < 2 },
+            soon('Page Numbers and Headers…', 'M7'),
+          ],
+        },
+        {
+          label: 'Margins',
+          submenu: [
+            { id: 'trim_margins', label: 'Trim White Margins', disabled: !hasDoc },
+            { id: 'reset_crop', label: 'Reset Crop', disabled: !hasDoc },
+            { sep: true },
+            { id: 'note_margin', label: 'Add Note Margin to This Page', disabled: !hasDoc },
+            { id: 'note_margin_all', label: 'Add Note Margin to All Pages', disabled: !hasDoc },
+          ],
+        },
+        {
+          label: 'Forms',
+          submenu: [
+            { id: 'fill_form', label: 'Fill In Form', disabled: !hasDoc },
+            { id: 'flatten', label: 'Flatten Form and Annotations…', disabled: !hasDoc },
+            soon('Create Form Fields', 'M7'),
+          ],
+        },
+        { sep: true },
         { id: 'bookmark_page', label: 'Bookmark This Page', kbd: 'Ctrl+D', disabled: !hasDoc, checked: !!active?.marks.includes(page) },
         soon('Edit Bookmarks', 'M6'),
         soon('Annotation Layers', 'M6'),
@@ -1206,8 +1263,9 @@
   const menus = $derived<MenuDef[]>(allMenus.map((m) => ({ ...m, items: shipped(m.items) })));
 
   const paletteCommands = $derived.by(() => {
+    const flat = (items: MenuItem[]): MenuItem[] => items.flatMap((i) => ('submenu' in i ? flat(i.submenu) : [i]));
     const all = menus.flatMap((m) =>
-      m.items.flatMap((i): PaletteCommand[] =>
+      flat(m.items).flatMap((i): PaletteCommand[] =>
         'id' in i && !i.disabled && !i.badge && i.id !== 'palette' && (i.id in commands || i.id.startsWith('recent:'))
           ? [{ id: i.id, label: i.label, group: m.label, kbd: i.kbd }]
           : [],
@@ -1403,25 +1461,53 @@
           />
         {/each}
       {:else}
-        <!-- A start page that does a job (open, or pick up a recent file), not a centred card. -->
+        <!-- A start page that does a job: open something, pick up where you left off, learn the keys. -->
         <div class="empty">
-          <div class="empty-card">
-            <p class="empty-title">Open a PDF to start reading</p>
-            <p class="empty-hint">Press Ctrl+O, or drop a PDF anywhere in this window.</p>
-            <button class="open" onclick={openDialog}>Open PDF…</button>
-            {#if recent.length}
-              <h2 class="recent-title">Recent</h2>
-              <ul class="recent" aria-label="Recent files">
-                {#each recent as p (p)}
-                  <li>
-                    <button title={p} onclick={() => openPath(p)}>
-                      <span>{nameOf(p)}</span>
-                      <small>{folderOf(p)}</small>
-                    </button>
-                  </li>
-                {/each}
-              </ul>
-            {/if}
+          <div class="start">
+            <header class="start-head">
+              <h1>PDF Reader</h1>
+              <p>Read, mark up and edit PDFs. Everything stays on this computer.</p>
+            </header>
+
+            <div class="actions">
+              <button class="open" onclick={openDialog}>Open PDF…</button>
+              <button class="ghost" onclick={() => command('merge')}>Merge PDFs…</button>
+              <button class="ghost" onclick={() => command('new_signature')}>New signature…</button>
+              <span class="drop-hint">or drop a PDF anywhere in this window</span>
+            </div>
+
+            <section>
+              <div class="sec-head">
+                <h2>Recent</h2>
+                {#if recent.length}<button class="link" onclick={() => command('clear_recent')}>Clear</button>{/if}
+              </div>
+              {#if recent.length}
+                <ul class="recent" aria-label="Recent files">
+                  {#each recent as p (p)}
+                    <li>
+                      <button title={p} onclick={() => openPath(p)}>
+                        <span class="rname">{nameOf(p)}</span>
+                        <small>{folderOf(p)}</small>
+                      </button>
+                    </li>
+                  {/each}
+                </ul>
+              {:else}
+                <p class="none">Files you open show up here, so you can pick them up again in one click.</p>
+              {/if}
+            </section>
+
+            <section>
+              <div class="sec-head"><h2>Good to know</h2></div>
+              <dl class="keys">
+                <div><dt><kbd>Ctrl</kbd><kbd>O</kbd></dt><dd>Open a PDF</dd></div>
+                <div><dt><kbd>Ctrl</kbd><kbd>K</kbd></dt><dd>Find any command</dd></div>
+                <div><dt><kbd>Ctrl</kbd><kbd>F</kbd></dt><dd>Search the document</dd></div>
+                <div><dt><kbd>Space</kbd></dt><dd>Hold to drag the page</dd></div>
+                <div><dt><kbd>Ctrl</kbd><kbd>D</kbd></dt><dd>Bookmark a page</dd></div>
+                <div><dt><kbd>F4</kbd></dt><dd>Show or hide the side panel</dd></div>
+              </dl>
+            </section>
           </div>
         </div>
       {/if}
@@ -1531,26 +1617,38 @@
     position: absolute;
     inset: 0;
     overflow: auto;
-    padding: 56px 64px;
+    padding: 56px 64px 40px;
   }
-  .empty-card {
+  .start {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    max-width: 520px;
+    gap: 32px;
+    max-width: 760px;
+    margin: 0 auto;
   }
-  .empty-title {
+  .start-head h1 {
     margin: 0;
-    font-size: 15px;
+    font-size: 22px;
     font-weight: 600;
     color: var(--fg-strong);
   }
-  .empty-hint {
-    margin: 4px 0 16px;
+  .start-head p {
+    margin: 4px 0 0;
     color: var(--muted);
   }
-  button.open {
-    padding: 5px 14px;
+  .actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .drop-hint {
+    margin-left: 6px;
+    color: var(--muted);
+  }
+  button.open,
+  button.ghost {
+    padding: 6px 14px;
     border: 1px solid var(--border-strong);
     border-radius: 4px;
     background: var(--bg);
@@ -1558,14 +1656,78 @@
     font-weight: 500;
     cursor: default;
   }
-  button.open:hover {
+  button.ghost {
+    border-color: var(--border);
+    font-weight: 400;
+  }
+  button.open:hover,
+  button.ghost:hover {
     background: var(--chrome-2);
   }
-  .recent-title {
-    margin: 32px 0 6px;
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-strong);
+  }
+  .sec-head h2 {
+    margin: 0;
     font-size: 13px;
     font-weight: 600;
     color: var(--fg-strong);
+  }
+  button.link {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--muted);
+    cursor: default;
+  }
+  button.link:hover {
+    color: var(--fg-strong);
+    text-decoration: underline;
+  }
+  .none {
+    margin: 12px 0 0;
+    color: var(--muted);
+  }
+  .keys {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 32px;
+    margin: 0;
+  }
+  .keys > div {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .keys dt {
+    display: flex;
+    gap: 3px;
+    width: 76px;
+    flex: none;
+  }
+  .keys dd {
+    margin: 0;
+    color: var(--muted);
+  }
+  .keys kbd {
+    padding: 1px 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    background: var(--bg);
+    color: var(--fg-strong);
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  @media (max-width: 760px) {
+    .keys {
+      grid-template-columns: 1fr;
+    }
   }
   .recent {
     width: 100%;
@@ -1579,8 +1741,8 @@
   }
   .recent button {
     display: flex;
-    flex-direction: column;
-    gap: 1px;
+    align-items: center;
+    gap: 10px;
     width: 100%;
     padding: 9px 10px;
     border: 0;
@@ -1598,8 +1760,16 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .recent .rname {
+    flex: none;
+    max-width: 55%;
+  }
   .recent small {
+    flex: 1;
+    min-width: 0;
     color: var(--muted);
+    direction: rtl; /* keeps the end of a long path visible */
+    text-align: left;
   }
   .toast {
     position: absolute;

@@ -1,7 +1,7 @@
 // Reading the objects already on a page. Worker-side code: it takes the PDFium module as a
 // parameter and must never be imported from the main thread.
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
-import type { EditOp, FontInfo, LineStyle, RGBA, TextRun } from './protocol';
+import type { EditOp, FontInfo, LineStyle, PageObjectInfo, PdfRect, RGBA, TextRun } from './protocol';
 import { createMem, type WasmMem } from './wasmmem';
 import { outsideWinAnsi, planFont, standardFontFor, type StandardFont } from '../edit/fontplan';
 
@@ -377,4 +377,107 @@ export function applyLineOp(
   known?: ReadonlySet<string>,
 ): { inverse: EditOp } {
   return op.type === 'setLineText' ? applySetLineText(m, doc, page, op, trash, known) : applyRestoreLine(m, page, op, trash);
+}
+
+// ---- images and drawings ---------------------------------------------------------------
+//
+// Moving, resizing and deleting the non-text objects on a page. Deleting uses the same trash
+// as line edits, so undo puts back the very objects that were removed, not copies.
+
+type TransformObjects = Extract<EditOp, { type: 'transformObjects' }>;
+type DeleteObjects = Extract<EditOp, { type: 'deleteObjects' }>;
+type RestoreObjects = Extract<EditOp, { type: 'restoreObjects' }>;
+export type ObjectOp = TransformObjects | DeleteObjects | RestoreObjects;
+
+const OBJECT_STALE = 'The page changed since this was read. Try again.';
+const OBJECT_FAILED = "Couldn't change this page";
+// FPDF_PAGEOBJ_* values; text (1) is edited as lines instead, so it is not listed here.
+const KINDS: Record<number, PageObjectInfo['kind']> = { 2: 'path', 3: 'image', 4: 'shading', 5: 'form' };
+
+const boundsOf = (m: WrappedPdfiumModule, mem: WasmMem, obj: number): PdfRect | null =>
+  mem.scratch(16, (p) => {
+    if (!m.FPDFPageObj_GetBounds(obj, p, p + 4, p + 8, p + 12)) return null;
+    const [left, bottom, right, top] = mem.f32(p, 4);
+    return { left, bottom, right, top };
+  });
+
+/** The non-text objects at the top level of the page, in content order. */
+export function listObjects(m: WrappedPdfiumModule, page: number): PageObjectInfo[] {
+  const mem = createMem(m);
+  const out: PageObjectInfo[] = [];
+  const count = m.FPDFPage_CountObjects(page);
+  for (let id = 0; id < count; id++) {
+    const obj = m.FPDFPage_GetObject(page, id);
+    const kind = KINDS[m.FPDFPageObj_GetType(obj)];
+    if (!kind) continue;
+    const bounds = boundsOf(m, mem, obj);
+    if (bounds) out.push({ id, kind, bounds });
+  }
+  return out;
+}
+
+/**
+ * The objects `ids` if each is still there with the kind it was listed with; throws otherwise.
+ * Indices are all the op carries, so a kind mismatch or a missing index is how a page that
+ * changed underneath it shows (an object count that grew without changing any kind can't be
+ * told apart, but then the indices still point at objects of the kind the user picked).
+ */
+function objectsAt(m: WrappedPdfiumModule, page: number, ids: number[], kinds: PageObjectInfo['kind'][]): number[] {
+  if (!ids.length || ids.length !== kinds.length || new Set(ids).size !== ids.length) throw new Error(OBJECT_STALE);
+  const count = m.FPDFPage_CountObjects(page);
+  return ids.map((id, k) => {
+    if (!Number.isInteger(id) || id < 0 || id >= count) throw new Error(OBJECT_STALE);
+    const obj = m.FPDFPage_GetObject(page, id);
+    if (!obj || KINDS[m.FPDFPageObj_GetType(obj)] !== kinds[k]) throw new Error(OBJECT_STALE);
+    return obj;
+  });
+}
+
+const usable = (r: PdfRect) =>
+  [r.left, r.bottom, r.right, r.top].every(Number.isFinite) && r.right - r.left > 0 && r.top - r.bottom > 0;
+
+/** Map the objects so the box `from` becomes `to`: scale about from's corner, then move it onto to's. */
+export function applyTransformObjects(m: WrappedPdfiumModule, page: number, op: TransformObjects): { inverse: EditOp } {
+  const { from, to } = op;
+  // A flat box would scale the objects to nothing, and its inverse would divide by zero.
+  if (!usable(from) || !usable(to)) throw new Error("An object can't be made that small");
+  const objs = objectsAt(m, page, op.ids, op.kinds);
+  const sx = (to.right - to.left) / (from.right - from.left);
+  const sy = (to.top - to.bottom) / (from.top - from.bottom);
+  // Transform left-multiplies, so this applies after whatever the object's matrix already does.
+  for (const obj of objs) m.FPDFPageObj_Transform(obj, sx, 0, 0, sy, to.left - from.left * sx, to.bottom - from.bottom * sy);
+  m.FPDFPage_GenerateContent(page);
+  return { inverse: { ...op, from: to, to: from } };
+}
+
+/** Take the objects `ids` off the page into the trash. */
+export function applyDeleteObjects(m: WrappedPdfiumModule, page: number, op: DeleteObjects, trash: ObjectTrash): { inverse: EditOp } {
+  objectsAt(m, page, op.ids, op.kinds);
+  const t = trashObjects(m, page, op.ids, trash);
+  m.FPDFPage_GenerateContent(page);
+  return { inverse: { type: 'restoreObjects', page: op.page, trash: t.id, at: t.at } };
+}
+
+/** Undo of deleteObjects: the kept objects go back exactly where they were. */
+export function applyRestoreObjects(m: WrappedPdfiumModule, page: number, op: RestoreObjects, trash: ObjectTrash): { inverse: EditOp } {
+  const objs = trash.get(op.trash);
+  if (!objs || objs.length !== op.at.length) throw Object.assign(new Error("This edit can't be undone any more"), { code: UNDO_GONE });
+  const kinds = objs.map((o) => KINDS[m.FPDFPageObj_GetType(o)]);
+  if (kinds.some((k) => !k)) throw new Error(OBJECT_FAILED);
+  insertAll(m, page, op.at, objs);
+  trash.delete(op.trash);
+  m.FPDFPage_GenerateContent(page);
+  return { inverse: { type: 'deleteObjects', page: op.page, ids: op.at, kinds } };
+}
+
+/** Apply any of the object ops (the worker and tests share this). */
+export function applyObjectOp(m: WrappedPdfiumModule, page: number, op: ObjectOp, trash: ObjectTrash): { inverse: EditOp } {
+  switch (op.type) {
+    case 'transformObjects':
+      return applyTransformObjects(m, page, op);
+    case 'deleteObjects':
+      return applyDeleteObjects(m, page, op, trash);
+    case 'restoreObjects':
+      return applyRestoreObjects(m, page, op, trash);
+  }
 }

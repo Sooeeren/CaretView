@@ -70,6 +70,31 @@ export function makeTextDoc(m: WrappedPdfiumModule, lines: TextSpec[]): number {
   return doc;
 }
 
+/**
+ * A 612x792 page with, in this order: the text "Hello" (index 0), a 2x2 image drawn 50x40 at
+ * (100, 100) (index 1) and a filled red 80x60 rectangle at (300, 400) (index 2). The text is
+ * there so object ids are checked to be page indices, not positions among the non-text objects.
+ */
+export function makeObjectDoc(m: WrappedPdfiumModule): number {
+  const doc = makeTextDoc(m, [{ text: 'Hello', x: 72, y: 700, font: 'Helvetica', size: 24 }]);
+  const page = m.FPDF_LoadPage(doc, 0);
+  const img = m.FPDFPageObj_NewImageObj(doc);
+  const bmp = m.FPDFBitmap_Create(2, 2, 0);
+  m.FPDFBitmap_FillRect(bmp, 0, 0, 2, 2, 0xff3366cc);
+  m.FPDFImageObj_SetBitmap(0, 0, img, bmp);
+  m.FPDFBitmap_Destroy(bmp);
+  // An image is drawn in the unit square, so its matrix is its size and position.
+  m.FPDFPageObj_Transform(img, 50, 0, 0, 40, 100, 100);
+  m.FPDFPage_InsertObject(page, img);
+  const rect = m.FPDFPageObj_CreateNewRect(300, 400, 80, 60);
+  m.FPDFPageObj_SetFillColor(rect, 255, 0, 0, 255);
+  m.FPDFPath_SetDrawMode(rect, 1, false); // 1 = fill (alternate rule), no stroke
+  m.FPDFPage_InsertObject(page, rect);
+  m.FPDFPage_GenerateContent(page);
+  m.FPDF_ClosePage(page);
+  return doc;
+}
+
 /** Serialise the document to bytes (same writer the app uses). */
 export function saveDoc(m: WrappedPdfiumModule, doc: number): Uint8Array {
   const writer = m.PDFiumExt_OpenFileWriter();

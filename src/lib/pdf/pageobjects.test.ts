@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
-import { heap, loadPdfium, makeTextDoc, openDoc, saveDoc, scratch } from './testkit';
-import { applyLineOp, applySetLineText, emptyObjectTrash, knownCharsOf, listTextRuns, UNDO_GONE } from './pageobjects';
-import type { EditOp, TextRun } from './protocol';
+import { heap, loadPdfium, makeObjectDoc, makeTextDoc, openDoc, saveDoc, scratch } from './testkit';
+import { applyLineOp, applyObjectOp, applySetLineText, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectOp } from './pageobjects';
+import type { EditOp, PageObjectInfo, PdfRect, TextRun } from './protocol';
 
 const SUBSET = new Uint8Array(readFileSync(new URL('./fixtures/subset.pdf', import.meta.url)));
 
@@ -626,6 +626,177 @@ describe('applySetLineText', () => {
       }
       expect(err).toMatchObject({ message: "This edit can't be undone any more", code: UNDO_GONE });
       expect(texts(doc)).toEqual(['Bye']);
+    });
+  });
+});
+
+describe('page objects (images and drawings)', () => {
+  type Trash = Map<number, number[]>;
+  const STALE = 'The page changed since this was read. Try again.';
+  const IMAGE = { left: 100, bottom: 100, right: 150, top: 140 };
+  const RECT = { left: 300, bottom: 400, right: 380, top: 460 };
+
+  function onPage<T>(doc: number, fn: (page: number) => T): T {
+    const page = m.FPDF_LoadPage(doc, 0);
+    try {
+      return fn(page);
+    } finally {
+      m.FPDF_ClosePage(page);
+    }
+  }
+  const list = (doc: number): PageObjectInfo[] => onPage(doc, (page) => listObjects(m, page));
+  const apply = (doc: number, trash: Trash, op: EditOp): EditOp => onPage(doc, (page) => applyObjectOp(m, page, op as ObjectOp, trash).inverse);
+  const matrices = (doc: number): number[][] =>
+    onPage(doc, (page) => {
+      const out: number[][] = [];
+      for (let i = 0; i < m.FPDFPage_CountObjects(page); i++) {
+        const obj = m.FPDFPage_GetObject(page, i);
+        out.push(scratch(m, 24, (p) => (m.FPDFPageObj_GetMatrix(obj, p), [...new Float32Array(heap(m).buffer, p, 6)])));
+      }
+      return out;
+    });
+
+  function withDoc(fn: (doc: number, trash: Trash) => void) {
+    const doc = makeObjectDoc(m);
+    const trash: Trash = new Map();
+    try {
+      fn(doc, trash);
+    } finally {
+      emptyObjectTrash(m, trash);
+      m.FPDF_CloseDocument(doc);
+    }
+  }
+
+  function expectBounds(actual: PdfRect, expected: PdfRect) {
+    for (const k of ['left', 'bottom', 'right', 'top'] as const) expect(actual[k]).toBeCloseTo(expected[k], 3);
+  }
+
+  it('lists an image and a rectangle with bounds', () => {
+    withDoc((doc) => {
+      const objs = list(doc);
+      expect(objs.map((o) => [o.id, o.kind])).toEqual([
+        [1, 'image'],
+        [2, 'path'],
+      ]);
+      expectBounds(objs[0].bounds, IMAGE);
+      expectBounds(objs[1].bounds, RECT);
+    });
+  });
+
+  it('transform moves and scales bounds as asked and the inverse restores the matrix', () => {
+    withDoc((doc, trash) => {
+      const before = matrices(doc);
+      // Both objects together: x scales by 2, y by 0.5, about the group's corner.
+      const from = { left: 100, bottom: 100, right: 380, top: 460 };
+      const to = { left: 50, bottom: 200, right: 610, top: 380 };
+      const op: EditOp = { type: 'transformObjects', page: 0, ids: [1, 2], kinds: ['image', 'path'], from, to };
+      const inverse = apply(doc, trash, op);
+      expect(inverse).toEqual({ ...op, from: to, to: from });
+
+      const moved = list(doc);
+      expectBounds(moved[0].bounds, { left: 50, bottom: 200, right: 150, top: 220 });
+      expectBounds(moved[1].bounds, { left: 450, bottom: 350, right: 610, top: 380 });
+      // Written into the content stream, so another reader sees it too.
+      const re = openDoc(m, saveDoc(m, doc));
+      try {
+        expectBounds(list(re.doc)[1].bounds, { left: 450, bottom: 350, right: 610, top: 380 });
+      } finally {
+        re.close();
+      }
+
+      expect(apply(doc, trash, inverse)).toEqual(op);
+      const after = matrices(doc);
+      after.forEach((mx, i) => mx.forEach((v, j) => expect(Math.abs(v - before[i][j])).toBeLessThan(1e-6)));
+    });
+  });
+
+  it('transform rejects an empty rectangle and changes nothing', () => {
+    withDoc((doc, trash) => {
+      const before = matrices(doc);
+      const flat = { left: 100, bottom: 100, right: 100, top: 140 };
+      expect(() => apply(doc, trash, { type: 'transformObjects', page: 0, ids: [1], kinds: ['image'], from: IMAGE, to: flat })).toThrow();
+      expect(() => apply(doc, trash, { type: 'transformObjects', page: 0, ids: [1], kinds: ['image'], from: flat, to: IMAGE })).toThrow();
+      expect(matrices(doc)).toEqual(before);
+    });
+  });
+
+  it('delete then restore puts objects back at their indices', () => {
+    withDoc((doc, trash) => {
+      // Handles only mean something while one page load lives, so the identity checks share one.
+      onPage(doc, (page) => {
+        const handles = () => Array.from({ length: m.FPDFPage_CountObjects(page) }, (_, i) => m.FPDFPage_GetObject(page, i));
+        const original = handles();
+        const undo = applyObjectOp(m, page, { type: 'deleteObjects', page: 0, ids: [2, 1], kinds: ['path', 'image'] }, trash).inverse;
+        expect(undo).toMatchObject({ type: 'restoreObjects', page: 0, at: [1, 2] });
+        expect(listObjects(m, page)).toEqual([]);
+        expect(handles()).toEqual([original[0]]);
+        expect(trash.size).toBe(1);
+
+        const redo = applyObjectOp(m, page, undo as ObjectOp, trash).inverse;
+        expect(redo).toEqual({ type: 'deleteObjects', page: 0, ids: [1, 2], kinds: ['image', 'path'] });
+        // The exact original objects, not copies.
+        expect(handles()).toEqual(original);
+        expect(trash.size).toBe(0);
+      });
+      expect(list(doc).map((o) => [o.id, o.kind])).toEqual([
+        [1, 'image'],
+        [2, 'path'],
+      ]);
+
+      // Redo and undo again, each on its own page load as the worker does, checked in the saved file.
+      const before = list(doc);
+      const undo2 = apply(doc, trash, { type: 'deleteObjects', page: 0, ids: [1, 2], kinds: ['image', 'path'] });
+      const re = openDoc(m, saveDoc(m, doc));
+      try {
+        expect(list(re.doc)).toEqual([]);
+      } finally {
+        re.close();
+      }
+      apply(doc, trash, undo2);
+      const back = openDoc(m, saveDoc(m, doc));
+      try {
+        expect(list(back.doc)).toEqual(before);
+      } finally {
+        back.close();
+      }
+    });
+  });
+
+  it('stale ids are rejected', () => {
+    withDoc((doc, trash) => {
+      const before = matrices(doc);
+      const t = (ids: number[], kinds: PageObjectInfo['kind'][]): EditOp => ({ type: 'transformObjects', page: 0, ids, kinds, from: IMAGE, to: RECT });
+      const d = (ids: number[], kinds: PageObjectInfo['kind'][]): EditOp => ({ type: 'deleteObjects', page: 0, ids, kinds });
+      for (const op of [
+        t([1], ['path']), // kind differs
+        t([0], ['image']), // a text object
+        t([3], ['image']), // past the end: the object count changed
+        t([1, 2], ['image']), // one kind per id
+        t([1, 1], ['image', 'image']),
+        t([], []),
+        d([2], ['image']),
+        d([5], ['path']),
+        d([1], []),
+      ]) {
+        expect(() => apply(doc, trash, op)).toThrow(new Error(STALE));
+      }
+      expect(matrices(doc)).toEqual(before);
+      expect(trash.size).toBe(0);
+    });
+  });
+
+  it('a restore whose kept objects are gone throws a recognisable error', () => {
+    withDoc((doc, trash) => {
+      const undo = apply(doc, trash, { type: 'deleteObjects', page: 0, ids: [1], kinds: ['image'] });
+      emptyObjectTrash(m, trash);
+      let err: unknown;
+      try {
+        apply(doc, trash, undo);
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toMatchObject({ code: UNDO_GONE });
+      expect(list(doc).map((o) => o.kind)).toEqual(['path']);
     });
   });
 });

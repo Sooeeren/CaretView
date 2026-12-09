@@ -1,7 +1,7 @@
 // Main-thread handle to the PDFium worker: promise-based, with cancellable requests,
 // streamed search results and a change signal after edits.
 
-import type { AnnotInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageSize, PdfRect, SearchMatch, TextRun, ToWorker } from './protocol';
+import type { AnnotInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageObjectInfo, PageSize, PdfRect, SearchMatch, TextRun, ToWorker } from './protocol';
 import type { FindOptions } from './text';
 import { UndoGoneError } from '../edit/history';
 import PdfiumWorker from './pdfium.worker?worker';
@@ -53,6 +53,7 @@ export class PdfEngine {
         case 'pageData': return p.resolve(msg.data);
         case 'annots': return p.resolve(msg.annots);
         case 'textRuns': return p.resolve({ runs: msg.runs, knownChars: new Map(Object.entries(msg.knownChars).map(([k, v]) => [k, new Set(v)])) });
+        case 'pageObjects': return p.resolve(msg.objects);
         case 'outline': return p.resolve(msg.items);
         case 'fields': return p.resolve(msg.fields);
         case 'searchProgress': return p.resolve(undefined);
@@ -102,6 +103,11 @@ export class PdfEngine {
   /** The visible text objects on a page, and per subset font the characters already printed in it. */
   textRuns(page: number): Promise<{ runs: TextRun[]; knownChars: Map<string, Set<string>> }> {
     return this.request<{ runs: TextRun[]; knownChars: Map<string, Set<string>> }>((reqId) => ({ type: 'textRuns', reqId, page })).promise;
+  }
+
+  /** The images and drawings at the top level of a page, for moving, resizing and deleting them. */
+  pageObjects(page: number): Promise<PageObjectInfo[]> {
+    return this.request<PageObjectInfo[]>((reqId) => ({ type: 'pageObjects', reqId, page })).promise;
   }
 
   allAnnots() {

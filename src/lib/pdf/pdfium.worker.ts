@@ -33,7 +33,7 @@ import type {
 import { widenRight, type Rotation } from './coords';
 import { createMem, type WasmMem } from './wasmmem';
 import { findAll, type FindOptions } from './text';
-import { applyLineOp, emptyObjectTrash, knownCharsOf, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
+import { applyLineOp, applyObjectOp, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
 
 const FPDF_ANNOT = 0x01;
 const FPDF_LCD_TEXT = 0x02;
@@ -1459,6 +1459,14 @@ function apply(op: EditOp): Applied {
       textCache.delete(op.page);
       return { inverse, pages: [op.page], content: true };
     }
+    case 'transformObjects':
+    case 'deleteObjects':
+    case 'restoreObjects': {
+      const { inverse } = withPage(op.page, (page) => applyObjectOp(m, page, op, objectTrash));
+      // A form XObject can hold text, so moving or deleting one can change what search finds.
+      textCache.delete(op.page);
+      return { inverse, pages: [op.page], content: true };
+    }
     case 'setPageBoxes': {
       const old = op.pages.map((p, i) =>
         withPage(p, (page) => {
@@ -1613,6 +1621,13 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
           const runs = withPage(msg.page, (page) => listTextRuns(M(), page));
           post({ type: 'textRuns', reqId: msg.reqId, runs, knownChars: knownCharsOf(runs) });
         },
+      });
+      break;
+    case 'pageObjects':
+      enqueue({
+        reqId: msg.reqId,
+        priority: -2e9,
+        run: () => post({ type: 'pageObjects', reqId: msg.reqId, objects: withPage(msg.page, (page) => listObjects(M(), page)) }),
       });
       break;
     case 'allAnnots': {

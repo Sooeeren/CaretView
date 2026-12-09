@@ -90,6 +90,17 @@ export interface TextRun {
   color: RGB;
 }
 
+/**
+ * One non-text object at the top level of a page (an image, a drawing, a shading or a form
+ * XObject). `id` is its index in the page's object list at listing time, as for TextRun.
+ */
+export interface PageObjectInfo {
+  id: number;
+  kind: 'image' | 'path' | 'shading' | 'form';
+  /** Page user space, like TextRun.bounds. */
+  bounds: PdfRect;
+}
+
 export type FontFamily = 'helvetica' | 'times' | 'courier';
 export interface FontSpec {
   family: FontFamily;
@@ -254,7 +265,17 @@ export type EditOp =
       runIds: number[];
       runTexts: string[];
       style?: LineStyle;
-    };
+    }
+  /**
+   * Move and resize the objects `ids` (from pageObjects) together, so the box `from` becomes
+   * `to`. `kinds[i]` is the kind pageObjects listed for `ids[i]`: if the page no longer has
+   * that, it changed and nothing is done. Its inverse is the same op with `from` and `to` swapped.
+   */
+  | { type: 'transformObjects'; page: number; ids: number[]; kinds: PageObjectInfo['kind'][]; from: PdfRect; to: PdfRect }
+  /** Delete the objects `ids` (from pageObjects); `kinds` as for transformObjects. */
+  | { type: 'deleteObjects'; page: number; ids: number[]; kinds: PageObjectInfo['kind'][] }
+  /** Undo of deleteObjects (built by the worker): put the kept objects `trash` back at `at`, ascending. */
+  | { type: 'restoreObjects'; page: number; trash: number; at: number[] };
 
 export type RGBA = [number, number, number, number]; // 0-255
 
@@ -300,6 +321,8 @@ export type ToWorker =
   | { type: 'annots'; reqId: number; page: number }
   /** The visible text objects on a page, for editing page content. */
   | { type: 'textRuns'; reqId: number; page: number }
+  /** The images and drawings on a page, for moving, resizing and deleting them. */
+  | { type: 'pageObjects'; reqId: number; page: number }
   | { type: 'allAnnots'; reqId: number }
   | { type: 'fields'; reqId: number; page: number }
   /** A copy of the document with fields and annotations baked into the pages. */
@@ -324,6 +347,7 @@ export type FromWorker =
   | { type: 'annots'; reqId: number; annots: AnnotInfo[] }
   /** knownChars: subset font base name to the distinct characters printed in it on that page. */
   | { type: 'textRuns'; reqId: number; runs: TextRun[]; knownChars: Record<string, string> }
+  | { type: 'pageObjects'; reqId: number; objects: PageObjectInfo[] }
   | { type: 'outline'; reqId: number; items: OutlineItem[] }
   | { type: 'fields'; reqId: number; fields: FieldInfo[] }
   /** Search streams results; `done` marks the last message. */

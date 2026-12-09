@@ -46,9 +46,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
-          releaseName: PDF Reader v__VERSION__
+          releaseName: CaretView v__VERSION__
           releaseBody: |
-            Windows installers for PDF Reader v__VERSION__. Download the `.msi` or the `-setup.exe` below.
+            Windows installers for CaretView v__VERSION__. Download the `.msi` or the `-setup.exe` below.
 
             New in this version: Edit Text (key X) rewords the text already on a page and moves, resizes or deletes its images and drawings. It is experimental: the app says so the first time you use it.
           releaseDraft: false

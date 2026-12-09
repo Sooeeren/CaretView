@@ -185,7 +185,7 @@ export async function openInNewWindow(params: Record<string, string>) {
   const label = `doc-${Date.now().toString(36)}`;
   const w = new WebviewWindow(label, {
     url: `/?${new URLSearchParams(params)}`,
-    title: 'PDF Reader',
+    title: 'CaretView',
     width: 1100,
     height: 850,
     minWidth: 640,

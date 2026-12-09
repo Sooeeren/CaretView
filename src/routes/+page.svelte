@@ -135,7 +135,7 @@
   const pages = $derived(doc.pages);
   const hasDoc = $derived(pages.length > 0);
   const dirty = $derived(active?.dirty ?? false);
-  const title = $derived(fileName ? `${dirty ? '• ' : ''}${fileName} — PDF Reader` : 'PDF Reader');
+  const title = $derived(fileName ? `${dirty ? '• ' : ''}${fileName} — CaretView` : 'CaretView');
   $effect(() => {
     setWindowTitle(title);
   });
@@ -413,7 +413,7 @@
       if (info && (info.original_ms === null || info.saved_ms > info.original_ms)) {
         const r = await ask({
           title: 'Restore unsaved changes?',
-          message: `PDF Reader closed with unsaved changes to ${name} (autosaved ${new Date(info.saved_ms).toLocaleString()}).`,
+          message: `CaretView closed with unsaved changes to ${name} (autosaved ${new Date(info.saved_ms).toLocaleString()}).`,
           buttons: [
             { id: 'discard', label: 'Discard', danger: true },
             { id: 'restore', label: 'Restore', primary: true },
@@ -1307,7 +1307,7 @@
     },
     {
       label: 'Help',
-      items: [soon('Keyboard Shortcuts', 'M6'), { id: 'default_app', label: 'Set as Default PDF App…', disabled: !isTauri }, { id: 'setup', label: 'Setup Assistant…' }, { sep: true }, { id: 'about', label: 'About PDF Reader' }],
+      items: [soon('Keyboard Shortcuts', 'M6'), { id: 'default_app', label: 'Set as Default PDF App…', disabled: !isTauri }, { id: 'setup', label: 'Setup Assistant…' }, { sep: true }, { id: 'about', label: 'About CaretView' }],
     },
   ]);
 
@@ -1668,7 +1668,7 @@
         <div class="empty">
           <div class="start">
             <header class="start-head">
-              <h1>PDF Reader</h1>
+              <h1>CaretView</h1>
               <p>Read, mark up and edit PDFs. Everything stays on this computer.</p>
             </header>
 

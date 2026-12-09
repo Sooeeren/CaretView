@@ -66,7 +66,7 @@
     <header>
       <div class="logo" aria-hidden="true">PDF</div>
       <div>
-        <h1>PDF Reader</h1>
+        <h1>CaretView</h1>
         <p class="muted">Version {version} · A fast, offline PDF reader and editor</p>
       </div>
       <button class="close" onclick={() => dialog.close()} aria-label="Close">✕</button>

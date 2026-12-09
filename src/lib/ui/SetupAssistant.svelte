@@ -114,7 +114,7 @@
                   <path class="fold" d="M11 2v4h4" />
                   <path class="lines" d="M6 10h6M6 13h4" />
                 </svg>
-                <h1 class="st" style:--i="2">Welcome to PDF Reader</h1>
+                <h1 class="st" style:--i="2">Welcome to CaretView</h1>
                 <p class="lead st" style:--i="3">A fast, offline reader and editor. Let's make it yours; this takes under a minute.</p>
               </div>
             {:else if STEPS[step] === 'look'}

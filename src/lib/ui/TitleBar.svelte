@@ -131,8 +131,12 @@
 
 <header class="titlebar" class:native={isTauri} bind:this={bar} data-tauri-drag-region>
   <svg class="mark" viewBox="0 0 18 18" aria-hidden="true" data-tauri-drag-region>
-    <path d="M3 2h8l4 4v10H3z" fill="var(--accent)" />
-    <path d="M11 2v4h4M6 10h6M6 13h4" fill="none" stroke="var(--chrome)" stroke-width="1.4" />
+    <!-- The app icon in small (src-tauri/icons/source/caretview.svg): page, text, caret dot. -->
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4.6 1.8h6.1l3.4 3.4v10a1 1 0 0 1-1 1H4.6a1 1 0 0 1-1-1V2.8a1 1 0 0 1 1-1z M10.7 1.8v3.4h3.4" stroke="var(--fg-strong)" stroke-width="1.6" />
+      <path d="M6.2 8.4h5.2M6.2 11h5.2M6.2 13.6h2.6" stroke="var(--muted)" stroke-width="1.3" />
+    </g>
+    <circle cx="11" cy="13.6" r="1.6" fill="var(--accent)" />
   </svg>
   <nav class="menus">
     {#each menus as menu, i (menu.label)}

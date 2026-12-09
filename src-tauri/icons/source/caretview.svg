@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- CaretView app icon. Same family as CaretFlow: light tile, one bold dark mark,
+       grey secondary strokes, one blue accent dot. Here: a page with a folded corner,
+       lines of text, and the blue caret where the last line ends.
+       Regenerate every size with: npx tauri icon src-tauri/icons/source/caretview.png -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fdfdfe"/>
+      <stop offset="1" stop-color="#eceef2"/>
+    </linearGradient>
+  </defs>
+  <rect x="40" y="40" width="944" height="944" rx="212" fill="url(#tile)" stroke="#d6d9df" stroke-width="8"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- The page, with its top-right corner folded. -->
+    <path d="M352 214 H590 L730 354 V770 Q730 810 690 810 H352 Q312 810 312 770 V254 Q312 214 352 214 Z" stroke="#16191f" stroke-width="64"/>
+    <path d="M590 214 V314 Q590 354 630 354 H730" stroke="#16191f" stroke-width="64"/>
+    <!-- Text on it. -->
+    <path d="M410 474 H632 M410 578 H632 M410 682 H530" stroke="#6b7280" stroke-width="46"/>
+  </g>
+  <!-- The caret: where the last line ends, the next word goes. -->
+  <circle cx="618" cy="682" r="50" fill="#3b82f6" stroke="#fdfdfe" stroke-width="18"/>
+</svg>

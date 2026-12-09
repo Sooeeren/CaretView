@@ -125,7 +125,8 @@
   }
 
   function onDown(e: PointerEvent) {
-    if (hand || e.button !== 0 || !data || !geo) return;
+    // Edit Text: the content layer above owns the page, so no text selection here.
+    if (hand || e.button !== 0 || !data || !geo || tool === 'edit_text') return;
     // In the Select tool a finger scrolls (see .touch-scroll), so leave its presses to
     // the browser; a tap is still handled on release.
     if (e.pointerType === 'touch' && tool === 'select') return;

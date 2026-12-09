@@ -99,6 +99,13 @@ export const CATEGORIES: Category[] = [
     ],
   },
   {
+    id: 'content',
+    label: 'Content',
+    icon: 'editText',
+    // No shortcut: 'E' belongs to the eraser.
+    variants: [{ id: 'edit_text', label: 'Edit Text', icon: 'editText' }],
+  },
+  {
     id: 'measure',
     label: 'Measure',
     icon: 'ruler',

@@ -1,0 +1,152 @@
+<script lang="ts" module>
+  // "No editable text" is said once per page per document, not on every visit.
+  const told = new WeakMap<object, Set<number>>();
+</script>
+
+<script lang="ts">
+  // The Edit Text tool's layer: outlines the page's editable text lines on hover and
+  // selects one on click. The inline editor (a later task) opens on the selected line.
+  // It sits above the text layer and only takes pointer input while the tool is active,
+  // so every other tool sees the page as before.
+  import type { DocState } from '$lib/doc.svelte';
+  import { displaySize, pageRectToView, viewToPage } from '$lib/pdf/coords';
+  import { lineAt, type TextLine } from '$lib/edit/textlines';
+  import { tools } from '$lib/tools.svelte';
+
+  let {
+    doc,
+    page,
+    width,
+    height,
+    hand,
+    flash,
+  }: { doc: DocState; page: number; width: number; height: number; hand: boolean; flash?: (message: string) => void } = $props();
+
+  let el: HTMLDivElement;
+  const geo = $derived(doc.pageData.get(page)?.geometry);
+  const scale = $derived(geo ? width / displaySize(geo).width : 1);
+  const active = $derived(!hand && tools.active === 'edit_text');
+  const cache = $derived(doc.textLines.get(page));
+  const lines = $derived(cache?.lines ?? []);
+
+  let hover = $state<TextLine | null>(null);
+
+  // Edits and relayouts drop the cached lines and nothing reloads them, and a load can
+  // finish without filling the cache when the page changed meanwhile. So ask again
+  // whenever the cache is missing, and always read it back from the doc.
+  $effect(() => {
+    if (!active || !geo || cache) return;
+    doc.ensureTextLines(page);
+  });
+
+  // A page without text objects (a scan, say) has nothing to edit: say so once.
+  $effect(() => {
+    if (!active || !cache || cache.lines.length) return;
+    let pages = told.get(doc);
+    if (!pages) told.set(doc, (pages = new Set()));
+    if (pages.has(page)) return;
+    pages.add(page);
+    flash?.('No editable text on this page');
+  });
+
+  // Leaving the tool drops the selection; so does a change that removed the line.
+  $effect(() => {
+    if (!active && doc.selectedLine?.page === page) doc.selectedLine = null;
+  });
+  $effect(() => {
+    if (!cache) hover = null;
+  });
+
+  const viewRect = (l: TextLine) => pageRectToView(geo!, l.bounds, scale);
+
+  const selected = $derived.by(() => {
+    const s = doc.selectedLine;
+    if (!active || s?.page !== page) return null;
+    return lines.find((l) => l.runIds[0] === s.runIds[0]) ?? null;
+  });
+
+  function lineUnder(e: PointerEvent | MouseEvent) {
+    if (!geo) return undefined;
+    const b = el.getBoundingClientRect();
+    const p = viewToPage(geo, { x: e.clientX - b.left, y: e.clientY - b.top }, scale);
+    return lineAt(lines, p.x, p.y);
+  }
+
+  function onMove(e: PointerEvent) {
+    // lineAt is the only per-move work; assign only on change so nothing re-renders.
+    const l = lineUnder(e) ?? null;
+    if (l !== hover) hover = l;
+  }
+
+  function onDown(e: PointerEvent) {
+    if (e.button !== 0) return;
+    // Let go of a field that still has focus, so its edit is saved before the click lands.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && (focused.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName))) focused.blur();
+    const l = lineUnder(e);
+    doc.selection = null;
+    doc.selectedAnnot = null;
+    doc.selectedGroup = null;
+    doc.selectedLine = l ? { page, runIds: [...l.runIds] } : null;
+    e.preventDefault();
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || doc.selectedLine?.page !== page) return;
+    if (e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) return;
+    doc.selectedLine = null;
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+  class="content"
+  class:active
+  class:over={!!hover}
+  bind:this={el}
+  style:width="{width}px"
+  style:height="{height}px"
+  onpointerdown={onDown}
+  onpointermove={onMove}
+  onpointerleave={() => (hover = null)}
+>
+  {#if active && geo}
+    {#if hover && hover !== selected}
+      {@const r = viewRect(hover)}
+      <div class="outline hover" style:left="{r.x}px" style:top="{r.y}px" style:width="{r.width}px" style:height="{r.height}px"></div>
+    {/if}
+    {#if selected}
+      {@const r = viewRect(selected)}
+      <div class="outline picked" style:left="{r.x}px" style:top="{r.y}px" style:width="{r.width}px" style:height="{r.height}px"></div>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .content {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .content.active {
+    pointer-events: auto;
+    cursor: default;
+  }
+  .content.active.over {
+    cursor: text;
+  }
+  .outline {
+    position: absolute;
+    box-sizing: border-box;
+    pointer-events: none;
+    border: 1px solid var(--accent);
+  }
+  .outline.hover {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .outline.picked {
+    border-width: 2px;
+  }
+</style>

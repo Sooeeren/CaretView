@@ -28,6 +28,8 @@ export class DocState {
   reveal: (page: number, rect: PdfRect) => void = () => {};
   selection = $state<Selection | null>(null);
   selectedAnnot = $state<{ page: number; id: string } | null>(null);
+  /** The text line picked in the Edit Text tool (ids of its PDFium text objects). */
+  selectedLine = $state<{ page: number; runIds: number[] } | null>(null);
   /** Several annotations picked with the lasso (all on one page). */
   selectedGroup = $state<{ page: number; ids: string[] } | null>(null);
   /** Editable text lines per page (loaded on demand by the Edit Text tool). */
@@ -85,6 +87,7 @@ export class DocState {
     // Dropping the in-flight entry also makes a still-pending load discard its stale result.
     this.textLines.delete(page);
     this.loadingLines.delete(page);
+    if (this.selectedLine?.page === page) this.selectedLine = null;
     if (this.selection?.page === page) this.selection = null;
     if (had) this.ensurePage(page);
   }
@@ -122,6 +125,7 @@ export class DocState {
     this.loadingLines.clear();
     this.selection = null;
     this.selectedAnnot = null;
+    this.selectedLine = null;
     this.allAnnots = null;
     this.allAnnotsLoading = false;
   }

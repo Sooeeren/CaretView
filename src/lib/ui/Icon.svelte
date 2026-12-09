@@ -6,6 +6,8 @@
     highlight: 'M14.5 4.5l5 5-8.2 8.2H6.3v-5zM6.3 17.7l-2.3 2.3h5M12 7l5 5',
     underline: 'M7 4v7a5 5 0 0 0 10 0V4M5 20h14',
     pen: 'M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4zM14.5 5.5l3 3',
+    // A text cursor between brackets: the text already on the page, made editable.
+    editText: 'M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M12 8v8M10 8h4M10 16h4',
     text: 'M5 6V4h14v2M12 4v16M9 20h6',
     note: 'M5 4h14v11l-5 5H5zM14 20v-5h5M8.5 9h7M8.5 12.5h4',
     image: 'M4 5h16v14H4zM4 16l4.5-4.5 3.5 3.5 2.5-2.5L20 18M15.5 9.5h.01',

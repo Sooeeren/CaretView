@@ -19,6 +19,7 @@
   import type { Spot } from '../navhistory';
   import PageOverlay, { type OverlayActions } from './PageOverlay.svelte';
   import EditLayer, { type EditActions } from './EditLayer.svelte';
+  import ContentLayer from './ContentLayer.svelte';
   import FormLayer from './FormLayer.svelte';
   import LinkPreview from './LinkPreview.svelte';
   import type { LinkInfo } from '../pdf/protocol';
@@ -721,6 +722,7 @@
         <PageOverlay {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={overlayActions} />
         <FormLayer {doc} page={i} width={layout.w[i]} {hand} />
         <EditLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={editActions} />
+        <ContentLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} flash={editActions.flash} />
       </div>
     {/each}
   </div>

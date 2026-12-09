@@ -7,6 +7,7 @@ import type { AnnotInfo, EditOp, FieldInfo, PdfRect, PageData, PageSize, SearchM
 import type { FindOptions } from './pdf/text';
 import { rectsFromQuads, textBetween, type TextLayer } from './pdf/text';
 import { boundsOf } from './edit/geometry';
+import { groupRuns, type TextLine } from './edit/textlines';
 
 export interface Selection {
   page: number;
@@ -29,6 +30,10 @@ export class DocState {
   selectedAnnot = $state<{ page: number; id: string } | null>(null);
   /** Several annotations picked with the lasso (all on one page). */
   selectedGroup = $state<{ page: number; ids: string[] } | null>(null);
+  /** Editable text lines per page (loaded on demand by the Edit Text tool). */
+  readonly textLines = new SvelteMap<number, { lines: TextLine[]; knownChars: Map<string, Set<string>> }>();
+  /** Whether this document's text can be edited; the app sets it when a document opens. */
+  canEditContent = $state(true);
   /** Bumped by the viewer each time a page's re-render after an edit reaches the screen. */
   readonly painted = new SvelteMap<number, number>();
   /** Ask a page's edit layer to open a text box for editing (double-click in Select). */
@@ -58,6 +63,7 @@ export class DocState {
 
   private loadingData = new Map<number, Promise<PageData>>();
   private loadingAnnots = new Set<number>();
+  private loadingLines = new Map<number, Promise<void>>();
   private searchReq = 0;
   private generation = 0;
 
@@ -76,6 +82,9 @@ export class DocState {
     const had = this.pageData.has(page) || this.loadingData.has(page);
     this.pageData.delete(page);
     this.loadingData.delete(page);
+    // Dropping the in-flight entry also makes a still-pending load discard its stale result.
+    this.textLines.delete(page);
+    this.loadingLines.delete(page);
     if (this.selection?.page === page) this.selection = null;
     if (had) this.ensurePage(page);
   }
@@ -109,6 +118,8 @@ export class DocState {
     this.focusField = null;
     this.loadingData.clear();
     this.loadingAnnots.clear();
+    this.textLines.clear();
+    this.loadingLines.clear();
     this.selection = null;
     this.selectedAnnot = null;
     this.allAnnots = null;
@@ -135,6 +146,27 @@ export class DocState {
       this.loadingData.set(page, p);
       this.ensureAnnots(page);
     }
+    return p;
+  }
+
+  /** Group a page's text objects into editable lines once (concurrent calls share one request). */
+  ensureTextLines(page: number): Promise<void> {
+    if (this.textLines.has(page)) return Promise.resolve();
+    const pending = this.loadingLines.get(page);
+    if (pending) return pending;
+    const p: Promise<void> = this.engine.textRuns(page).then(
+      ({ runs, knownChars }) => {
+        // Only keep the result if nothing invalidated this page while it was loading.
+        if (this.loadingLines.get(page) !== p) return;
+        this.loadingLines.delete(page);
+        this.textLines.set(page, { lines: groupRuns(runs), knownChars });
+      },
+      (e) => {
+        if (this.loadingLines.get(page) === p) this.loadingLines.delete(page);
+        if (!(e instanceof CancelledError)) console.error(e);
+      },
+    );
+    this.loadingLines.set(page, p);
     return p;
   }
 

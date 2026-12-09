@@ -128,3 +128,59 @@ describe('DocState page objects', () => {
     expect(doc.pageObjects.size).toBe(0);
   });
 });
+
+describe('DocState signed-document question', () => {
+  it('edits made while the question is open share one dialog and its answer', async () => {
+    // Typing fast in a signed document started one dialog per edit; the app's dialog keeps
+    // only the newest, so every earlier edit was cancelled.
+    const { doc } = setup();
+    doc.signatures = 1;
+    let answer!: (ok: boolean) => void;
+    const ask = vi.fn(() => new Promise<boolean>((r) => (answer = r)));
+    doc.confirmSignedEdit = ask;
+    const a = doc.allowContentEdit();
+    const b = doc.allowContentEdit();
+    expect(ask).toHaveBeenCalledTimes(1);
+    answer(true);
+    expect(await Promise.all([a, b])).toEqual([true, true]);
+    expect(doc.contentEditWarned).toBe(true);
+    expect(await doc.allowContentEdit()).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('a declined question refuses every waiting edit and asks again next time', async () => {
+    const { doc } = setup();
+    doc.signatures = 2;
+    const ask = vi.fn(async () => false);
+    doc.confirmSignedEdit = ask;
+    expect(await Promise.all([doc.allowContentEdit(), doc.allowContentEdit()])).toEqual([false, false]);
+    expect(await doc.allowContentEdit()).toBe(false);
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it('an unsigned document never asks', async () => {
+    const { doc } = setup();
+    const ask = vi.fn(async () => false);
+    doc.confirmSignedEdit = ask;
+    expect(await doc.allowContentEdit()).toBe(true);
+    expect(ask).not.toHaveBeenCalled();
+  });
+});
+
+describe('DocState signed-document question after reopening', () => {
+  it('a question left open for the old document neither applies to nor blocks the new one', async () => {
+    const { doc } = setup();
+    doc.signatures = 1;
+    let answerOld!: (ok: boolean) => void;
+    doc.confirmSignedEdit = () => new Promise<boolean>((r) => (answerOld = r));
+    const old = doc.allowContentEdit();
+    doc.reset([]);
+    doc.signatures = 1;
+    const ask = vi.fn(async () => true);
+    doc.confirmSignedEdit = ask;
+    expect(await doc.allowContentEdit()).toBe(true);
+    expect(ask).toHaveBeenCalledTimes(1);
+    answerOld(true);
+    expect(await old).toBe(false);
+  });
+});

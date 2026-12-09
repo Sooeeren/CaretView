@@ -62,6 +62,30 @@ export class DocState {
    * Defaults to refusing, so nothing edits a signed document unasked.
    */
   confirmSignedEdit: () => Promise<boolean> = async () => false;
+  private signedQuestion: Promise<boolean> | null = null;
+
+  /**
+   * Whether content may be edited now: at once, unless the document is signed and the warning
+   * hasn't been accepted. Edits that arrive while the question is open wait for the same
+   * answer instead of each opening a dialog (the app shows one at a time, so the newest would
+   * cancel the rest). Declining refuses them all and asks again on the next edit.
+   */
+  allowContentEdit(): Promise<boolean> {
+    if (!this.signatures || this.contentEditWarned) return Promise.resolve(true);
+    if (this.signedQuestion) return this.signedQuestion;
+    const gen = this.docGen;
+    const q: Promise<boolean> = this.confirmSignedEdit()
+      .then((ok) => {
+        // An answer for a document that has since been replaced counts for nothing.
+        if (gen !== this.docGen) return false;
+        if (ok) this.contentEditWarned = true;
+        return ok;
+      })
+      .finally(() => {
+        if (this.signedQuestion === q) this.signedQuestion = null;
+      });
+    return (this.signedQuestion = q);
+  }
   /** Bumped by the viewer each time a page's re-render after an edit reaches the screen. */
   readonly painted = new SvelteMap<number, number>();
   /** Ask a page's edit layer to open a text box for editing (double-click in Select). */
@@ -136,6 +160,7 @@ export class DocState {
   reset(pages: PageSize[]) {
     this.docGen++;
     this.contentEditWarned = false;
+    this.signedQuestion = null;
     this.clearPages(pages);
     this.cancelSearch();
     this.search.matches = [];

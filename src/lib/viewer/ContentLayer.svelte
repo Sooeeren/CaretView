@@ -179,12 +179,10 @@
   /**
    * Editing a signed document invalidates its signature, so the first edit asks. Accepting
    * is remembered for the document; declining leaves everything, selection included, as is.
+   * Edits made while the question is open wait for the same answer (see allowContentEdit).
    */
-  async function confirmed(): Promise<boolean> {
-    if (!doc.signatures || doc.contentEditWarned) return true;
-    const ok = await doc.confirmSignedEdit();
-    if (ok) doc.contentEditWarned = true;
-    return ok;
+  function confirmed(): Promise<boolean> {
+    return doc.allowContentEdit();
   }
 
   function open(l: TextLine, initial: string) {

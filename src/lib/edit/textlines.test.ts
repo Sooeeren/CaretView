@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest';
+import type { FontInfo, TextRun } from '../pdf/protocol';
+import { groupRuns, lineAt } from './textlines';
+
+const FONT: FontInfo = {
+  name: 'Helvetica', family: 'Helvetica', flags: 0, embedded: false,
+  subset: false, bold: false, italic: false, serif: false, mono: false
+};
+
+let nextId = 0;
+/** An unrotated run of `width` points starting at x, sitting on baseline y. */
+function run(text: string, x: number, y: number, width: number, o: Partial<TextRun> = {}): TextRun {
+  const fontSize = o.fontSize ?? 10;
+  return {
+    id: nextId++, text,
+    bounds: { left: x, bottom: y - 2, right: x + width, top: y + fontSize * 0.7 },
+    baseline: { x, y }, angle: 0, fontSize, font: FONT, color: [0, 0, 0],
+    ...o
+  };
+}
+
+describe('groupRuns', () => {
+  it('joins two runs on one baseline with a gap under 0.6 em', () => {
+    // 10 pt text, gap of 5 pt = 0.5 em; "Hello" ends at 150, "world" starts at 155.
+    const a = run('Hello', 100, 700, 50);
+    const b = run('world', 155, 700, 50);
+    const lines = groupRuns([a, b]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].runIds).toEqual([a.id, b.id]);
+    expect(lines[0].bounds.left).toBe(100);
+    expect(lines[0].bounds.right).toBe(205);
+  });
+
+  it('a gap of 1 em or more starts a new line', () => {
+    const a = run('Hello', 100, 700, 50);
+    const b = run('world', 160, 700, 50); // gap 10 pt = 1 em
+    expect(groupRuns([a, b])).toHaveLength(2);
+  });
+
+  it('different font size or colour never joins', () => {
+    const a = run('Hello', 100, 700, 50);
+    const big = run('world', 152, 700, 50, { fontSize: 12 });
+    const red = run('world', 152, 700, 50, { color: [255, 0, 0] });
+    expect(groupRuns([a, big])).toHaveLength(2);
+    expect(groupRuns([a, red])).toHaveLength(2);
+  });
+
+  it('baselines more than 20% of the size apart stay separate', () => {
+    const a = run('Hello', 100, 700, 50);
+    const near = run('world', 152, 701.9, 50); // 1.9 pt < 2 pt (20% of 10)
+    const far = run('world', 152, 702.5, 50); // 2.5 pt > 2 pt
+    expect(groupRuns([a, near])).toHaveLength(1);
+    expect(groupRuns([a, far])).toHaveLength(2);
+  });
+
+  it('90 degree text groups along its own axis', () => {
+    // Text reads upward: baseline x fixed at 300, y grows. Gap 4 pt = 0.4 em.
+    const mk = (text: string, y0: number, len: number) =>
+      run(text, 300, y0, 0, {
+        angle: Math.PI / 2,
+        bounds: { left: 292, right: 300 + 7, bottom: y0, top: y0 + len }
+      });
+    const a = mk('Up', 100, 30);
+    const b = mk('ward', 134, 40);
+    const lines = groupRuns([b, a]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].runIds).toEqual([a.id, b.id]);
+    expect(lines[0].text).toBe('Up ward');
+    expect(lines[0].bounds.top).toBe(174);
+  });
+
+  it('inserts a space where the gap is between 0.15 and 0.6 em and the text has none', () => {
+    const a = run('Hello', 100, 700, 50);
+    const spaced = run('world', 152, 700, 50); // 0.2 em
+    const tight = run('world', 150.5, 700, 50); // 0.05 em
+    const hasSpace = run(' world', 152, 700, 50);
+    expect(groupRuns([a, spaced])[0].text).toBe('Hello world');
+    expect(groupRuns([a, tight])[0].text).toBe('Helloworld');
+    expect(groupRuns([a, hasSpace])[0].text).toBe('Hello world');
+  });
+
+  it('orders lines top to bottom and groups in reading order', () => {
+    const low = run('low', 50, 100, 20);
+    const high = run('high', 50, 700, 20);
+    expect(groupRuns([low, high]).map((l) => l.text)).toEqual(['high', 'low']);
+  });
+
+  it('groups a page of 2000 runs quickly', () => {
+    const runs: TextRun[] = [];
+    for (let l = 0; l < 100; l++) for (let w = 0; w < 20; w++) runs.push(run('word', 50 + w * 28, 800 - l * 12, 24));
+    const t = performance.now();
+    const lines = groupRuns(runs);
+    expect(performance.now() - t).toBeLessThan(50);
+    expect(lines).toHaveLength(100);
+  });
+});
+
+describe('lineAt', () => {
+  it('finds the topmost line within slop', () => {
+    const under = groupRuns([run('under', 100, 700, 50)])[0];
+    const over = groupRuns([run('over', 120, 700, 50)])[0]; // later id, overlaps
+    expect(lineAt([under, over], 130, 703)).toBe(over);
+    expect(lineAt([under, over], 110, 703)).toBe(under);
+    // 1.5 pt left of the bounds is inside the 2 pt slop; 3 pt is outside.
+    expect(lineAt([under], 98.5, 703)).toBe(under);
+    expect(lineAt([under], 97, 703)).toBeUndefined();
+  });
+
+  it('hit-tests rotated text in its own frame', () => {
+    const r = run('Up', 300, 100, 0, {
+      angle: Math.PI / 2,
+      bounds: { left: 292, right: 307, bottom: 100, top: 130 }
+    });
+    const line = groupRuns([r])[0];
+    expect(lineAt([line], 300, 115)).toBe(line);
+    expect(lineAt([line], 300, 133)).toBeUndefined();
+  });
+});

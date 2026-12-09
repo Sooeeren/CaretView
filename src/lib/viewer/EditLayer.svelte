@@ -42,6 +42,7 @@
     distanceTo,
     eraseStrokes,
     fixedSize,
+    resizeFromCorner,
     isMovable,
     pointInPolygon,
     snapAngle,
@@ -568,7 +569,7 @@
   type Handle = 'move' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w' | 'p1' | 'p2';
   /** A single text box also gets edge handles, to set its width or height alone. */
   const isTextBox = $derived(selection.length === 1 && selection[0].spec!.subtype === 'freetext');
-  let move = $state<{ handle: Handle; start: Point; from: PdfRect; to: PdfRect; line?: [number, number, number, number]; shift: boolean } | null>(null);
+  let move = $state<{ handle: Handle; start: Point; from: PdfRect; to: PdfRect; line?: [number, number, number, number]; shift: boolean; corner?: [number, number] } | null>(null);
 
   function startMove(e: PointerEvent, handle: Handle) {
     if (!selBounds || !geo) return;
@@ -576,7 +577,21 @@
     e.preventDefault();
     el.setPointerCapture(e.pointerId);
     const start = toPage(local(e));
-    move = { handle, start, from: selBounds, to: selBounds, line: isLine ? [...selection[0].spec!.line!] : undefined, shift: e.shiftKey };
+    // Pick the grabbed corner now: during the drag the handle follows the pointer, so
+    // asking again "which corner is nearest the handle" flips anchors halfway through.
+    let corner: [number, number] | undefined;
+    if (/^[ns][we]$/.test(handle)) {
+      const f = selBounds;
+      const corners: [number, number][] = [[f.left, f.top], [f.right, f.top], [f.left, f.bottom], [f.right, f.bottom]];
+      const h = handlePos(handle);
+      let best = Infinity;
+      for (const c of corners) {
+        const v = toView({ x: c[0], y: c[1] });
+        const d = Math.hypot(v.x - h.x, v.y - h.y);
+        if (d < best) (best = d), (corner = c);
+      }
+    }
+    move = { handle, start, from: selBounds, to: selBounds, line: isLine ? [...selection[0].spec!.line!] : undefined, shift: e.shiftKey, corner };
   }
 
   // The text layer starts a move when you press on an annotation that's already selectable.
@@ -627,29 +642,9 @@
       move.to = viewRectToPage(geo!, { x, y, width: w, height: h }, scale);
       return;
     }
-    // Corner handles. Which corner is "north" depends on page rotation, so work from
-    // the corner opposite the one grabbed, in page space.
-    const corners = { nw: [f.left, f.top], ne: [f.right, f.top], sw: [f.left, f.bottom], se: [f.right, f.bottom] };
-    const grabbedView = handlePos(move.handle);
-    let nearest: keyof typeof corners = 'nw';
-    let best = Infinity;
-    for (const k of Object.keys(corners) as (keyof typeof corners)[]) {
-      const v = toView({ x: corners[k][0], y: corners[k][1] });
-      const d = Math.hypot(v.x - grabbedView.x, v.y - grabbedView.y);
-      if (d < best) (best = d), (nearest = k);
-    }
-    const [gx, gy] = corners[nearest];
-    const ox = gx === f.left ? f.right : f.left;
-    const oy = gy === f.top ? f.bottom : f.top;
-    let nx = gx + dx;
-    let ny = gy + dy;
+    // Corner handles: the opposite corner stays put (see startMove for the grabbed one).
     const keep = e.shiftKey !== selection.some((a) => a.spec!.subtype === 'stamp'); // pictures keep their shape unless Shift
-    if (keep) {
-      const k = Math.max(Math.abs(nx - ox) / (f.right - f.left || 1), Math.abs(ny - oy) / (f.top - f.bottom || 1));
-      nx = ox + Math.sign(nx - ox || 1) * (f.right - f.left) * k;
-      ny = oy + Math.sign(ny - oy || 1) * (f.top - f.bottom) * k;
-    }
-    move.to = { left: Math.min(ox, nx), right: Math.max(ox, nx), bottom: Math.min(oy, ny), top: Math.max(oy, ny) };
+    move.to = resizeFromCorner(f, move.corner!, dx, dy, keep);
   }
 
   function endMove() {

@@ -217,6 +217,33 @@ export function transformSpec(s: AnnotSpec, from: PdfRect, to: PdfRect): AnnotSp
   return out;
 }
 
+/**
+ * Drag one corner of `from` by (dx, dy) while the opposite corner stays put. The box
+ * can shrink to `min` points but never flips over its anchor, and with `keepRatio` it
+ * keeps its proportions. `grab` is the corner being held, in page space.
+ */
+export function resizeFromCorner(from: PdfRect, grab: [number, number], dx: number, dy: number, keepRatio: boolean, min = 8): PdfRect {
+  const w = from.right - from.left;
+  const h = from.top - from.bottom;
+  const ox = grab[0] === from.left ? from.right : from.left;
+  const oy = grab[1] === from.top ? from.bottom : from.top;
+  const sx = grab[0] === from.left ? -1 : 1; // which side of the anchor the grabbed corner is on
+  const sy = grab[1] === from.top ? 1 : -1;
+  let nw = Math.max(0, sx * (grab[0] + dx - ox));
+  let nh = Math.max(0, sy * (grab[1] + dy - oy));
+  if (keepRatio && w > 1e-6 && h > 1e-6) {
+    const k = Math.max(nw / w, nh / h, min / Math.min(w, h));
+    nw = w * k;
+    nh = h * k;
+  } else {
+    nw = Math.max(nw, min);
+    nh = Math.max(nh, min);
+  }
+  const nx = ox + sx * nw;
+  const ny = oy + sy * nh;
+  return { left: Math.min(ox, nx), right: Math.max(ox, nx), bottom: Math.min(oy, ny), top: Math.max(oy, ny) };
+}
+
 export function translateSpec(s: AnnotSpec, dx: number, dy: number): AnnotSpec {
   const b = specBounds(s);
   return transformSpec(s, b, { left: b.left + dx, bottom: b.bottom + dy, right: b.right + dx, top: b.top + dy });

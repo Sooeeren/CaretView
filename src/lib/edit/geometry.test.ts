@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AnnotSpec } from '../pdf/protocol';
 import {
+  resizeFromCorner,
   cleanStroke,
   distanceTo,
   eraseStrokes,
@@ -107,4 +108,24 @@ it('snapAngle rounds to 45 degrees', () => {
   const [x, y] = snapAngle(0, 0, 10, 1);
   expect(y).toBeCloseTo(0);
   expect(x).toBeCloseTo(Math.hypot(10, 1));
+});
+
+describe('corner resize', () => {
+  const box = { left: 100, bottom: 100, right: 200, top: 150 };
+  it('keeps the opposite corner fixed', () => {
+    expect(resizeFromCorner(box, [200, 150], 40, 10, false)).toEqual({ left: 100, bottom: 100, right: 240, top: 160 });
+    expect(resizeFromCorner(box, [100, 100], -20, -20, false)).toEqual({ left: 80, bottom: 80, right: 200, top: 150 });
+  });
+  it('keeps proportions', () => {
+    const r = resizeFromCorner(box, [200, 150], 100, 0, true);
+    expect((r.right - r.left) / (r.top - r.bottom)).toBeCloseTo(2);
+    expect(r.left).toBe(100);
+    expect(r.bottom).toBe(100);
+  });
+  it('never collapses or flips past the anchor', () => {
+    const r = resizeFromCorner(box, [200, 150], -500, -500, true);
+    expect(r.left).toBe(100);
+    expect(r.right - r.left).toBeGreaterThanOrEqual(8);
+    expect(r.top - r.bottom).toBeGreaterThanOrEqual(8);
+  });
 });

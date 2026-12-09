@@ -3,9 +3,11 @@
 # Runs when a version tag is pushed (git tag v0.2.0 && git push origin v0.2.0), or by hand
 # from the Actions tab. The tag must match the version in package.json, tauri.conf.json and
 # Cargo.toml; docs/releases/vX.Y.Z.md must hold the release notes (they are also the
-# "What's new" in the in-app update popup); and the repository needs the
-# TAURI_SIGNING_PRIVATE_KEY secret. Windows only for now: the app relies on WebView2 and
-# the jump list.
+# "What's new" in the in-app update popup). With the TAURI_SIGNING_PRIVATE_KEY secret the
+# release also gets the signed latest.json that installed copies update from; without it,
+# only the installers are published (fine for 0.2.0, which nothing can update to, but every
+# later release needs the secret). Windows only for now: the app relies on WebView2 and the
+# jump list.
 name: Release
 
 on:
@@ -30,12 +32,13 @@ jobs:
           # whole history for the About page; a shallow clone would credit one commit.
           fetch-depth: 0
 
-      - name: Signing key and release notes are in place
+      - name: Release notes and update signing
         id: notes
         shell: bash
         run: |
           if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error::The TAURI_SIGNING_PRIVATE_KEY secret is missing"; exit 1
+            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: building without update files, so installed copies won't be offered this version"
+            echo 'args=--config {"bundle":{"createUpdaterArtifacts":false}}' >> "$GITHUB_OUTPUT"
           fi
           version="$(node -p "require('./package.json').version")"
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
@@ -71,6 +74,7 @@ jobs:
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: CaretView v__VERSION__
+          args: ${{ steps.notes.outputs.args }}
           # Also the "What's new" in the update popup: tauri-action copies it into latest.json.
           releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false

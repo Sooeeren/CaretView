@@ -8,13 +8,20 @@ move/resize/delete images and drawings, signed/locked document safety, style pan
 Edit menu / right-click "Edit This Text" / palette. Task 12: QA table in
 `docs/superpowers/plans/2026-12-09-content-editing-qa.md` with a headless round-trip test for Chrome and Word PDFs.
 
+## 9 Dec, evening session
+- Side panel: a › button in its header hides it, and the choice is remembered (your request).
+- Japanese lines: grouping no longer makes up a space between CJK runs (every reword was refused);
+  a refusal names only the characters the font lost. PDFium can't encode 日 back into Chrome's font.
+- Rotated pages: `src/lib/pdf/rotated.test.ts` checks outlines and editor placement against PDFium for every /Rotate.
+- Signed documents: one shared question for edits made while it is open (was: one dialog per edit, only the last survived).
+- Touch: a tap during an object commit is no longer dropped; a finger scrolls over a selected
+  object that fills half the page or more.
+- Reviewed against the plan's five Review Focus items: each has tests.
+
 ## Still open
-1. Task 12 remaining rows: LaTeX, LibreOffice, `/Rotate 90`, signed PDF, CJK reword; Edge + Acrobat checks by hand.
-2. Final whole-branch review (most capable model). Deferred minor findings to triage are in the
-   ledger `.superpowers/sdd/2026-12-09-pdf-content-editing/progress.md` (git-ignored, this machine only). Main ones:
-   - Task 10: rapid typing in a signed doc opens several confirms, only last survives
-   - Task 9: touch tap dropped during object commit; full-page selection blocks finger scroll
-   - Task 7: rotated-page editor placement and baseline alignment not hand-checked
-3. AGENTS.md wording needs your OK: "Edits are saved as annotations, except Edit Text and object changes, which are page content".
-4. Merge `m8-content-editing` into `main` (your call).
-5. Your request: add a way to close the right sidebar.
+1. By hand: a real signed PDF; saved files in Edge and Acrobat; LaTeX and LibreOffice exports
+   (neither is installed on the dev machine).
+2. AGENTS.md wording needs your OK: "Edits are saved as annotations, except Edit Text and object changes, which are page content".
+3. Merge `m8-content-editing` into `main` (your call; it is a fast-forward).
+4. Commits from the 9 Dec evening session carry no Co-Authored-By trailer, so the About page counts them as human
+   unless they are listed under `missingTrailers` in `ai-authors.json`.

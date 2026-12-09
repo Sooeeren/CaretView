@@ -7,11 +7,11 @@ The round trip (reword a line → save → reopen → undo → redo) runs headle
 |---|---|---|---|---|---|
 | Chrome "Save as PDF" (`fixtures/real/chrome.pdf`) | ✅ | ✅ | manual | manual | Subset font kept (letters reused) |
 | Word export (`fixtures/real/word.pdf`) | ✅ | ✅ | manual | manual | Subset font kept |
-| LaTeX | not run | – | – | – | pdflatex not checked yet |
-| LibreOffice | not run | – | – | – | soffice not checked yet |
+| LaTeX | not run | – | – | – | No pdflatex on the dev machine (checked 9 Dec); run `scripts/make-qa-pdfs.ps1` where it is installed |
+| LibreOffice | not run | – | – | – | No LibreOffice on the dev machine (checked 9 Dec) |
 | Scan (image only) | n/a by design | – | – | – | "No editable text on this page" |
-| `/Rotate 90` | not run | – | – | – | rotated-page editor placement still unverified |
-| Signed PDF | not run | – | – | – | needs a signed PDF; check the confirm dialog |
-| CJK Identity-H (in chrome.pdf) | not run | – | – | – | CJK line present in fixture, not yet reworded |
+| `/Rotate` 0/90/180/270 (generated, `rotated.test.ts`) | ✅ | – | manual | manual | Outlines and editor placement checked against PDFium's own `FPDF_PageToDevice`; a reworded line keeps baseline, angle and size |
+| Signed PDF | not run | – | – | – | Confirm logic unit-tested (one shared question, `doc.svelte.test.ts`); still needs a real signed PDF by hand |
+| CJK Identity-H (in chrome.pdf) | ✅ | – | manual | manual | Two bugs found and fixed: grouping made up a space between the two objects (every reword was refused), and a refusal blamed the whole line. PDFium can't encode 日 back into this font, so a line using it is refused, naming 日 |
 
-"manual" = open the saved file in that viewer by hand. No failures found so far, so nothing added to PLAN.md Limits.
+"manual" = open the saved file in that viewer by hand. The 日 encoding gap is added to PLAN.md §10 Limits.

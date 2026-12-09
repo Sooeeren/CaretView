@@ -66,6 +66,22 @@ describe('listTextRuns', () => {
     expect(i.font.bold).toBe(false);
   });
 
+  it('folds the matrix scale into fontSize', () => {
+    const [a, b] = withPage(
+      [
+        { text: 'a', x: 0, y: 0, font: 'Helvetica', size: 1 },
+        { text: 'b', x: 0, y: 0, font: 'Helvetica', size: 10 },
+      ],
+      (page) => {
+        m.FPDFPageObj_Transform(m.FPDFPage_GetObject(page, 0), 12, 0, 0, 12, 0, 0);
+        m.FPDFPageObj_Transform(m.FPDFPage_GetObject(page, 1), 2, 0, 0, 2, 0, 0);
+        return listTextRuns(m, page);
+      },
+    );
+    expect(a.fontSize).toBeCloseTo(12);
+    expect(b.fontSize).toBeCloseTo(20);
+  });
+
   it('reads fill colour', () => {
     const [run] = withPage([{ text: 'Red', x: 72, y: 700, font: 'Helvetica', size: 18 }], (page) => {
       m.FPDFPageObj_SetFillColor(m.FPDFPage_GetObject(page, 0), 200, 10, 30, 255);
@@ -95,5 +111,6 @@ describe('listTextRuns', () => {
       return listTextRuns(m, page);
     });
     expect(run.angle).toBeCloseTo(Math.PI / 2);
+    expect(run.fontSize).toBeCloseTo(18);
   });
 });

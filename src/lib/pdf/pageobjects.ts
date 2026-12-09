@@ -66,18 +66,21 @@ export function listTextRuns(m: WrappedPdfiumModule, page: number): TextRun[] {
       });
       if (!text) continue;
 
-      const f = (p: number, n: number) => new Float32Array((m.pdfium as unknown as { HEAPU8: Uint8Array }).HEAPU8.buffer, p, n);
       const bounds = mem.scratch(16, (p) => {
         if (!m.FPDFPageObj_GetBounds(obj, p, p + 4, p + 8, p + 12)) return null;
-        const [left, bottom, right, top] = f(p, 4);
+        const [left, bottom, right, top] = mem.f32(p, 4);
         return { left, bottom, right, top };
       });
       if (!bounds) continue;
-      const matrix = mem.scratch(24, (p) => (m.FPDFPageObj_GetMatrix(obj, p) ? [...f(p, 6)] : [1, 0, 0, 1, 0, 0]));
-      const fontSize = mem.scratch(4, (p) => (m.FPDFTextObj_GetFontSize(obj, p) ? f(p, 1)[0] : 0));
+      const matrix = mem.scratch(24, (p) => (m.FPDFPageObj_GetMatrix(obj, p) ? [...mem.f32(p, 6)] : [1, 0, 0, 1, 0, 0]));
+      const rawSize = mem.scratch(4, (p) => (m.FPDFTextObj_GetFontSize(obj, p) ? mem.f32(p, 1)[0] : 0));
+      // Many PDFs set `/F1 1 Tf` and scale through the matrix, so the size on the page is the
+      // font size times the matrix's vertical scale. hypot(c, d) is the length of the y axis
+      // vector, which stays correct under rotation (unlike using d alone).
+      const fontSize = rawSize * Math.hypot(matrix[2], matrix[3]);
       const color = mem.scratch(16, (p) => {
         if (!m.FPDFPageObj_GetFillColor(obj, p, p + 4, p + 8, p + 12)) return [0, 0, 0] as [number, number, number];
-        const u = new Uint32Array((m.pdfium as unknown as { HEAPU8: Uint8Array }).HEAPU8.buffer, p, 3);
+        const u = mem.u32(p, 3);
         return [u[0], u[1], u[2]] as [number, number, number];
       });
       const fontPtr = m.FPDFTextObj_GetFont(obj);

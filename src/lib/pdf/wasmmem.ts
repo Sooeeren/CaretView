@@ -8,6 +8,9 @@ export interface WasmMem {
   scratch<T>(bytes: number, fn: (p: number) => T): T;
   /** Read `chars` UTF-16 code units starting at `ptr`. */
   utf16(ptr: number, chars: number): string;
+  /** Typed views over WASM memory; fresh on every call because growth replaces the buffer. */
+  f32(ptr: number, n: number): Float32Array;
+  u32(ptr: number, n: number): Uint32Array;
 }
 
 export function createMem(m: WrappedPdfiumModule): WasmMem {
@@ -29,6 +32,8 @@ export function createMem(m: WrappedPdfiumModule): WasmMem {
         free(p);
       }
     },
+    f32: (ptr, n) => new Float32Array(heap().buffer, ptr, n),
+    u32: (ptr, n) => new Uint32Array(heap().buffer, ptr, n),
     utf16(ptr, chars) {
       return new TextDecoder('utf-16le').decode(heap().subarray(ptr, ptr + chars * 2));
     },

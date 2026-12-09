@@ -78,11 +78,13 @@ export interface FontInfo {
 export interface TextRun {
   id: number;
   text: string;
+  /** From the glyph outlines, not the advance box, so it starts slightly right of the origin. */
   bounds: PdfRect;
   /** Where the text starts, from the object matrix. PDF points. */
   baseline: { x: number; y: number };
   /** Radians counter-clockwise from the page's x axis. */
   angle: number;
+  /** Size on the page in points: the font size times the object matrix's scale. */
   fontSize: number;
   font: FontInfo;
   color: RGB;

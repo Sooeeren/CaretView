@@ -11,11 +11,11 @@
   // so every other tool sees the page as before. That also keeps EditLayer inert for
   // this tool: it ignores unknown tool ids, and this layer sits on top of it anyway.
   import type { DocState } from '$lib/doc.svelte';
-  import { displaySize, pageRectToView, viewToPage } from '$lib/pdf/coords';
+  import { displaySize, pageRectToView, viewToPage, type Point } from '$lib/pdf/coords';
   import { lineAt, type TextLine } from '$lib/edit/textlines';
   import { tools } from '$lib/tools.svelte';
   import type { OverlayActions } from './PageOverlay.svelte';
-  import TextLineEditor from './TextLineEditor.svelte';
+  import TextLineEditor, { type Saved } from './TextLineEditor.svelte';
 
   let {
     doc,
@@ -79,11 +79,16 @@
     return lines.find((l) => l.runIds[0] === s.runIds[0]) ?? null;
   });
 
-  function lineUnder(e: PointerEvent | MouseEvent) {
+  /** The pointer's position on the page, in PDF points. */
+  function pointOf(e: PointerEvent | MouseEvent): Point | undefined {
     if (!geo) return undefined;
     const b = el.getBoundingClientRect();
-    const p = viewToPage(geo, { x: e.clientX - b.left, y: e.clientY - b.top }, scale);
-    return lineAt(lines, p.x, p.y);
+    return viewToPage(geo, { x: e.clientX - b.left, y: e.clientY - b.top }, scale);
+  }
+
+  function lineUnder(e: PointerEvent | MouseEvent) {
+    const p = pointOf(e);
+    return p && lineAt(lines, p.x, p.y);
   }
 
   function onMove(e: PointerEvent) {
@@ -97,38 +102,77 @@
    * while this one's commit is still on its way, and the editor must not follow it.
    */
   // Raw: the line is cached data, not something to deep-proxy on every open.
-  let editing = $state.raw<{ line: TextLine; initial: string; picks: number } | null>(null);
-  /** Counts picks, so a finished edit only reselects its line if nothing was picked since. */
-  let picks = 0;
+  let editing = $state.raw<{ line: TextLine; initial: string } | null>(null);
+
+  // While an edit on this page is with the worker (and until the page's lines are read
+  // again), every line object on hand is stale: its runIds and texts describe the page
+  // before the edit. So nothing opens then. Clicks and open requests are remembered by
+  // page position and replayed on the fresh lines once the edit has settled.
+  let settling = false;
+  /** Where the last pick during settling landed (undefined: none happened). */
+  let queuedPick: Point | undefined;
+  /** An open asked for during settling: text typed so far to append ('' for Enter/F2/double-click). */
+  let queuedOpen: string | null = null;
+  let gone = false;
+  $effect(() => () => (gone = true));
 
   $effect(() => {
     if (!active || !geo) editing = null;
   });
 
   function open(l: TextLine, initial: string) {
-    editing = { line: l, initial, picks };
+    editing = { line: l, initial };
   }
 
   function closeEditor(which: { line: TextLine }) {
     if (editing === which) editing = null;
   }
 
-  /** The edit dropped the page's lines; find the new object's line again once they reload. */
-  async function reselect(index: number | null, picksAtOpen: number) {
-    if (index === null) return;
-    await doc.ensureTextLines(page);
-    if (picks !== picksAtOpen || doc.selectedLine || !active) return;
-    // It may now merge with a neighbour, so look for the line that holds it.
-    const l = doc.textLines.get(page)?.lines.find((x) => x.runIds.includes(index));
-    doc.selectedLine = l ? { page, runIds: [...l.runIds] } : null;
-  }
-
-  function pick(l: TextLine | undefined) {
-    picks++;
+  function select(l: TextLine | undefined) {
     doc.selection = null;
     doc.selectedAnnot = null;
     doc.selectedGroup = null;
     doc.selectedLine = l ? { page, runIds: [...l.runIds] } : null;
+  }
+
+  /** An editor's commit started: hold opens until it settles and the lines are current. */
+  async function onSaving(done: Promise<Saved>) {
+    settling = true;
+    queuedPick = undefined;
+    queuedOpen = null;
+    const { ok, index } = await done;
+    // An applied edit dropped the page's lines; wait for them to be read again.
+    if (ok) await doc.ensureTextLines(page);
+    settling = false;
+    // Casts: TypeScript keeps the narrowing from before the awaits; picks and keys change these meanwhile.
+    const pickAt = queuedPick as Point | undefined;
+    const openWith = queuedOpen as string | null;
+    queuedPick = undefined;
+    queuedOpen = null;
+    if (gone || !active) return;
+    // A selection made meanwhile on another page wins.
+    if (doc.selectedLine && doc.selectedLine.page !== page) return;
+    const fresh = doc.textLines.get(page)?.lines ?? [];
+    let line: TextLine | undefined;
+    if (pickAt) {
+      // The user clicked during the commit: what's under that spot now.
+      line = lineAt(fresh, pickAt.x, pickAt.y);
+      select(line);
+    } else if (ok) {
+      // The edited line, found by its new object (it may have merged with a neighbour).
+      line = index === null ? undefined : fresh.find((x) => x.runIds.includes(index));
+      select(line);
+    } else {
+      // Refused: the page and its lines are as they were, selection included.
+      const s = doc.selectedLine;
+      line = s ? fresh.find((x) => x.runIds[0] === s.runIds[0]) : undefined;
+    }
+    if (openWith !== null && line) open(line, line.text + openWith);
+  }
+
+  function pick(l: TextLine | undefined, at: Point | undefined) {
+    if (settling) queuedPick = at;
+    select(l);
   }
 
   /** A finger that went down: selects on release if it stayed put, else it scrolled. */
@@ -138,12 +182,12 @@
     const t = touch;
     touch = null;
     if (!t || t.id !== e.pointerId || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 6) return;
-    pick(lineUnder(e));
+    pick(lineUnder(e), pointOf(e));
   }
 
   function onContext(e: MouseEvent) {
     const l = lineUnder(e);
-    pick(l);
+    pick(l, pointOf(e));
     context?.(e, { page, line: l });
   }
 
@@ -157,7 +201,7 @@
     // Let go of a field that still has focus, so its edit is saved before the click lands.
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && (focused.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName))) focused.blur();
-    pick(lineUnder(e));
+    pick(lineUnder(e), pointOf(e));
     e.preventDefault();
   }
 
@@ -168,9 +212,16 @@
   }
 
   function onDouble(e: MouseEvent) {
+    const at = pointOf(e);
+    if (settling) {
+      // The lines on hand are stale; open on whatever is at this spot once they're fresh.
+      queuedPick = at;
+      queuedOpen = '';
+      return;
+    }
     const l = lineUnder(e);
     if (!l) return;
-    pick(l);
+    pick(l, at);
     open(l, l.text);
   }
 
@@ -183,16 +234,19 @@
    * here before the app's single-letter tool shortcuts.
    */
   function onKeyCapture(e: KeyboardEvent) {
-    if (!active || editing || !selected || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (!active || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (!settling && (editing || !selected)) return;
     if (e.target instanceof Element && e.target.closest(OWN_KEYS)) return;
-    let initial: string;
-    if (e.key === 'Enter' || e.key === 'F2') initial = selected.text;
+    let typed: string;
+    if (e.key === 'Enter' || e.key === 'F2') typed = '';
     // Space stays the hold-to-pan key.
-    else if (e.key.length === 1 && e.key !== ' ') initial = selected.text + e.key;
+    else if (e.key.length === 1 && e.key !== ' ') typed = e.key;
     else return;
     e.preventDefault();
     e.stopPropagation();
-    open(selected, initial);
+    // Typing on right after a commit: keep the keys and open once the lines are fresh.
+    if (settling) queuedOpen = (queuedOpen ?? '') + typed;
+    else open(selected!, selected!.text + typed);
   }
 </script>
 
@@ -226,7 +280,7 @@
         {doc}
         {flash}
         onclose={() => closeEditor(ed)}
-        onsaved={(index) => reselect(index, ed.picks)}
+        onsaving={onSaving}
       />
     {:else}
       {#if hover && hover !== selected}

@@ -40,7 +40,16 @@ export class Tab {
   constructor(onError: (e: unknown) => void) {
     // Edits often carry values read from reactive state (colours, strokes); the worker
     // needs plain data it can clone, so snapshot them here, once, for every caller.
-    this.doc.edit = (label, op, mergeKey) => this.history.do(label, $state.snapshot(op) as EditOp | EditOp[], mergeKey).catch(onError);
+    // Callers that need to know whether the edit applied (the inline text editor) get a
+    // boolean; the error itself is reported here, once.
+    this.doc.edit = (label, op, mergeKey) =>
+      this.history.do(label, $state.snapshot(op) as EditOp | EditOp[], mergeKey).then(
+        () => true,
+        (e) => {
+          onError(e);
+          return false;
+        },
+      );
     this.unsubscribe = this.history.subscribe((s) => {
       this.hist = s;
       this.changeCount++;

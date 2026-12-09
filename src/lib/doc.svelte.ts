@@ -46,8 +46,11 @@ export class DocState {
   docGen = $state(0);
   /** Ask the annotation popover to focus its note field when it next opens. */
   focusNote = $state(false);
-  /** Set by the app: applies an edit through the undo history. */
-  edit: (label: string, op: EditOp | EditOp[], mergeKey?: string) => Promise<void> = async () => {};
+  /**
+   * Set by the app: applies an edit through the undo history. Never rejects (the app shows
+   * the error); resolves true once the edit applied, false if it was refused.
+   */
+  edit: (label: string, op: EditOp | EditOp[], mergeKey?: string) => Promise<boolean> = async () => false;
 
   search = $state({
     query: '',

@@ -7,6 +7,12 @@
     measurer.font = font;
     return measurer.measureText(text).width;
   }
+
+  /** How a commit ended. */
+  export interface Saved {
+    ok: boolean;
+    index: number | null;
+  }
 </script>
 
 <script lang="ts">
@@ -31,7 +37,7 @@
     onclose,
     initial,
     flash,
-    onsaved,
+    onsaving,
   }: {
     line: TextLine;
     page: number;
@@ -42,8 +48,13 @@
     /** Starting text (the line's text, plus a typed key when typing opened the editor). */
     initial?: string;
     flash?: (message: string) => void;
-    /** After a saved edit: index of the new text object, or null when the line was deleted. */
-    onsaved?: (index: number | null) => void;
+    /**
+     * Called as a commit starts, with a promise that settles once it is over (the edit
+     * refused, or applied and painted): whether it applied, and the new text object's
+     * index (null when the line was deleted or nothing applied). Lets the parent hold
+     * back other opens until the page's lines are current again.
+     */
+    onsaving?: (done: Promise<Saved>) => void;
   } = $props();
 
   // Fixed for the editor's life: it edits the line as it was when it opened.
@@ -58,6 +69,12 @@
   let bg = $state<RGB | null>(null);
   /** Set once the editor has committed or cancelled, so a later blur does nothing. */
   let finished = false;
+  /** Set once the parent was told (or took the editor down), so onclose runs at most once. */
+  let closed = false;
+  /** The commit's outcome once known, and what settles the promise given to onsaving. */
+  let saved: Saved | null = null;
+  let settle: ((s: Saved) => void) | null = null;
+  let paintTimer: ReturnType<typeof setTimeout> | undefined;
   /** A commit is on its way to the worker; the editor stays up (read-only) meanwhile. */
   let busy = $state(false);
   /** The text is blank and Enter was pressed once: the next Enter deletes the line. */
@@ -131,31 +148,70 @@
     bg = sample();
     input.focus();
     input.setSelectionRange(value.length, value.length);
-    // Taken down by the parent: no blur commit, and no late onclose that could close a
-    // newer editor.
     return () => {
+      // Taken down by the parent (page scrolled out of the rendered range, tool switched,
+      // layout reset): no blur arrives, so don't lose what was typed.
+      if (!finished) saveOnTeardown();
+      // No late onclose that could close a newer editor.
       finished = true;
       closed = true;
+      clearTimeout(paintTimer);
+      // A commit waiting for the repaint is over as far as the parent is concerned; one
+      // still with the worker settles when it returns (see commit).
+      if (saved) settle?.(saved);
     };
+  });
+
+  /**
+   * Teardown without blur. Commits the text if it changed, can be saved and the page is still
+   * the one it was read from; a change that can't be saved is reported, never dropped silently.
+   */
+  function saveOnTeardown() {
+    if (value === line.text) return;
+    const fresh = doc.textLines.get(page) === openCache;
+    if (fresh && value.trim() && plan.kind !== 'unsupported') {
+      void doc.edit('Edit text', op(value));
+    } else {
+      flash?.('Edit cancelled');
+    }
+  }
+
+  const op = (text: string) => ({
+    type: 'setLineText' as const,
+    page,
+    runIds: [...line.runIds],
+    // The worker checks each run's text exactly, so send the runs' own texts (not
+    // line.text, which has spaces inferred between runs).
+    expect: [...line.runTexts],
+    text,
   });
 
   // Something else changed the page (an undo, another edit): this line may be gone.
   $effect(() => {
-    if (!busy && doc.textLines.get(page) !== openCache) cancel();
+    if (busy || doc.textLines.get(page) === openCache) return;
+    // The typed text was meant for the old page; say so rather than dropping it silently.
+    if (!finished && value !== line.text) flash?.('Edit cancelled: the page changed');
+    cancel();
   });
 
   $effect(() => {
-    if (paintedAt !== null && (doc.painted.get(page) ?? 0) !== paintedAt) close();
+    if (paintedAt !== null && (doc.painted.get(page) ?? 0) !== paintedAt) done();
   });
 
   // ---- commit and cancel ----------------------------------------------------------------
 
-  let closed = false;
-  /** Tell the parent once: the paint wait and its timeout both end here. */
+  /** Tell the parent once. */
   function close() {
     if (closed) return;
     closed = true;
     onclose();
+  }
+
+  /** A commit is over: settle the parent's promise, then close. */
+  function done() {
+    clearTimeout(paintTimer);
+    settle?.(saved ?? { ok: false, index: null });
+    close();
   }
 
   function cancel() {
@@ -187,27 +243,22 @@
   async function commit(text: string) {
     finished = true;
     busy = true;
-    const before = doc.textLines.get(page);
+    // Keys typed while the edit is on its way go to the parent (which queues them), not to
+    // this read-only field.
+    input.blur();
+    onsaving?.(new Promise<Saved>((res) => (settle = res)));
     const painted = doc.painted.get(page) ?? 0;
-    // The worker checks each run's text exactly, so send the runs' own texts (not line.text,
-    // which has spaces inferred between runs).
-    await doc.edit('Edit text', {
-      type: 'setLineText',
-      page,
-      runIds: [...line.runIds],
-      expect: [...line.runTexts],
-      text,
-    });
-    // doc.edit reports a failure itself and never throws. A content change drops the page's
-    // cached lines before the edit resolves, so an unchanged cache means it didn't apply.
-    if (doc.textLines.get(page) === before) return close();
+    // doc.edit reports a refusal itself and resolves false.
+    const ok = await doc.edit('Edit text', op(text));
     // The worker takes the line's objects out and inserts the new one where the first run
     // was, so its index is runIds[0] less the removed objects that sat before it.
     const first = line.runIds[0];
-    onsaved?.(text ? first - line.runIds.filter((id) => id < first).length : null);
+    saved = { ok, index: ok && text ? first - line.runIds.filter((id) => id < first).length : null };
+    // Refused, or the editor is already gone: nothing to wait for on screen.
+    if (!ok || closed) return done();
     paintedAt = painted;
     // In case no repaint is reported (page scrolled away), don't hang on.
-    setTimeout(close, 1500);
+    paintTimer = setTimeout(done, 1500);
   }
 
   function onKey(e: KeyboardEvent) {

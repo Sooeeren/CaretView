@@ -22,15 +22,19 @@ function setup() {
     runs: [runOf(1, 'Hello')],
     knownChars: new Map([['Helvetica', new Set(['H'])]])
   }));
+  const pageObjects = vi.fn(async (_page: number) => [
+    { id: 2, kind: 'image' as const, bounds: { left: 0, bottom: 0, right: 50, top: 50 } }
+  ]);
   const engine = {
     onChange: (fn: Listener) => { listener = fn; },
     textRuns,
+    pageObjects,
     fields: async () => [],
     annots: async () => [],
     pageData: async () => ({}),
     cancel: () => {}
   } as unknown as PdfEngine;
-  return { doc: new DocState(engine), textRuns, fire: (p: number[], layout: PageSize[] | null, content: boolean) => listener(p, layout, content) };
+  return { doc: new DocState(engine), textRuns, pageObjects, fire: (p: number[], layout: PageSize[] | null, content: boolean) => listener(p, layout, content) };
 }
 
 describe('DocState text lines', () => {
@@ -78,5 +82,49 @@ describe('DocState text lines', () => {
     await doc.ensureTextLines(1);
     doc.reset([]);
     expect(doc.textLines.size).toBe(0);
+  });
+});
+
+describe('DocState page objects', () => {
+  it('pageObjects loads once and is dropped by an edit', async () => {
+    const { doc, fire, pageObjects } = setup();
+    await Promise.all([doc.ensurePageObjects(0), doc.ensurePageObjects(0)]);
+    await doc.ensurePageObjects(1);
+    await doc.ensurePageObjects(0);
+    expect(pageObjects).toHaveBeenCalledTimes(2);
+    expect(doc.pageObjects.get(0)?.[0].id).toBe(2);
+    doc.selectedObject = { page: 0, id: 2, kind: 'image' };
+
+    // Object ids are page object indices, so any content change on the page makes them stale.
+    fire([0], null, true);
+    expect(doc.pageObjects.has(0)).toBe(false);
+    expect(doc.pageObjects.has(1)).toBe(true);
+    expect(doc.selectedObject).toBeNull();
+
+    // An annotation-only change leaves the objects alone.
+    await doc.ensurePageObjects(0);
+    fire([0], null, false);
+    expect(doc.pageObjects.has(0)).toBe(true);
+    expect(pageObjects).toHaveBeenCalledTimes(3);
+  });
+
+  it('a page objects result that arrives after an edit is ignored', async () => {
+    const { doc, fire } = setup();
+    const pending = doc.ensurePageObjects(0);
+    fire([0], null, true);
+    await pending;
+    expect(doc.pageObjects.has(0)).toBe(false);
+  });
+
+  it('a layout change and reset() clear every page and the selection', async () => {
+    const { doc, fire } = setup();
+    await doc.ensurePageObjects(0);
+    doc.selectedObject = { page: 0, id: 2, kind: 'image' };
+    fire([], [], false);
+    expect(doc.pageObjects.size).toBe(0);
+    expect(doc.selectedObject).toBeNull();
+    await doc.ensurePageObjects(0);
+    doc.reset([]);
+    expect(doc.pageObjects.size).toBe(0);
   });
 });

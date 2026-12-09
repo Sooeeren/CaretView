@@ -3,7 +3,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { CancelledError, type PdfEngine } from './pdf/engine';
-import type { AnnotInfo, EditOp, FieldInfo, PdfRect, PageData, PageSize, SearchMatch } from './pdf/protocol';
+import type { AnnotInfo, EditOp, FieldInfo, PdfRect, PageData, PageObjectInfo, PageSize, SearchMatch } from './pdf/protocol';
 import type { FindOptions } from './pdf/text';
 import { rectsFromQuads, textBetween, type TextLayer } from './pdf/text';
 import { boundsOf } from './edit/geometry';
@@ -34,6 +34,13 @@ export class DocState {
   selectedGroup = $state<{ page: number; ids: string[] } | null>(null);
   /** Editable text lines per page (loaded on demand by the Edit Text tool). */
   readonly textLines = new SvelteMap<number, { lines: TextLine[]; knownChars: Map<string, Set<string>> }>();
+  /**
+   * Images and drawings per page (loaded on demand by the Edit Text tool). Their ids are page
+   * object indices shared with the text, so any content change on a page drops its list.
+   */
+  readonly pageObjects = new SvelteMap<number, PageObjectInfo[]>();
+  /** The image or drawing picked in the Edit Text tool; its kind lets the worker spot a stale id. */
+  selectedObject = $state<{ page: number; id: number; kind: PageObjectInfo['kind'] } | null>(null);
   /** Whether this document's text can be edited; the app sets it when a document opens. */
   canEditContent = $state(true);
   /** Bumped by the viewer each time a page's re-render after an edit reaches the screen. */
@@ -69,6 +76,7 @@ export class DocState {
   private loadingData = new Map<number, Promise<PageData>>();
   private loadingAnnots = new Set<number>();
   private loadingLines = new Map<number, Promise<void>>();
+  private loadingObjects = new Map<number, Promise<void>>();
   private searchReq = 0;
   private generation = 0;
 
@@ -90,6 +98,11 @@ export class DocState {
     // Dropping the in-flight entry also makes a still-pending load discard its stale result.
     this.textLines.delete(page);
     this.loadingLines.delete(page);
+    // Object ids shift with any content change, so the selection can't be carried over;
+    // whoever made the change picks it again from the fresh list if it wants to.
+    this.pageObjects.delete(page);
+    this.loadingObjects.delete(page);
+    if (this.selectedObject?.page === page) this.selectedObject = null;
     if (this.selectedLine?.page === page) this.selectedLine = null;
     if (this.selection?.page === page) this.selection = null;
     if (had) this.ensurePage(page);
@@ -126,6 +139,9 @@ export class DocState {
     this.loadingAnnots.clear();
     this.textLines.clear();
     this.loadingLines.clear();
+    this.pageObjects.clear();
+    this.loadingObjects.clear();
+    this.selectedObject = null;
     this.selection = null;
     this.selectedAnnot = null;
     this.selectedLine = null;
@@ -174,6 +190,27 @@ export class DocState {
       },
     );
     this.loadingLines.set(page, p);
+    return p;
+  }
+
+  /** List a page's images and drawings once (concurrent calls share one request). */
+  ensurePageObjects(page: number): Promise<void> {
+    if (this.pageObjects.has(page)) return Promise.resolve();
+    const pending = this.loadingObjects.get(page);
+    if (pending) return pending;
+    const p: Promise<void> = this.engine.pageObjects(page).then(
+      (list) => {
+        // Only keep the result if nothing invalidated this page while it was loading.
+        if (this.loadingObjects.get(page) !== p) return;
+        this.loadingObjects.delete(page);
+        this.pageObjects.set(page, list);
+      },
+      (e) => {
+        if (this.loadingObjects.get(page) === p) this.loadingObjects.delete(page);
+        if (!(e instanceof CancelledError)) console.error(e);
+      },
+    );
+    this.loadingObjects.set(page, p);
     return p;
   }
 

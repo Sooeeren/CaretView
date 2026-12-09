@@ -7,11 +7,17 @@
   // The Edit Text tool's layer: outlines the page's editable text lines on hover and
   // selects one on click. The inline editor opens on the selected line with a
   // double-click, Enter, F2 or by just typing.
+  // A click that hits no text line picks the image or drawing under it instead, which then
+  // gets a box and corner handles like an annotation: drag to move, corners to resize,
+  // Delete to remove. Each of those is one object op through the undo history.
   // It sits above the text layer and only takes pointer input while the tool is active,
   // so every other tool sees the page as before. That also keeps EditLayer inert for
   // this tool: it ignores unknown tool ids, and this layer sits on top of it anyway.
+  import { untrack } from 'svelte';
   import type { DocState } from '$lib/doc.svelte';
-  import { displaySize, pageRectToView, viewToPage, type Point } from '$lib/pdf/coords';
+  import type { EditOp, PageObjectInfo, PdfRect } from '$lib/pdf/protocol';
+  import { displaySize, pageRectToView, pageToView, viewToPage, type Point, type Rect } from '$lib/pdf/coords';
+  import { resizeFromCorner } from '$lib/edit/geometry';
   import { lineAt, type TextLine } from '$lib/edit/textlines';
   import { tools } from '$lib/tools.svelte';
   import type { OverlayActions } from './PageOverlay.svelte';
@@ -43,7 +49,10 @@
   const cache = $derived(doc.textLines.get(page));
   const lines = $derived(cache?.lines ?? []);
 
+  const objects = $derived(doc.pageObjects.get(page));
+
   let hover = $state<TextLine | null>(null);
+  let hoverObj = $state.raw<PageObjectInfo | null>(null);
 
   // Edits and relayouts drop the cached lines and nothing reloads them, and a load can
   // finish without filling the cache when the page changed meanwhile. So ask again
@@ -51,6 +60,11 @@
   $effect(() => {
     if (!active || !geo || cache) return;
     doc.ensureTextLines(page);
+  });
+  // The same for images and drawings.
+  $effect(() => {
+    if (!active || !geo || objects) return;
+    doc.ensurePageObjects(page);
   });
 
   // A page without text objects (a scan, say) has nothing to edit: say so once.
@@ -66,9 +80,13 @@
   // Leaving the tool drops the selection; so does a change that removed the line.
   $effect(() => {
     if (!active && doc.selectedLine?.page === page) doc.selectedLine = null;
+    if (!active && doc.selectedObject?.page === page) doc.selectedObject = null;
+    // Leaving the tool mid-drag (Esc does) must not commit the drag on release.
+    if (!active) untrack(cancelDrag);
   });
   $effect(() => {
     if (!cache || !active) hover = null;
+    if (!objects || !active) hoverObj = null;
   });
 
   const viewRect = (l: TextLine) => pageRectToView(geo!, l.bounds, scale);
@@ -91,10 +109,24 @@
     return p && lineAt(lines, p.x, p.y);
   }
 
+  /** The topmost image or drawing whose box holds the point: the last one in content order. */
+  function objectAt(list: PageObjectInfo[] | undefined, p: Point | undefined): PageObjectInfo | undefined {
+    if (!list || !p) return undefined;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const b = list[i].bounds;
+      if (p.x >= b.left && p.x <= b.right && p.y >= b.bottom && p.y <= b.top) return list[i];
+    }
+    return undefined;
+  }
+
   function onMove(e: PointerEvent) {
-    // lineAt is the only per-move work; assign only on change so nothing re-renders.
-    const l = lineUnder(e) ?? null;
+    if (drag) return dragMove(e);
+    // Hit tests are the only per-move work; assign only on change so nothing re-renders.
+    const p = pointOf(e);
+    const l = (p && lineAt(lines, p.x, p.y)) ?? null;
     if (l !== hover) hover = l;
+    const o = l ? null : (objectAt(objects, p) ?? null);
+    if (o !== hoverObj) hoverObj = o;
   }
 
   /**
@@ -108,7 +140,10 @@
   // again), every line object on hand is stale: its runIds and texts describe the page
   // before the edit. So nothing opens then. Clicks and open requests are remembered by
   // page position and replayed on the fresh lines once the edit has settled.
+  // Object edits settle the same way (they shift the text's ids too).
   let settling = false;
+  /** Settling after an object edit: no line is waiting for keys typed meanwhile. */
+  let settlingObjects = false;
   /** Where the last pick during settling landed (undefined: none happened). */
   let queuedPick: Point | undefined;
   /** An open asked for during settling: text typed so far to append ('' for Enter/F2/double-click). */
@@ -132,7 +167,22 @@
     doc.selection = null;
     doc.selectedAnnot = null;
     doc.selectedGroup = null;
+    doc.selectedObject = null;
     doc.selectedLine = l ? { page, runIds: [...l.runIds] } : null;
+  }
+
+  function selectObject(o: PageObjectInfo) {
+    select(undefined);
+    doc.selectedObject = { page, id: o.id, kind: o.kind };
+  }
+
+  /** Select what's at a page point on fresh lists: a text line first, else an image or drawing. */
+  function selectAt(at: Point, fresh: TextLine[]) {
+    const line = lineAt(fresh, at.x, at.y);
+    select(line);
+    const o = line ? undefined : objectAt(doc.pageObjects.get(page), at);
+    if (o) selectObject(o);
+    return line;
   }
 
   /** An editor's commit started: hold opens until it settles and the lines are current. */
@@ -141,8 +191,8 @@
     queuedPick = undefined;
     queuedOpen = null;
     const { ok, index } = await done;
-    // An applied edit dropped the page's lines; wait for them to be read again.
-    if (ok) await doc.ensureTextLines(page);
+    // An applied edit dropped the page's lines and objects; wait for them to be read again.
+    if (ok) await Promise.all([doc.ensureTextLines(page), doc.ensurePageObjects(page)]);
     settling = false;
     // Casts: TypeScript keeps the narrowing from before the awaits; picks and keys change these meanwhile.
     const pickAt = queuedPick as Point | undefined;
@@ -151,13 +201,12 @@
     queuedOpen = null;
     if (gone || !active) return;
     // A selection made meanwhile on another page wins.
-    if (doc.selectedLine && doc.selectedLine.page !== page) return;
+    if ((doc.selectedLine && doc.selectedLine.page !== page) || (doc.selectedObject && doc.selectedObject.page !== page)) return;
     const fresh = doc.textLines.get(page)?.lines ?? [];
     let line: TextLine | undefined;
     if (pickAt) {
       // The user clicked during the commit: what's under that spot now.
-      line = lineAt(fresh, pickAt.x, pickAt.y);
-      select(line);
+      line = selectAt(pickAt, fresh);
     } else if (ok) {
       // The edited line, found by its new object (it may have merged with a neighbour).
       line = index === null ? undefined : fresh.find((x) => x.runIds.includes(index));
@@ -170,15 +219,25 @@
     if (openWith !== null && line) open(line, line.text + openWith);
   }
 
-  function pick(l: TextLine | undefined, at: Point | undefined) {
+  /**
+   * Pick what's under a click: a text line, else the topmost image or drawing (returned, so
+   * a press can go on to drag it). While an edit settles every list on hand is stale, so
+   * only the spot is remembered then.
+   */
+  function pick(l: TextLine | undefined, at: Point | undefined): PageObjectInfo | undefined {
     if (settling) queuedPick = at;
     select(l);
+    if (l || settling) return undefined;
+    const o = objectAt(objects, at);
+    if (o) selectObject(o);
+    return o;
   }
 
   /** A finger that went down: selects on release if it stayed put, else it scrolled. */
   let touch: { id: number; x: number; y: number } | null = null;
 
   function onUp(e: PointerEvent) {
+    if (drag) return endDrag(e);
     const t = touch;
     touch = null;
     if (!t || t.id !== e.pointerId || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 6) return;
@@ -191,6 +250,154 @@
     context?.(e, { page, line: l });
   }
 
+  // ---- images and drawings: move, resize, delete -------------------------------------------
+
+  type Corner = 'nw' | 'ne' | 'sw' | 'se';
+  const CORNERS: Corner[] = ['nw', 'ne', 'sw', 'se'];
+
+  const selectedObj = $derived.by(() => {
+    const s = doc.selectedObject;
+    if (!active || s?.page !== page) return null;
+    return objects?.find((o) => o.id === s.id && o.kind === s.kind) ?? null;
+  });
+
+  /**
+   * A drag on the selected object. Only the box follows the pointer; the page changes once,
+   * on release. `list` is the object list the drag started from: if the page's list was
+   * replaced meanwhile, the ids may point elsewhere and the drag is dropped.
+   * While `committing`, the box stays where it was let go until the edit has settled.
+   */
+  // Raw: replaced whole on each move, and the list is cached data that mustn't be proxied.
+  let drag = $state.raw<{
+    pointer: number;
+    handle: 'move' | Corner;
+    obj: PageObjectInfo;
+    list: PageObjectInfo[];
+    start: Point;
+    client: { x: number; y: number };
+    corner?: [number, number];
+    to: PdfRect;
+    moved: boolean;
+    committing: boolean;
+  } | null>(null);
+
+  const kindName = (o: PageObjectInfo) => (o.kind === 'image' ? 'image' : 'drawing');
+
+  /** The box drawn around the selected object (or where it's being dragged to), in view px. */
+  const boxView = $derived.by((): Rect | null => {
+    const b = drag?.to ?? selectedObj?.bounds;
+    if (!b || !geo || !active || editing) return null;
+    const pad = 4 / scale;
+    return pageRectToView(geo, { left: b.left - pad, bottom: b.bottom - pad, right: b.right + pad, top: b.top + pad }, scale);
+  });
+
+  const cornerPos = (h: Corner, r: Rect): Point => ({ x: h.endsWith('w') ? r.x : r.x + r.width, y: h.startsWith('n') ? r.y : r.y + r.height });
+
+  function beginDrag(e: PointerEvent, handle: 'move' | Corner, obj: PageObjectInfo) {
+    const start = pointOf(e);
+    if (settling || drag || !objects || !geo || !start) return;
+    e.stopPropagation();
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    // Fix the grabbed corner now, as the page corner nearest the handle on screen (rotation
+    // decides which that is): asking again mid-drag would flip the anchor as the box turns over.
+    let corner: [number, number] | undefined;
+    if (handle !== 'move') {
+      const r = pageRectToView(geo, obj.bounds, scale);
+      const h = cornerPos(handle, r);
+      const f = obj.bounds;
+      let best = Infinity;
+      for (const c of [[f.left, f.top], [f.right, f.top], [f.left, f.bottom], [f.right, f.bottom]] as [number, number][]) {
+        const v = pageToView(geo, { x: c[0], y: c[1] }, scale);
+        const d = Math.hypot(v.x - h.x, v.y - h.y);
+        if (d < best) (best = d), (corner = c);
+      }
+    }
+    drag = { pointer: e.pointerId, handle, obj, list: objects, start, client: { x: e.clientX, y: e.clientY }, corner, to: obj.bounds, moved: false, committing: false };
+  }
+
+  function onBoxDown(e: PointerEvent, handle: 'move' | Corner) {
+    if (e.button !== 0 || !selectedObj) return;
+    // Text keeps priority: a press on a line inside the box goes to the line, as without it.
+    if (handle === 'move' && lineUnder(e)) return;
+    beginDrag(e, handle, selectedObj);
+  }
+
+  function dragMove(e: PointerEvent) {
+    const d = drag!;
+    if (d.committing || e.pointerId !== d.pointer) return;
+    // A press that barely moves is a click, not a move.
+    if (!d.moved && Math.hypot(e.clientX - d.client.x, e.clientY - d.client.y) < 3) return;
+    const p = pointOf(e);
+    if (!p) return;
+    const dx = p.x - d.start.x;
+    const dy = p.y - d.start.y;
+    const f = d.obj.bounds;
+    // Images keep their shape unless Shift, drawings the other way round (as with annotations).
+    const to =
+      d.handle === 'move'
+        ? { left: f.left + dx, right: f.right + dx, bottom: f.bottom + dy, top: f.top + dy }
+        : resizeFromCorner(f, d.corner!, dx, dy, e.shiftKey !== (d.obj.kind === 'image'));
+    drag = { ...d, to, moved: true };
+  }
+
+  function endDrag(e: PointerEvent) {
+    const d = drag!;
+    if (d.committing || e.pointerId !== d.pointer) return;
+    const f = d.obj.bounds;
+    const t = d.to;
+    const change = Math.abs(t.left - f.left) + Math.abs(t.top - f.top) + Math.abs(t.right - f.right) + Math.abs(t.bottom - f.bottom);
+    // Never send ids read before the page last changed.
+    if (!d.moved || change < 0.3 || doc.pageObjects.get(page) !== d.list) {
+      drag = null;
+      return;
+    }
+    drag = { ...d, committing: true };
+    const label = `${d.handle === 'move' ? 'Move' : 'Resize'} ${kindName(d.obj)}`;
+    commitObjects(label, { type: 'transformObjects', page, ids: [d.obj.id], kinds: [d.obj.kind], from: f, to: t }, d.obj);
+  }
+
+  function cancelDrag() {
+    if (drag && !drag.committing) drag = null;
+  }
+
+  function deleteSelected() {
+    const o = selectedObj;
+    if (!o || settling || drag) return;
+    commitObjects(`Delete ${kindName(o)}`, { type: 'deleteObjects', page, ids: [o.id], kinds: [o.kind] }, null);
+  }
+
+  /**
+   * Apply an object op and wait until the page's lines and objects are read again, holding
+   * picks and opens meanwhile as a text edit does. A move or resize keeps the object
+   * selected: it keeps its index, so it's found again by id and kind in the fresh list.
+   */
+  async function commitObjects(label: string, op: EditOp, keep: PageObjectInfo | null) {
+    settling = true;
+    settlingObjects = true;
+    queuedPick = undefined;
+    queuedOpen = null;
+    const ok = await doc.edit(label, op);
+    if (ok) await Promise.all([doc.ensureTextLines(page), doc.ensurePageObjects(page)]);
+    settling = false;
+    settlingObjects = false;
+    drag = null;
+    const pickAt = queuedPick as Point | undefined;
+    queuedPick = undefined;
+    queuedOpen = null;
+    if (gone || !active) return;
+    // A selection made meanwhile on another page wins.
+    if ((doc.selectedLine && doc.selectedLine.page !== page) || (doc.selectedObject && doc.selectedObject.page !== page)) return;
+    if (pickAt) {
+      selectAt(pickAt, doc.textLines.get(page)?.lines ?? []);
+      return;
+    }
+    // Refused: nothing changed, so the selection stands.
+    if (!ok || !keep) return;
+    const again = doc.pageObjects.get(page)?.find((o) => o.id === keep.id && o.kind === keep.kind);
+    if (again) selectObject(again);
+  }
+
   function onDown(e: PointerEvent) {
     if (e.button !== 0) return;
     if (e.pointerType === 'touch') {
@@ -201,14 +408,23 @@
     // Let go of a field that still has focus, so its edit is saved before the click lands.
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && (focused.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName))) focused.blur();
-    pick(lineUnder(e), pointOf(e));
+    // Pressing on an image or drawing picks it up, so press-and-drag moves it at once.
+    const o = pick(lineUnder(e), pointOf(e));
+    if (o) return beginDrag(e, 'move', o);
     e.preventDefault();
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || doc.selectedLine?.page !== page) return;
     if (e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) return;
-    doc.selectedLine = null;
+    if (e.key === 'Escape') {
+      // Esc first calls off a drag in progress, then lets go of the selection.
+      if (drag && !drag.committing) return cancelDrag();
+      if (doc.selectedLine?.page === page) doc.selectedLine = null;
+      if (doc.selectedObject?.page === page) doc.selectedObject = null;
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedObj && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      deleteSelected();
+    }
   }
 
   function onDouble(e: MouseEvent) {
@@ -235,6 +451,8 @@
    */
   function onKeyCapture(e: KeyboardEvent) {
     if (!active || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    // After an object edit no line is selected, so there's nothing to type into.
+    if (settlingObjects) return;
     if (!settling && (editing || !selected)) return;
     if (e.target instanceof Element && e.target.closest(OWN_KEYS)) return;
     let typed: string;
@@ -257,13 +475,18 @@
   class="content"
   class:active
   class:over={!!hover}
+  class:over-object={!hover && !!hoverObj}
+  class:dragging={!!drag}
   bind:this={el}
   style:width="{width}px"
   style:height="{height}px"
   onpointerdown={onDown}
   onpointermove={onMove}
   onpointerup={onUp}
-  onpointercancel={() => (touch = null)}
+  onpointercancel={() => {
+    touch = null;
+    cancelDrag();
+  }}
   oncontextmenu={onContext}
   ondblclick={onDouble}
   onpointerleave={() => (hover = null)}
@@ -291,6 +514,30 @@
         {@const r = viewRect(selected)}
         <div class="outline picked" style:left="{r.x}px" style:top="{r.y}px" style:width="{r.width}px" style:height="{r.height}px"></div>
       {/if}
+      {#if hoverObj && hoverObj !== selectedObj && !drag}
+        {@const r = pageRectToView(geo, hoverObj.bounds, scale)}
+        <div class="outline object" style:left="{r.x}px" style:top="{r.y}px" style:width="{r.width}px" style:height="{r.height}px"></div>
+      {/if}
+      {#if boxView}
+        {@const r = boxView}
+        <!-- Same look as annotation handles (EditLayer's .sel-box and .handle). -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="sel-box"
+          style:left="{r.x}px"
+          style:top="{r.y}px"
+          style:width="{r.width}px"
+          style:height="{r.height}px"
+          style:cursor={hover ? 'text' : undefined}
+          onpointerdown={(e) => onBoxDown(e, 'move')}
+          title="Drag to move. Delete removes it."
+        ></div>
+        {#each CORNERS as h (h)}
+          {@const p = cornerPos(h, r)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="handle {h}" style:left="{p.x}px" style:top="{p.y}px" onpointerdown={(e) => onBoxDown(e, h)}></div>
+        {/each}
+      {/if}
     {/if}
   {/if}
 </div>
@@ -309,6 +556,10 @@
   .content.active.over {
     cursor: text;
   }
+  .content.active.over-object,
+  .content.active.dragging {
+    cursor: move;
+  }
   .outline {
     position: absolute;
     box-sizing: border-box;
@@ -320,5 +571,37 @@
   }
   .outline.picked {
     border-width: 2px;
+  }
+  .outline.object {
+    border-style: dashed;
+  }
+  .sel-box {
+    position: absolute;
+    border: 1.5px dashed var(--accent);
+    border-radius: 3px;
+    background: transparent;
+    cursor: move;
+    pointer-events: auto;
+    /* A finger on the selected object moves it; elsewhere it still scrolls. */
+    touch-action: none;
+  }
+  .handle {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    margin: -5px 0 0 -5px;
+    background: var(--bg);
+    border: 1.5px solid var(--accent);
+    border-radius: 2px;
+    pointer-events: auto;
+    touch-action: none;
+  }
+  .handle.nw,
+  .handle.se {
+    cursor: nwse-resize;
+  }
+  .handle.ne,
+  .handle.sw {
+    cursor: nesw-resize;
   }
 </style>

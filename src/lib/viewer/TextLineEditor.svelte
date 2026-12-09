@@ -99,7 +99,8 @@
 
   const rect = $derived(pageRectToView(geo, line.bounds, scale));
   const origin = $derived(pageToView(geo, line.baseline, scale));
-  /** Direction of the baseline on screen; 0 for ordinary text, also on a /Rotate page. */
+  /** Direction of the baseline on screen: 0 for ordinary text on an upright page, a quarter
+   *  turn per step of /Rotate (checked against PDFium in rotated.test.ts). */
   const angle = $derived.by(() => {
     const ahead = pageToView(geo, { x: line.baseline.x + Math.cos(line.angle), y: line.baseline.y + Math.sin(line.angle) }, scale);
     const a = Math.atan2(ahead.y - origin.y, ahead.x - origin.x);

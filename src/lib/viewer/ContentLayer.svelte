@@ -320,6 +320,11 @@
     if (e.button !== 0 || !selectedObj) return;
     // Text keeps priority: a press on a line inside the box goes to the line, as without it.
     if (handle === 'move' && lineUnder(e)) return;
+    // So does another object on top of the selected one (a logo on a full-page background):
+    // the press falls through to the layer, which picks the topmost object and drags that.
+    // (Only an object above it: the box's padding over what lies below still grabs the selection.)
+    const top = handle === 'move' ? objectAt(objects, pointOf(e)) : undefined;
+    if (top && top.id > selectedObj.id) return;
     beginDrag(e, handle, selectedObj);
   }
 

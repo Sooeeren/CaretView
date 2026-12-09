@@ -413,8 +413,9 @@
 
   function onUp(e: PointerEvent) {
     // Only the pointer that drags ends the drag. Another finger's tap while the drag commits
-    // is an ordinary tap, and pick() holds it until the page has settled.
-    if (drag && e.pointerId === drag.pointer) return endDrag(e);
+    // is an ordinary tap, and pick() holds it until the page has settled; during the drag
+    // itself a second finger changes nothing (endDrag ignores it).
+    if (drag && (e.pointerId === drag.pointer || !drag.committing)) return endDrag(e);
     const t = touch;
     touch = null;
     if (!t || t.id !== e.pointerId || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 6) return;

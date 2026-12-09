@@ -16,7 +16,6 @@
   import Preferences from '$lib/ui/Preferences.svelte';
   import SetupAssistant from '$lib/ui/SetupAssistant.svelte';
   import PrintDialog from '$lib/ui/PrintDialog.svelte';
-  import { startEventLog } from '$lib/debugevents';
   import RecentPreview from '$lib/ui/RecentPreview.svelte';
   import ContextMenu from '$lib/ui/ContextMenu.svelte';
   import { showContextMenu, type CtxItem } from '$lib/ui/menustate.svelte';
@@ -1498,7 +1497,10 @@
   }
 
   onMount(() => {
-    if (isTauri) startEventLog();
+    // With the web view's zoom controls on (needed for touchpad pinch to reach the viewer),
+    // Ctrl+wheel anywhere else would zoom the whole window: keep it out.
+    const noPageZoom = (e: WheelEvent) => e.ctrlKey && e.preventDefault();
+    window.addEventListener('wheel', noPageZoom, { passive: false });
     applyTheme(theme);
     dark = isDarkTheme();
     userName().then((n) => (accountName = n));
@@ -1547,6 +1549,7 @@
     };
     window.addEventListener('mouseup', onSideButton, true);
     return () => {
+      window.removeEventListener('wheel', noPageZoom);
       clearInterval(timer);
       offDrop.then((fn) => fn());
       offOpen.then((fn) => fn());

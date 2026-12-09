@@ -598,12 +598,25 @@
 
   onMount(() => {
     // Ctrl/pinch + wheel zooms around the cursor. Needs a non-passive listener.
+    // A touchpad pinch arrives as a stream of small Ctrl+wheel deltas (a few units each),
+    // a mouse wheel notch as ~100: pinch needs far more gain to feel natural. Events are
+    // summed and applied once per frame, so a fast pinch doesn't queue up re-renders.
+    let wheelLog = 0;
+    let wheelAt = { x: 0, y: 0 };
+    let wheelFrame = 0;
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
       const r = scroller.getBoundingClientRect();
       const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-      setZoom(zoom * Math.exp(-delta * 0.0015), e.clientX - r.left, e.clientY - r.top);
+      wheelLog -= delta * (Math.abs(delta) < 50 ? 0.012 : 0.0015);
+      wheelAt = { x: e.clientX - r.left, y: e.clientY - r.top };
+      wheelFrame ||= requestAnimationFrame(() => {
+        wheelFrame = 0;
+        const f = Math.exp(wheelLog);
+        wheelLog = 0;
+        setZoom(zoom * f, wheelAt.x, wheelAt.y);
+      });
     };
     scroller.addEventListener('wheel', onWheel, { passive: false });
 
@@ -647,6 +660,7 @@
     const offChange = engine.onChange(invalidate);
     return () => {
       scroller.removeEventListener('wheel', onWheel);
+      cancelAnimationFrame(wheelFrame);
       scroller.removeEventListener('touchstart', onTouchStart);
       scroller.removeEventListener('touchmove', onTouchMove);
       scroller.removeEventListener('touchend', onTouchEnd);

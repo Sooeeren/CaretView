@@ -1638,7 +1638,8 @@
                       <button
                         title={p}
                         onclick={() => openPath(p)}
-                        onpointerenter={(e) => (recentHover = { path: p, x: e.currentTarget.getBoundingClientRect().right + 12, y: e.currentTarget.getBoundingClientRect().top })}
+                        onpointerenter={(e) => (recentHover = { path: p, x: e.clientX, y: e.clientY })}
+                        onpointermove={(e) => recentHover && ((recentHover.x = e.clientX), (recentHover.y = e.clientY))}
                         onpointerleave={() => (recentHover = null)}
                         oncontextmenu={(e) => ((recentHover = null), recentMenu(e, p))}
                       >

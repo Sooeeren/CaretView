@@ -30,6 +30,7 @@
   let { path, name, folder, x, y }: { path: string; name: string; folder: string; x: number; y: number } = $props();
 
   let canvas = $state<HTMLCanvasElement>();
+  let cardH = $state(0);
   let status = $state<'waiting' | 'loading' | 'ready' | 'failed'>('waiting');
   let pageCount = $state(0);
   let ratio = $state(1.414); // height / width, until the real page is known
@@ -50,9 +51,11 @@
     });
   }
 
-  // Beside the row, kept inside the window.
-  const left = $derived(Math.max(8, Math.min(x, innerWidth - CARD_W - 16)));
-  const top = $derived(Math.max(8, Math.min(y - 8, innerHeight - MAX_H - 80)));
+  // A floating window that follows the pointer: below and to its right, flipped to the
+  // other side when it would run off the window.
+  const GAP = 18;
+  const left = $derived(x + GAP + CARD_W > innerWidth - 8 ? Math.max(8, x - GAP - CARD_W) : x + GAP);
+  const top = $derived(y + GAP + cardH > innerHeight - 8 ? Math.max(8, y - GAP - cardH) : y + GAP);
 
   $effect(() => {
     const p = path;
@@ -96,7 +99,7 @@
 </script>
 
 {#if status !== 'waiting'}
-  <div class="card" style:left="{left}px" style:top="{top}px" style:width="{CARD_W}px" role="tooltip">
+  <div class="card" bind:clientHeight={cardH} style:left="{left}px" style:top="{top}px" style:width="{CARD_W}px" role="tooltip">
     <div class="paper" style:height="{Math.min(MAX_H, W * ratio)}px">
       {#if status === 'ready'}
         <canvas bind:this={canvas}></canvas>
@@ -128,7 +131,7 @@
   @keyframes rise {
     from {
       opacity: 0;
-      transform: translateX(-6px);
+      transform: translateY(4px) scale(0.98);
     }
   }
   .paper {

@@ -17,8 +17,7 @@
         "height": 900,
         "minWidth": 640,
         "minHeight": 420,
-        "decorations": false,
-        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-pinch"
+        "decorations": false
       }
     ],
     "security": {

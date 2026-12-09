@@ -8,7 +8,7 @@ let cached: Promise<WrappedPdfiumModule> | null = null;
 /** One shared module per test file: instantiating the WASM is slow. */
 export function loadPdfium(): Promise<WrappedPdfiumModule> {
   cached ??= (async () => {
-    const bytes = readFileSync('node_modules/@embedpdf/pdfium/dist/pdfium.wasm');
+    const bytes = readFileSync(new URL('../../../node_modules/@embedpdf/pdfium/dist/pdfium.wasm', import.meta.url));
     // init wants an ArrayBuffer of exactly the file's bytes, not Node's pooled Buffer.
     const wasmBinary = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const m = await init({ wasmBinary });

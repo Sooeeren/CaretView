@@ -1,15 +1,16 @@
 // M8 spike: what PDFium really does when we edit text objects. Task 3 (fontplan) and Task 4
 // follow the conclusion below literally.
 //
-// DECISION (step 5): (b) PDFium gives a reliable signal for a glyph the font lacks, so there
-// is NO "known-characters" rule. After `FPDFText_SetText(obj, wide)`, call
-// `FPDFTextObj_GetText(obj, textPage, buf, len)` (textPage from `FPDFText_LoadPage(page)`,
-// loaded AFTER the SetText) and compare with the string you set. If it differs, the font
-// cannot show some character in it: undo the edit (restore the old text) or switch font.
-// For a subset-embedded font PDFium does not fail SetText (it returns true) and still draws
-// a placeholder, so the return value of SetText is NOT the signal; the read-back is.
-// Caveat: this was observed on one Chrome (Skia) subset TrueType font; the read-back drops
-// the characters whose code has no Unicode mapping in the font.
+// DECISION (step 5): PDFium gives an OBSERVED signal for a missing glyph, valid for this font.
+// After `FPDFText_SetText(obj, wide)`, call `FPDFTextObj_GetText(obj, textPage, buf, len)`
+// (textPage from `FPDFText_LoadPage(page)`, loaded AFTER the SetText) and compare with the
+// string you set. If it differs, the font cannot show some character: undo the edit.
+// SetText itself returns true for a subset font, so its return value is NOT the signal.
+// Limits: the read-back drops characters whose code has no Unicode mapping in the font. A
+// subset font that keeps a ToUnicode entry for a glyph it does not contain could read back
+// intact while drawing the wrong glyph, and only one producer (Chrome/Skia) was tested.
+// So Task 3 KEEPS the known-characters rule (a subset font may only reuse characters already
+// printed in it) as the safeguard, and the worker's read-back stays as a second check.
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
@@ -54,7 +55,7 @@ describe('PDFium text-object editing', () => {
   //    alone), so a blind edit would show wrong glyphs rather than nothing.
   //  - The result is the same after save and reopen.
   it('subset font: SetText with a glyph outside the subset', () => {
-    const re = openDoc(m, new Uint8Array(readFileSync('src/lib/pdf/fixtures/subset.pdf')));
+    const re = openDoc(m, new Uint8Array(readFileSync(new URL('./fixtures/subset.pdf', import.meta.url))));
     const page = m.FPDF_LoadPage(re.doc, 0);
     const obj = m.FPDFPage_GetObject(page, 0);
     const font = m.FPDFTextObj_GetFont(obj);
@@ -79,6 +80,9 @@ describe('PDFium text-object editing', () => {
     // A string made only of characters already in the subset reads back unchanged.
     expect(setText(obj, 'Hello wor')).toBe(true);
     expect(textOf(m, page, obj)).toBe('Hello wor');
+    // ...and so does a new ordering of them.
+    expect(setText(obj, 'wold')).toBe(true);
+    expect(textOf(m, page, obj)).toBe('wold');
 
     expect(setText(obj, 'Hello ')).toBe(true);
     m.FPDFPage_GenerateContent(page);

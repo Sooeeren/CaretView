@@ -5,7 +5,8 @@
 
 <script lang="ts">
   // The Edit Text tool's layer: outlines the page's editable text lines on hover and
-  // selects one on click. The inline editor (a later task) opens on the selected line.
+  // selects one on click. The inline editor opens on the selected line with a
+  // double-click, Enter, F2 or by just typing.
   // It sits above the text layer and only takes pointer input while the tool is active,
   // so every other tool sees the page as before. That also keeps EditLayer inert for
   // this tool: it ignores unknown tool ids, and this layer sits on top of it anyway.
@@ -14,6 +15,7 @@
   import { lineAt, type TextLine } from '$lib/edit/textlines';
   import { tools } from '$lib/tools.svelte';
   import type { OverlayActions } from './PageOverlay.svelte';
+  import TextLineEditor from './TextLineEditor.svelte';
 
   let {
     doc,
@@ -90,7 +92,39 @@
     if (l !== hover) hover = l;
   }
 
+  /**
+   * The open editor. It keeps its own line object: a click elsewhere picks another line
+   * while this one's commit is still on its way, and the editor must not follow it.
+   */
+  // Raw: the line is cached data, not something to deep-proxy on every open.
+  let editing = $state.raw<{ line: TextLine; initial: string; picks: number } | null>(null);
+  /** Counts picks, so a finished edit only reselects its line if nothing was picked since. */
+  let picks = 0;
+
+  $effect(() => {
+    if (!active || !geo) editing = null;
+  });
+
+  function open(l: TextLine, initial: string) {
+    editing = { line: l, initial, picks };
+  }
+
+  function closeEditor(which: { line: TextLine }) {
+    if (editing === which) editing = null;
+  }
+
+  /** The edit dropped the page's lines; find the new object's line again once they reload. */
+  async function reselect(index: number | null, picksAtOpen: number) {
+    if (index === null) return;
+    await doc.ensureTextLines(page);
+    if (picks !== picksAtOpen || doc.selectedLine || !active) return;
+    // It may now merge with a neighbour, so look for the line that holds it.
+    const l = doc.textLines.get(page)?.lines.find((x) => x.runIds.includes(index));
+    doc.selectedLine = l ? { page, runIds: [...l.runIds] } : null;
+  }
+
   function pick(l: TextLine | undefined) {
+    picks++;
     doc.selection = null;
     doc.selectedAnnot = null;
     doc.selectedGroup = null;
@@ -132,9 +166,37 @@
     if (e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) return;
     doc.selectedLine = null;
   }
+
+  function onDouble(e: MouseEvent) {
+    const l = lineUnder(e);
+    if (!l) return;
+    pick(l);
+    open(l, l.text);
+  }
+
+  // Keys focused controls (buttons, menus, dialogs) act on themselves.
+  const OWN_KEYS = 'input, textarea, select, button, a[href], [contenteditable], dialog, [role="dialog"], [role="menu"], [role="listbox"]';
+
+  /**
+   * Enter or F2 opens the editor on the selected line; so does typing a character, which
+   * lands at the end of the line's text. Runs in the capture phase so the key reaches
+   * here before the app's single-letter tool shortcuts.
+   */
+  function onKeyCapture(e: KeyboardEvent) {
+    if (!active || editing || !selected || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    if (e.target instanceof Element && e.target.closest(OWN_KEYS)) return;
+    let initial: string;
+    if (e.key === 'Enter' || e.key === 'F2') initial = selected.text;
+    // Space stays the hold-to-pan key.
+    else if (e.key.length === 1 && e.key !== ' ') initial = selected.text + e.key;
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    open(selected, initial);
+  }
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydown={onKey} onkeydowncapture={onKeyCapture} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
@@ -149,16 +211,32 @@
   onpointerup={onUp}
   onpointercancel={() => (touch = null)}
   oncontextmenu={onContext}
+  ondblclick={onDouble}
   onpointerleave={() => (hover = null)}
 >
   {#if active && geo}
-    {#if hover && hover !== selected}
-      {@const r = viewRect(hover)}
-      <div class="outline hover" style:left="{r.x}px" style:top="{r.y}px" style:width="{r.width}px" style:height="{r.height}px"></div>
-    {/if}
-    {#if selected}
-      {@const r = viewRect(selected)}
-      <div class="outline picked" style:left="{r.x}px" style:top="{r.y}px" style:width="{r.width}px" style:height="{r.height}px"></div>
+    {#if editing}
+      {@const ed = editing}
+      <TextLineEditor
+        line={ed.line}
+        initial={ed.initial}
+        {page}
+        {scale}
+        {geo}
+        {doc}
+        {flash}
+        onclose={() => closeEditor(ed)}
+        onsaved={(index) => reselect(index, ed.picks)}
+      />
+    {:else}
+      {#if hover && hover !== selected}
+        {@const r = viewRect(hover)}
+        <div class="outline hover" style:left="{r.x}px" style:top="{r.y}px" style:width="{r.width}px" style:height="{r.height}px"></div>
+      {/if}
+      {#if selected}
+        {@const r = viewRect(selected)}
+        <div class="outline picked" style:left="{r.x}px" style:top="{r.y}px" style:width="{r.width}px" style:height="{r.height}px"></div>
+      {/if}
     {/if}
   {/if}
 </div>

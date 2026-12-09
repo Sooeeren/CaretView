@@ -1,0 +1,312 @@
+<script lang="ts" module>
+  // One shared canvas for measuring text: the input grows with what's typed.
+  let measurer: CanvasRenderingContext2D | null = null;
+  function measure(font: string, text: string): number {
+    measurer ??= document.createElement('canvas').getContext('2d');
+    if (!measurer) return 0;
+    measurer.font = font;
+    return measurer.measureText(text).width;
+  }
+</script>
+
+<script lang="ts">
+  // In-place editor for one line of page text (Edit Text tool). It only shows the new
+  // text over the page while typing; the PDF changes once, on commit, as one undoable
+  // setLineText edit. The old text stays on the page bitmap under a patch of the
+  // sampled paper colour.
+  import { onMount } from 'svelte';
+  import type { DocState } from '$lib/doc.svelte';
+  import { pageRectToView, pageToView, type PageGeometry } from '$lib/pdf/coords';
+  import type { RGB } from '$lib/pdf/protocol';
+  import { planFont } from '$lib/edit/fontplan';
+  import { sampleBackground } from '$lib/edit/pagebg';
+  import type { TextLine } from '$lib/edit/textlines';
+
+  let {
+    line,
+    page,
+    scale,
+    geo,
+    doc,
+    onclose,
+    initial,
+    flash,
+    onsaved,
+  }: {
+    line: TextLine;
+    page: number;
+    scale: number;
+    geo: PageGeometry;
+    doc: DocState;
+    onclose: () => void;
+    /** Starting text (the line's text, plus a typed key when typing opened the editor). */
+    initial?: string;
+    flash?: (message: string) => void;
+    /** After a saved edit: index of the new text object, or null when the line was deleted. */
+    onsaved?: (index: number | null) => void;
+  } = $props();
+
+  // Fixed for the editor's life: it edits the line as it was when it opened.
+  // svelte-ignore state_referenced_locally
+  let value = $state(initial ?? line.text);
+  // svelte-ignore state_referenced_locally
+  const openCache = doc.textLines.get(page);
+  // svelte-ignore state_referenced_locally
+  const known = openCache?.knownChars.get(line.font.name) ?? new Set<string>();
+
+  let input: HTMLInputElement;
+  let bg = $state<RGB | null>(null);
+  /** Set once the editor has committed or cancelled, so a later blur does nothing. */
+  let finished = false;
+  /** A commit is on its way to the worker; the editor stays up (read-only) meanwhile. */
+  let busy = $state(false);
+  /** The text is blank and Enter was pressed once: the next Enter deletes the line. */
+  let armed = $state(false);
+  /** Close once the page bitmap with the edit is on screen (else the old text flashes back). */
+  let paintedAt = $state<number | null>(null);
+
+  // Cheap (a set lookup per character), so it runs on every keystroke.
+  const plan = $derived(planFont(line.font, value, known));
+  const note = $derived(
+    armed
+      ? { text: 'Press Enter again to delete this line', danger: false }
+      : plan.kind === 'unsupported'
+        ? { text: `Can't use: ${plan.chars.join(' ')}`, danger: true }
+        : plan.kind === 'standard'
+          ? { text: `Uses ${plan.font} for this line`, danger: false }
+          : null,
+  );
+
+  // ---- placement (all PDF -> view maths through coords.ts) ----------------------------
+
+  const rect = $derived(pageRectToView(geo, line.bounds, scale));
+  const origin = $derived(pageToView(geo, line.baseline, scale));
+  /** Direction of the baseline on screen; 0 for ordinary text, also on a /Rotate page. */
+  const angle = $derived.by(() => {
+    const ahead = pageToView(geo, { x: line.baseline.x + Math.cos(line.angle), y: line.baseline.y + Math.sin(line.angle) }, scale);
+    const a = Math.atan2(ahead.y - origin.y, ahead.x - origin.x);
+    return Math.abs(a) < 0.01 ? 0 : a;
+  });
+  const size = $derived(line.fontSize * scale);
+  const f = $derived(line.font);
+  const family = $derived(f.serif ? "'Times New Roman', serif" : f.mono ? "'Courier New', monospace" : 'Arial, Helvetica, sans-serif');
+  const cssFont = $derived(`${f.italic ? 'italic ' : ''}${f.bold ? 'bold ' : ''}${size}px ${family}`);
+  // Where the baseline sits in a line-height: 1 box, as a share of the font size (from the
+  // fonts' ascent and descent). Lets the input sit on the PDF's baseline instead of centring.
+  const ascent = $derived(f.mono ? 0.77 : 0.84);
+  /** The old line's length along its baseline: the editor never gets narrower than this. */
+  const minWidth = $derived.by(() => {
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    let far = 0;
+    for (const [x, y] of [[rect.x, rect.y], [rect.x + rect.width, rect.y], [rect.x, rect.y + rect.height], [rect.x + rect.width, rect.y + rect.height]])
+      far = Math.max(far, (x - origin.x) * ux + (y - origin.y) * uy);
+    return far;
+  });
+  const width = $derived(Math.max(minWidth, measure(cssFont, value) + 2));
+  const rgb = (c: RGB) => `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+
+  /** Paper colour under the line, read once from the page canvas (never per keystroke). */
+  function sample(): RGB {
+    const pageEl = input.closest('.page');
+    const canvas = pageEl?.querySelector<HTMLCanvasElement>(':scope > canvas:not(.tile)');
+    if (!canvas || !canvas.width || !canvas.clientWidth) return [255, 255, 255];
+    const k = canvas.width / canvas.clientWidth;
+    // A little outside the glyph bounds (outline boxes), so the border misses the ink.
+    const pad = 2;
+    const x0 = Math.max(0, Math.floor(rect.x * k) - pad);
+    const y0 = Math.max(0, Math.floor(rect.y * k) - pad);
+    const x1 = Math.min(canvas.width, Math.ceil((rect.x + rect.width) * k) + pad);
+    const y1 = Math.min(canvas.height, Math.ceil((rect.y + rect.height) * k) + pad);
+    if (x1 <= x0 || y1 <= y0) return [255, 255, 255];
+    try {
+      const img = canvas.getContext('2d')!.getImageData(x0, y0, x1 - x0, y1 - y0);
+      return sampleBackground(img, { x: 0, y: 0, width: img.width, height: img.height });
+    } catch {
+      return [255, 255, 255];
+    }
+  }
+
+  onMount(() => {
+    bg = sample();
+    input.focus();
+    input.setSelectionRange(value.length, value.length);
+    // Taken down by the parent: no blur commit, and no late onclose that could close a
+    // newer editor.
+    return () => {
+      finished = true;
+      closed = true;
+    };
+  });
+
+  // Something else changed the page (an undo, another edit): this line may be gone.
+  $effect(() => {
+    if (!busy && doc.textLines.get(page) !== openCache) cancel();
+  });
+
+  $effect(() => {
+    if (paintedAt !== null && (doc.painted.get(page) ?? 0) !== paintedAt) close();
+  });
+
+  // ---- commit and cancel ----------------------------------------------------------------
+
+  let closed = false;
+  /** Tell the parent once: the paint wait and its timeout both end here. */
+  function close() {
+    if (closed) return;
+    closed = true;
+    onclose();
+  }
+
+  function cancel() {
+    if (finished) return;
+    finished = true;
+    close();
+  }
+
+  function submit(how: 'enter' | 'blur') {
+    if (finished) return;
+    if (value === line.text) return cancel();
+    if (plan.kind === 'unsupported') {
+      // Nothing this font can show would come out right: never save it.
+      if (how === 'blur') {
+        flash?.(`Can't use: ${plan.chars.join(' ')}`);
+        cancel();
+      }
+      return;
+    }
+    if (!value.trim()) {
+      // Deleting a whole line takes a deliberate second Enter, never a stray click away.
+      if (how === 'blur') return cancel();
+      if (!armed) return void (armed = true);
+      return void commit('');
+    }
+    void commit(value);
+  }
+
+  async function commit(text: string) {
+    finished = true;
+    busy = true;
+    const before = doc.textLines.get(page);
+    const painted = doc.painted.get(page) ?? 0;
+    // The worker checks each run's text exactly, so send the runs' own texts (not line.text,
+    // which has spaces inferred between runs).
+    await doc.edit('Edit text', {
+      type: 'setLineText',
+      page,
+      runIds: [...line.runIds],
+      expect: [...line.runTexts],
+      text,
+    });
+    // doc.edit reports a failure itself and never throws. A content change drops the page's
+    // cached lines before the edit resolves, so an unchanged cache means it didn't apply.
+    if (doc.textLines.get(page) === before) return close();
+    // The worker takes the line's objects out and inserts the new one where the first run
+    // was, so its index is runIds[0] less the removed objects that sat before it.
+    const first = line.runIds[0];
+    onsaved?.(text ? first - line.runIds.filter((id) => id < first).length : null);
+    paintedAt = painted;
+    // In case no repaint is reported (page scrolled away), don't hang on.
+    setTimeout(close, 1500);
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.isComposing) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submit('enter');
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+    }
+  }
+
+  function onBlur() {
+    // Switching to another window isn't leaving the editor: the field gets focus back.
+    if (!document.hasFocus()) return;
+    submit('blur');
+  }
+</script>
+
+<div
+  class="cover"
+  style:left="{rect.x - 1}px"
+  style:top="{rect.y - 1}px"
+  style:width="{rect.width + 2}px"
+  style:height="{rect.height + 2}px"
+  style:background={bg ? rgb(bg) : 'transparent'}
+></div>
+<div
+  class="editor"
+  style:left="{origin.x}px"
+  style:top="{origin.y}px"
+  style:transform={angle ? `rotate(${angle}rad)` : null}
+>
+  <!-- svelte-ignore a11y_autofocus -->
+  <input
+    bind:this={input}
+    bind:value
+    oninput={() => (armed = false)}
+    onkeydown={onKey}
+    onblur={onBlur}
+    onpointerdown={(e) => e.stopPropagation()}
+    ondblclick={(e) => e.stopPropagation()}
+    oncontextmenu={(e) => e.stopPropagation()}
+    readonly={busy}
+    spellcheck="false"
+    autocomplete="off"
+    aria-label="Edit text"
+    style:top="{-ascent * size}px"
+    style:height="{size}px"
+    style:width="{width}px"
+    style:font-family={family}
+    style:font-size="{size}px"
+    style:font-weight={f.bold ? 'bold' : 'normal'}
+    style:font-style={f.italic ? 'italic' : 'normal'}
+    style:color={rgb(line.color)}
+    style:background={bg ? rgb(bg) : 'transparent'}
+  />
+  {#if note && !busy}
+    <div class="note" class:danger={note.danger} style:top="{(1 - ascent) * size + 3}px">{note.text}</div>
+  {/if}
+</div>
+
+<style>
+  .cover {
+    position: absolute;
+    pointer-events: none;
+  }
+  .editor {
+    position: absolute;
+    width: 0;
+    height: 0;
+    transform-origin: 0 0;
+  }
+  input {
+    position: absolute;
+    left: 0;
+    box-sizing: content-box;
+    margin: 0;
+    padding: 0;
+    border: none;
+    outline: 1px solid var(--accent);
+    line-height: 1;
+    min-width: 0;
+  }
+  .note {
+    position: absolute;
+    left: 0;
+    white-space: nowrap;
+    font: 12px/1.3 system-ui, sans-serif;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--panel);
+    color: var(--fg);
+    box-shadow: var(--shadow);
+    pointer-events: none;
+  }
+  .note.danger {
+    color: var(--danger);
+  }
+</style>

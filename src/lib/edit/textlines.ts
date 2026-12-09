@@ -4,6 +4,11 @@ import type { FontInfo, PdfRect, RGB, TextRun } from '../pdf/protocol';
 export interface TextLine {
   /** Object ids of the merged runs, in reading order. */
   runIds: number[];
+  /**
+   * Each run's own text, parallel to runIds. An edit must name these exactly (the worker's
+   * stale-page check); `text` can't stand in, because it has inferred spaces between runs.
+   */
+  runTexts: string[];
   text: string;
   bounds: PdfRect;
   baseline: { x: number; y: number };
@@ -130,6 +135,7 @@ function finish(o: Open): TextLine {
   }
   const line: TextLine = {
     runIds: runs.map((r) => r.id),
+    runTexts: runs.map((r) => r.text),
     text,
     bounds,
     baseline: { ...first.baseline },

@@ -79,6 +79,16 @@ describe('groupRuns', () => {
     expect(groupRuns([a, hasSpace])[0].text).toBe('Hello world');
   });
 
+  it('keeps each run\'s own text, in runIds order, without the inferred spaces', () => {
+    // The edit op checks each object's text exactly, so the joined line text won't do.
+    const a = run('Hello', 100, 700, 50);
+    const b = run('world', 152, 700, 50);
+    const lines = groupRuns([b, a]);
+    expect(lines[0].text).toBe('Hello world');
+    expect(lines[0].runTexts).toEqual(['Hello', 'world']);
+    expect(lines[0].runTexts).toHaveLength(lines[0].runIds.length);
+  });
+
   it('groups 180 and 270 degree text along its own axis', () => {
     // 180 deg reads leftward: next run sits at smaller x. Gap 4 pt = 0.4 em.
     const a = run('Left', 300, 500, 0, { angle: Math.PI, bounds: { left: 270, right: 300, bottom: 498, top: 507 } });

@@ -13,6 +13,10 @@ export default defineConfig(() => ({
 
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
 
+  // The PDFium worker is only loaded when the first PDF opens, so Vite would find its
+  // dependency then, re-bundle it and reload the whole window mid-open. Prebundle it up front.
+  optimizeDeps: { include: ["@embedpdf/pdfium"] },
+
   // The PDFium worker uses ES imports.
   worker: { format: /** @type {"es"} */ ("es") },
 

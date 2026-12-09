@@ -412,7 +412,9 @@
   let touch: { id: number; x: number; y: number } | null = null;
 
   function onUp(e: PointerEvent) {
-    if (drag) return endDrag(e);
+    // Only the pointer that drags ends the drag. Another finger's tap while the drag commits
+    // is an ordinary tap, and pick() holds it until the page has settled.
+    if (drag && e.pointerId === drag.pointer) return endDrag(e);
     const t = touch;
     touch = null;
     if (!t || t.id !== e.pointerId || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 6) return;
@@ -466,6 +468,19 @@
     return pageRectToView(geo, { left: b.left - pad, bottom: b.bottom - pad, right: b.right + pad, top: b.top + pad }, scale);
   });
 
+  /**
+   * The selected object covers half the page or more (a background, a scanned page). A finger
+   * on it then scrolls, as it would without the selection: otherwise selecting the background
+   * would leave nothing on the page to scroll with. The corners still resize it, and a mouse
+   * still drags it.
+   */
+  const bigBox = $derived.by(() => {
+    const b = selectedObj?.bounds;
+    if (!b || !geo) return false;
+    const area = (geo.box.right - geo.box.left) * (geo.box.top - geo.box.bottom);
+    return (b.right - b.left) * (b.top - b.bottom) >= area / 2;
+  });
+
   const cornerPos = (h: Corner, r: Rect): Point => ({ x: h.endsWith('w') ? r.x : r.x + r.width, y: h.startsWith('n') ? r.y : r.y + r.height });
 
   function beginDrag(e: PointerEvent, handle: 'move' | Corner, obj: PageObjectInfo) {
@@ -493,6 +508,8 @@
 
   function onBoxDown(e: PointerEvent, handle: 'move' | Corner) {
     if (e.button !== 0 || !selectedObj) return;
+    // Left to the layer, which treats it as a scroll or a tap (see bigBox).
+    if (handle === 'move' && bigBox && e.pointerType === 'touch') return;
     // Text keeps priority: a press on a line inside the box goes to the line, as without it.
     if (handle === 'move' && lineUnder(e)) return;
     // So does another object on top of the selected one (a logo on a full-page background):
@@ -732,6 +749,7 @@
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="sel-box"
+          class:pan={bigBox}
           style:left="{r.x}px"
           style:top="{r.y}px"
           style:width="{r.width}px"
@@ -792,6 +810,10 @@
     pointer-events: auto;
     /* A finger on the selected object moves it; elsewhere it still scrolls. */
     touch-action: none;
+  }
+  .sel-box.pan {
+    /* Except on one that fills half the page or more: there the finger scrolls (bigBox). */
+    touch-action: pan-x pan-y;
   }
   .handle {
     position: absolute;

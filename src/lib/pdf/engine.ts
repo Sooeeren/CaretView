@@ -3,6 +3,7 @@
 
 import type { AnnotInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageSize, PdfRect, SearchMatch, TextRun, ToWorker } from './protocol';
 import type { FindOptions } from './text';
+import { UndoGoneError } from '../edit/history';
 import PdfiumWorker from './pdfium.worker?worker';
 
 type Pending = {
@@ -63,7 +64,8 @@ export class PdfEngine {
         case 'rects': return p.resolve(msg.rects);
         case 'image': return p.resolve({ blob: msg.blob, width: msg.width, height: msg.height });
         case 'error':
-          return p.reject(msg.code === 'password' ? new PasswordError(msg.message) : new Error(msg.message));
+          if (msg.code === 'password') return p.reject(new PasswordError(msg.message));
+          return p.reject(msg.code === 'undoGone' ? new UndoGoneError(msg.message) : new Error(msg.message));
       }
     };
   }

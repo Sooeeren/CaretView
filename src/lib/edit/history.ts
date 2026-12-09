@@ -13,6 +13,12 @@
 
 export type Apply<Op> = (op: Op) => Promise<Op>;
 
+/**
+ * Thrown by an Apply when an undo step can't run any more (what it needs was discarded).
+ * History then drops that step and every older one, which can no longer be reached in order.
+ */
+export class UndoGoneError extends Error {}
+
 interface Entry<Op> {
   label: string;
   forward: Op[];
@@ -79,7 +85,8 @@ export class History<Op> {
         // Undoing yields fresh forward ops (ids may have changed), so store those for redo.
         entry.forward = (await this.applyAll(entry.inverse)).reverse();
       } catch (e) {
-        this.undoStack.push(entry);
+        if (e instanceof UndoGoneError) this.dropUnreachable(entry);
+        else this.undoStack.push(entry);
         throw e;
       }
       entry.mergeKey = undefined;
@@ -155,6 +162,18 @@ export class History<Op> {
       throw e;
     }
     return done;
+  }
+
+  /**
+   * `entry` (just popped) can never be undone, and older steps only make sense after it, so
+   * they all go. Redo is untouched: it starts from the current document, which is unchanged.
+   */
+  private dropUnreachable(entry: Entry<Op>) {
+    const dropped = this.undoStack;
+    this.undoStack = [];
+    // The document now is `entry`'s state, so a save made there still matches it.
+    if (this.savedAt === entry) this.savedAt = null;
+    else if (this.savedAt === null || dropped.includes(this.savedAt)) this.savedReachable = false;
   }
 
   private dropRedo() {

@@ -1,18 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { History } from './history';
+import { History, UndoGoneError } from './history';
 
 // A tiny fake "document": a key/value store whose ops return their own inverse.
-type Op = { key: string; value: number | null; fail?: boolean };
+// `gone` fails like an undo whose kept data was discarded; `goneUndo` gives an inverse that does.
+type Op = { key: string; value: number | null; fail?: boolean; gone?: boolean; goneUndo?: boolean };
 
 function setup(opts: { limit?: number } = {}) {
   const doc = new Map<string, number>();
   let clock = 0;
   const apply = async (op: Op): Promise<Op> => {
     if (op.fail) throw new Error('boom');
+    if (op.gone) throw new UndoGoneError("This edit can't be undone any more");
     const before = doc.get(op.key) ?? null;
     if (op.value === null) doc.delete(op.key);
     else doc.set(op.key, op.value);
-    return { key: op.key, value: before };
+    return { key: op.key, value: before, ...(op.goneUndo ? { gone: true } : {}) };
   };
   const h = new History<Op>(apply, { ...opts, now: () => clock });
   return { doc, h, tick: (ms: number) => (clock += ms) };
@@ -120,5 +122,50 @@ describe('History', () => {
     await h.do('Highlight', { key: 'a', value: 1 });
     await h.idle();
     expect(seen).toEqual([null, 'Highlight']);
+  });
+
+  it('drops an undo step that is gone, and every older one, but keeps redo', async () => {
+    const { doc, h } = setup();
+    await h.do('Old', { key: 'a', value: 1 });
+    await h.do('Lost', { key: 'b', value: 2, goneUndo: true });
+    await h.do('New', { key: 'c', value: 3 });
+    await h.undo();
+    expect(h.state.canRedo).toBe(true);
+    await expect(h.undo()).rejects.toBeInstanceOf(UndoGoneError);
+    expect(h.state.canUndo).toBe(false);
+    expect(Object.fromEntries(doc)).toEqual({ a: 1, b: 2 });
+    expect(h.state.redoLabel).toBe('New');
+    await h.redo();
+    expect(doc.get('c')).toBe(3);
+    await h.undo();
+    expect(h.state.canUndo).toBe(false);
+  });
+
+  it('keeps the document clean when the lost step was the save point', async () => {
+    const { h } = setup();
+    await h.do('Lost', { key: 'b', value: 2, goneUndo: true });
+    h.markSaved();
+    await expect(h.undo()).rejects.toBeInstanceOf(UndoGoneError);
+    expect(h.state.dirty).toBe(false);
+  });
+
+  it('is dirty for good when the save point was older than the lost step', async () => {
+    const { h } = setup();
+    h.markSaved();
+    await h.do('Lost', { key: 'b', value: 2, goneUndo: true });
+    await expect(h.undo()).rejects.toBeInstanceOf(UndoGoneError);
+    expect(h.state.dirty).toBe(true);
+  });
+
+  it('a save point on the redo side stays reachable', async () => {
+    const { h } = setup();
+    await h.do('Lost', { key: 'b', value: 2, goneUndo: true });
+    await h.do('Saved', { key: 'c', value: 3 });
+    h.markSaved();
+    await h.undo();
+    await expect(h.undo()).rejects.toBeInstanceOf(UndoGoneError);
+    expect(h.state.dirty).toBe(true);
+    await h.redo();
+    expect(h.state.dirty).toBe(false);
   });
 });

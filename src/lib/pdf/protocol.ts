@@ -233,29 +233,26 @@ export type EditOp =
   // ---- page content (M8) ----
   /**
    * Replace the text of one line made of the text objects `runIds` (object indices from
-   * textRuns; `runIds[0]` is the run the line starts with). `expect` is that run's current
-   * text: if it no longer matches, the page changed and nothing is done. Empty text removes
-   * the line.
+   * textRuns; `runIds[0]` is the run the line starts with, and the new text takes its place in
+   * the z-order). `expect[i]` is the current text of `runIds[i]` (TextRun.text): if any differs,
+   * the page changed and nothing is done. Empty text removes the line.
    */
-  | { type: 'setLineText'; page: number; runIds: number[]; expect: string; text: string; style?: LineStyle }
+  | { type: 'setLineText'; page: number; runIds: number[]; expect: string[]; text: string; style?: LineStyle }
   /** Undo of setLineText (built by the worker, never by the UI). */
   | {
       type: 'restoreLine';
       page: number;
-      /** Index of the new text object the edit inserted, deleted on undo; -1 if it inserted none. */
+      /** Index of the new text object the edit inserted, deleted on undo; -1 if none (empty text). */
       remove: number;
-      /** Worker-side id of the original objects the edit took off the page; -1 if none. */
+      /** Worker-side id of the untouched original objects the edit took off the page. */
       trash: number;
       /** Those objects' original indices, ascending; each goes back exactly there. */
       at: number[];
-      /** Text the edited object has now (at `remove`, or `kept.at`): a stale-page check. '' if none. */
+      /** Text the object at `remove` has now: a stale-page check, and the text a redo sets. '' if none. */
       expect: string;
-      /** The line's original first-run text: put back on `kept`, and what a redo expects to find. */
-      text: string;
-      /** An original object edited in place: its current index, and the matrix and RGBA fill to restore. */
-      kept?: { at: number; matrix: number[]; color: RGBA };
-      /** The forward edit's runIds and style, so undoing this (redo) repeats it exactly. */
+      /** The forward edit's runIds, their texts and style, so undoing this (redo) repeats it exactly. */
       runIds: number[];
+      runTexts: string[];
       style?: LineStyle;
     };
 
@@ -340,4 +337,5 @@ export type FromWorker =
   | { type: 'rects'; reqId: number; rects: (PdfRect | null)[] }
   | { type: 'saved'; reqId: number; data: ArrayBuffer }
   | { type: 'image'; reqId: number; blob: Blob; width: number; height: number }
-  | { type: 'error'; reqId: number; message: string; code?: 'password' };
+  /** code: 'password' = a password is needed; 'undoGone' = the undo step can't be applied any more. */
+  | { type: 'error'; reqId: number; message: string; code?: 'password' | 'undoGone' };

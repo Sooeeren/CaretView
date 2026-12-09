@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
-import { loadPdfium, makeTextDoc, openDoc, saveDoc } from './testkit';
-import { applyLineOp, applySetLineText, emptyObjectTrash, knownCharsOf, listTextRuns } from './pageobjects';
+import { heap, loadPdfium, makeTextDoc, openDoc, saveDoc, scratch } from './testkit';
+import { applyLineOp, applySetLineText, emptyObjectTrash, knownCharsOf, listTextRuns, UNDO_GONE } from './pageobjects';
 import type { EditOp, TextRun } from './protocol';
 
 const SUBSET = new Uint8Array(readFileSync(new URL('./fixtures/subset.pdf', import.meta.url)));
@@ -248,7 +248,7 @@ describe('applySetLineText', () => {
         type: 'setLineText',
         page: 0,
         runIds: [0],
-        expect: 'Hello',
+        expect: ['Hello'],
         text: 'Héllo there',
       });
       expect(inv.type).toBe('restoreLine');
@@ -271,7 +271,7 @@ describe('applySetLineText', () => {
         type: 'setLineText',
         page: 0,
         runIds: [1],
-        expect: 'two',
+        expect: ['two'],
         text: '',
       });
       expect(texts(doc)).toEqual(['one', 'three']);
@@ -294,7 +294,7 @@ describe('applySetLineText', () => {
         type: 'setLineText',
         page: 0,
         runIds: [1, 2],
-        expect: 'Hello',
+        expect: ['Hello', 'World'],
         text: 'Hello brave World',
       });
       const after = runs(doc);
@@ -318,7 +318,7 @@ describe('applySetLineText', () => {
         type: 'setLineText',
         page: 0,
         runIds: [before.id],
-        expect: 'Hello world',
+        expect: ['Hello world'],
         text: 'Hello worlds',
       });
       const [run] = runs(doc);
@@ -346,7 +346,7 @@ describe('applySetLineText', () => {
           type: 'setLineText',
           page: 0,
           runIds: [0],
-          expect: 'Hello',
+          expect: ['Hello'],
           text: 'Hello ☃ 日',
         }),
       ).toThrow(new Error("These characters can't be used in this font: ☃ 日"));
@@ -363,7 +363,7 @@ describe('applySetLineText', () => {
           type: 'setLineText',
           page: 0,
           runIds: [0],
-          expect: 'World',
+          expect: ['World'],
           text: 'x',
         }),
       ).toThrow(new Error(STALE));
@@ -372,7 +372,7 @@ describe('applySetLineText', () => {
           type: 'setLineText',
           page: 0,
           runIds: [0, 7],
-          expect: 'Hello',
+          expect: ['Hello', 'x'],
           text: 'x',
         }),
       ).toThrow(new Error(STALE));
@@ -387,7 +387,7 @@ describe('applySetLineText', () => {
         type: 'setLineText',
         page: 0,
         runIds: [1, 2],
-        expect: 'Hello',
+        expect: ['Hello', 'World'],
         text: 'Hi all',
       };
       const undo = edit(doc, trash, op);
@@ -396,7 +396,7 @@ describe('applySetLineText', () => {
       expect(redo).toMatchObject({
         type: 'setLineText',
         runIds: [1, 2],
-        expect: 'Hello',
+        expect: ['Hello', 'World'],
         text: 'Hi all',
       });
       const undo2 = edit(doc, trash, redo);
@@ -409,7 +409,7 @@ describe('applySetLineText', () => {
         type: 'setLineText',
         page: 0,
         runIds: [0],
-        expect: 'Hello world',
+        expect: ['Hello world'],
         text: 'Bye world',
       });
       const once = runs(doc);
@@ -436,7 +436,7 @@ describe('applySetLineText', () => {
             type: 'setLineText',
             page: 0,
             runIds: [0],
-            expect: 'Hello world',
+            expect: ['Hello world'],
             text: 'Hello worlds',
           },
           trash,
@@ -463,7 +463,7 @@ describe('applySetLineText', () => {
         type: 'setLineText',
         page: 0,
         runIds: [0],
-        expect: 'Hello',
+        expect: ['Hello'],
         text: 'Hello',
         style: { color: [255, 0, 0], fontSize: 30 },
       });
@@ -478,7 +478,7 @@ describe('applySetLineText', () => {
         type: 'setLineText',
         page: 0,
         runIds: [0],
-        expect: 'Hello world',
+        expect: ['Hello world'],
         text: 'Hello worlds',
         style: { color: [0, 0, 200], fontSize: 9 },
       });
@@ -501,7 +501,7 @@ describe('applySetLineText', () => {
         type: 'setLineText',
         page: 0,
         runIds: [0],
-        expect: 'Hello',
+        expect: ['Hello'],
         text: 'Howdy',
         style: { color: [255, 0, 0], fontSize: 30 },
       });
@@ -523,18 +523,109 @@ describe('applySetLineText', () => {
         type: 'setLineText',
         page: 0,
         runIds: [0],
-        expect: 'Hello',
+        expect: ['Hello'],
         text: 'Bye',
       });
       edit(doc, trash, {
         type: 'setLineText',
         page: 0,
         runIds: [0],
-        expect: 'Bye',
+        expect: ['Bye'],
         text: 'Other',
       });
       expect(() => edit(doc, trash, undo)).toThrow(new Error(STALE));
       expect(texts(doc)).toEqual(['Other']);
+    });
+  });
+  /** Every character on the page with its origin, as another reader would lay it out. */
+  function glyphs(doc: number): string[] {
+    const page = m.FPDF_LoadPage(doc, 0);
+    const tp = m.FPDFText_LoadPage(page);
+    try {
+      const out: string[] = [];
+      for (let i = 0; i < m.FPDFText_CountChars(tp); i++) {
+        if (m.FPDFText_IsGenerated(tp, i) === 1) continue;
+        const [x, y] = scratch(m, 16, (p) => (m.FPDFText_GetCharOrigin(tp, i, p, p + 8), [...new Float64Array(heap(m).buffer, p, 2)]));
+        out.push(`${String.fromCodePoint(m.FPDFText_GetUnicode(tp, i))}@${x.toFixed(2)},${y.toFixed(2)}`);
+      }
+      return out;
+    } finally {
+      m.FPDFText_ClosePage(tp);
+      m.FPDF_ClosePage(page);
+    }
+  }
+
+  it('undo puts a kerned line back exactly, glyph positions included', () => {
+    const re = openDoc(m, handPdf('BT /F1 24 Tf 72 700 Td [(He) 80 (llo) -1000 (world)] TJ ET'));
+    const trash: Trash = new Map();
+    try {
+      const before = glyphs(re.doc);
+      const undo = edit(re.doc, trash, { type: 'setLineText', page: 0, runIds: [0], expect: ['Hello world'], text: 'Hello there' });
+      expect(texts(re.doc)).toEqual(['Hello there']);
+      edit(re.doc, trash, undo);
+      expect(glyphs(re.doc)).toEqual(before);
+      expect(reopened(re.doc, glyphs)).toEqual(before);
+    } finally {
+      emptyObjectTrash(m, trash);
+      re.close();
+    }
+  });
+
+  it('an edit in the same font leaves the original object untouched', () => {
+    withSubset((doc, trash) => {
+      const [before] = runs(doc);
+      const undo = edit(doc, trash, { type: 'setLineText', page: 0, runIds: [0], expect: ['Hello world'], text: 'Hello wor' });
+      const [run] = runs(doc);
+      expect(run.text).toBe('Hello wor');
+      expect(run.font.name).toBe(before.font.name);
+      expect(run.fontSize).toBeCloseTo(before.fontSize, 3);
+      expect(run.baseline.x).toBeCloseTo(before.baseline.x, 3);
+      const [kept] = trash.values();
+      expect(kept).toHaveLength(1);
+      edit(doc, trash, undo);
+      expect(runs(doc)).toEqual([before]);
+    });
+  });
+
+  it('checks the text of every run, not just the first', () => {
+    withDoc([line('Hello', 700), line('World', 700, 'Helvetica', 150)], (doc, trash) => {
+      const bytes = saveDoc(m, doc);
+      expect(() => edit(doc, trash, { type: 'setLineText', page: 0, runIds: [0, 1], expect: ['Hello', 'Wrong'], text: 'x' })).toThrow(new Error(STALE));
+      expect(() => edit(doc, trash, { type: 'setLineText', page: 0, runIds: [0, 1], expect: ['Hello'], text: 'x' })).toThrow(new Error(STALE));
+      expect(saveDoc(m, doc)).toEqual(bytes);
+    });
+  });
+
+  it('read-back mismatch with characters no standard font has throws and changes nothing', () => {
+    withSubset((doc, trash) => {
+      const bytes = saveDoc(m, doc);
+      const before = runs(doc);
+      const page = m.FPDF_LoadPage(doc, 0);
+      try {
+        // planFont keeps the font (the bad characters are claimed known); the read-back fails.
+        const op = { type: 'setLineText' as const, page: 0, runIds: [0], expect: ['Hello world'], text: 'Hello 日' };
+        expect(() => applySetLineText(m, doc, page, op, trash, new Set('Hello 日'))).toThrow(new Error("These characters can't be used in this font: 日"));
+      } finally {
+        m.FPDF_ClosePage(page);
+      }
+      expect(runs(doc)).toEqual(before);
+      expect(trash.size).toBe(0);
+      expect(saveDoc(m, doc)).toEqual(bytes);
+    });
+  });
+
+  it('an undo whose kept objects are gone throws a recognisable error and changes nothing', () => {
+    withDoc([line('Hello', 700)], (doc, trash) => {
+      const undo = edit(doc, trash, { type: 'setLineText', page: 0, runIds: [0], expect: ['Hello'], text: 'Bye' });
+      emptyObjectTrash(m, trash);
+      let err: unknown;
+      try {
+        edit(doc, trash, undo);
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toMatchObject({ message: "This edit can't be undone any more", code: UNDO_GONE });
+      expect(texts(doc)).toEqual(['Bye']);
     });
   });
 });

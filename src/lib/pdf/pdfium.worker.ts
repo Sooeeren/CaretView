@@ -33,7 +33,7 @@ import type {
 import { widenRight, type Rotation } from './coords';
 import { createMem, type WasmMem } from './wasmmem';
 import { findAll, type FindOptions } from './text';
-import { applyLineOp, emptyObjectTrash, knownCharsOf, listTextRuns, type ObjectTrash } from './pageobjects';
+import { applyLineOp, emptyObjectTrash, knownCharsOf, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
 
 const FPDF_ANNOT = 0x01;
 const FPDF_LCD_TEXT = 0x02;
@@ -1559,7 +1559,7 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
       fn();
     } catch (e) {
       const code = (e as { code?: string }).code;
-      if (code === 'password') post({ type: 'error', reqId, message: (e as Error).message, code: 'password' });
+      if (code === 'password' || code === UNDO_GONE) post({ type: 'error', reqId, message: (e as Error).message, code });
       else fail(reqId, e);
     }
   };

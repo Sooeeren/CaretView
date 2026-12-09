@@ -138,9 +138,11 @@ export function knownCharsOf(runs: TextRun[]): Record<string, string> {
 
 // ---- editing lines of text -------------------------------------------------------------
 //
-// Objects taken off a page by an edit are owned by the worker until undo puts them back. They
-// live in a "trash" map (id to handles, in ascending original index order) and must be
-// destroyed with emptyObjectTrash before their document closes.
+// An edit never changes an original object: it takes the line's objects off the page and
+// inserts one new object in their place, so undo can put the untouched originals back with
+// their exact glyph positions (TJ kerning, justification). Objects taken off a page are owned
+// by the worker until then. They live in a "trash" map (id to handles, in ascending original
+// index order) and must be destroyed with emptyObjectTrash before their document closes.
 
 type SetLineText = Extract<EditOp, { type: 'setLineText' }>;
 type RestoreLine = Extract<EditOp, { type: 'restoreLine' }>;
@@ -148,8 +150,13 @@ export type ObjectTrash = Map<number, number[]>;
 export type LineOp = SetLineText | RestoreLine;
 
 const STALE = 'The page changed since this text was read. Try again.';
+const FAILED = "Couldn't change the text on this page";
+/** Error code for an undo whose kept objects are gone; the engine maps it to UndoGoneError. */
+export const UNDO_GONE = 'undoGone';
 // Ids only ever grow, so an old undo step can never pick up someone else's objects.
 let nextTrashId = 1;
+
+const unsupported = (chars: string[]) => new Error("These characters can't be used in this font: " + chars.join(' '));
 
 export function emptyObjectTrash(m: WrappedPdfiumModule, trash: ObjectTrash) {
   for (const objs of trash.values()) for (const obj of objs) m.FPDFPageObj_Destroy(obj);
@@ -177,14 +184,13 @@ function setMatrix(m: WrappedPdfiumModule, mem: WasmMem, obj: number, mx: number
   });
 }
 
-const getFill = (m: WrappedPdfiumModule, mem: WasmMem, obj: number): RGBA =>
+/** Fill or stroke colour as RGBA; null if the object has none set. */
+const getColor = (mem: WasmMem, get: (r: number, g: number, b: number, a: number) => boolean): RGBA | null =>
   mem.scratch(16, (p) => {
-    if (!m.FPDFPageObj_GetFillColor(obj, p, p + 4, p + 8, p + 12)) return [0, 0, 0, 255] as RGBA;
+    if (!get(p, p + 4, p + 8, p + 12)) return null;
     const u = mem.u32(p, 4);
     return [u[0], u[1], u[2], u[3]] as RGBA;
   });
-
-const setFill = (m: WrappedPdfiumModule, obj: number, c: RGBA) => m.FPDFPageObj_SetFillColor(obj, c[0], c[1], c[2], c[3]);
 
 const rawSize = (m: WrappedPdfiumModule, mem: WasmMem, obj: number): number =>
   mem.scratch(4, (p) => (m.FPDFTextObj_GetFontSize(obj, p) ? mem.f32(p, 1)[0] : 0));
@@ -199,17 +205,36 @@ function textObjectAt(m: WrappedPdfiumModule, page: number, id: number): number 
   return obj && m.FPDFPageObj_GetType(obj) === OBJ_TEXT ? obj : null;
 }
 
+/**
+ * Put objects back at their indices, ascending. All or nothing: if PDFium refuses one, the
+ * ones already back are taken off again (the caller still owns every handle) and it throws.
+ */
+function insertAll(m: WrappedPdfiumModule, page: number, at: number[], objs: number[]) {
+  for (let k = 0; k < at.length; k++) {
+    if (m.FPDFPage_InsertObjectAtIndex(page, objs[k], at[k])) continue;
+    for (let j = k - 1; j >= 0; j--) m.FPDFPage_RemoveObject(page, objs[j]);
+    throw new Error(FAILED);
+  }
+}
+
 /** Take objects off the page (highest index first, so lower indices stay valid) into the trash. */
 function trashObjects(m: WrappedPdfiumModule, page: number, ids: number[], trash: ObjectTrash): { id: number; at: number[] } {
-  if (!ids.length) return { id: -1, at: [] };
   const at = [...ids].sort((a, b) => a - b);
   const objs = at.map((i) => m.FPDFPage_GetObject(page, i));
   for (let k = at.length - 1; k >= 0; k--) {
-    if (!m.FPDFPage_RemoveObject(page, objs[k])) throw new Error("Couldn't change the text on this page");
+    if (m.FPDFPage_RemoveObject(page, objs[k])) continue;
+    insertAll(m, page, at.slice(k + 1), objs.slice(k + 1));
+    throw new Error(FAILED);
   }
   const id = nextTrashId++;
   trash.set(id, objs);
   return { id, at };
+}
+
+/** Put a trash entry back on the page and forget it (used to roll back a refused edit). */
+function untrash(m: WrappedPdfiumModule, page: number, t: { id: number; at: number[] }, trash: ObjectTrash) {
+  insertAll(m, page, t.at, trash.get(t.id)!);
+  trash.delete(t.id);
 }
 
 /**
@@ -228,120 +253,106 @@ export function applySetLineText(
   const mem = createMem(m);
 
   // Every check runs before the page is touched, so a refused edit changes nothing.
-  if (!op.runIds.length || new Set(op.runIds).size !== op.runIds.length) throw new Error(STALE);
-  const objs = op.runIds.map((id) => textObjectAt(m, page, id));
-  const first = objs[0];
-  if (objs.some((o) => o === null) || first === null || readText(m, page, first) !== op.expect) throw new Error(STALE);
+  const ids = op.runIds;
+  if (!ids.length || new Set(ids).size !== ids.length || op.expect.length !== ids.length) throw new Error(STALE);
+  const objs = ids.map((id) => textObjectAt(m, page, id));
+  const texts = objectTexts(m, page);
+  if (objs.some((o, k) => o === null || (texts.get(o) ?? '') !== op.expect[k])) throw new Error(STALE);
+  const first = objs[0]!;
 
-  const font = readFont(m, m.FPDFTextObj_GetFont(first));
+  const fontPtr = m.FPDFTextObj_GetFont(first);
+  const font = readFont(m, fontPtr);
   const knownChars = known ?? new Set(knownCharsOf(listTextRuns(m, page))[font.name] ?? '');
   const plan = planFont(font, op.text, knownChars);
-  if (plan.kind === 'unsupported') throw new Error("These characters can't be used in this font: " + plan.chars.join(' '));
+  if (plan.kind === 'unsupported') throw unsupported(plan.chars);
 
-  const firstId = op.runIds[0];
   const matrix = getMatrix(m, mem, first);
-  const color = getFill(m, mem, first);
-  const pageSize = rawSize(m, mem, first) * Math.hypot(matrix[2], matrix[3]);
+  const fill = getColor(mem, (r, g, b, a) => m.FPDFPageObj_GetFillColor(first, r, g, b, a));
+  const stroke = getColor(mem, (r, g, b, a) => m.FPDFPageObj_GetStrokeColor(first, r, g, b, a));
+  const mode = m.FPDFTextObj_GetTextRenderMode(first);
+  const raw = rawSize(m, mem, first) || 1;
+  const scale = Math.hypot(matrix[2], matrix[3]) || 1;
   const style = op.style;
-  const target = style?.fontSize && style.fontSize > 0 ? style.fontSize : pageSize;
-  const newColor: RGBA = style?.color ? [...style.color, color[3]] : color;
-  const base = {
-    type: 'restoreLine' as const,
-    page: op.page,
-    text: op.expect,
-    runIds: op.runIds,
-    ...(style ? { style } : {}),
-  };
+  // Size on the page, and the factor the edit changes it by.
+  const target = style?.fontSize && style.fontSize > 0 ? style.fontSize : raw * scale;
+  const k = target / (raw * scale);
+  const color: RGBA | null = style?.color ? [...style.color, fill?.[3] ?? 255] : fill;
 
-  const finish = (inverse: EditOp) => {
-    m.FPDFPage_GenerateContent(page);
-    return { inverse };
-  };
-
+  const base = { type: 'restoreLine' as const, page: op.page, runTexts: op.expect, runIds: ids, ...(style ? { style } : {}) };
+  const t = trashObjects(m, page, ids, trash);
   if (op.text === '') {
-    const t = trashObjects(m, page, op.runIds, trash);
-    return finish({ ...base, remove: -1, trash: t.id, at: t.at, expect: '' });
+    m.FPDFPage_GenerateContent(page);
+    return { inverse: { ...base, remove: -1, trash: t.id, at: t.at, expect: '' } };
   }
+
+  const at = shifted(ids[0], ids);
+  /** A new object in `fontHandle` with the first run's look, inserted where it was; null if refused. */
+  const place = (fontHandle: number, size: number, mx: number[]): number | null => {
+    const obj = m.FPDFPageObj_CreateTextObj(doc, fontHandle, size);
+    if (!obj) return null;
+    setText(m, mem, obj, op.text);
+    setMatrix(m, mem, obj, mx);
+    if (color) m.FPDFPageObj_SetFillColor(obj, ...color);
+    if (stroke) m.FPDFPageObj_SetStrokeColor(obj, ...stroke);
+    if (mode > 0) m.FPDFTextObj_SetTextRenderMode(obj, mode);
+    if (m.FPDFPage_InsertObjectAtIndex(page, obj, at)) return obj;
+    m.FPDFPageObj_Destroy(obj);
+    return null;
+  };
 
   let fallback: StandardFont | null = plan.kind === 'standard' ? plan.font : null;
+  let obj: number | null = null;
   if (plan.kind === 'keep') {
-    setText(m, mem, first, op.text);
+    // Same font, same matrix; only the font size carries a size change.
+    obj = place(fontPtr, raw * k, matrix);
     // SetText succeeds even when the font lacks a glyph; only reading the text back shows it.
-    if (readText(m, page, first) === op.text) {
-      // Scale about the object's own origin (its baseline start), so the line stays put.
-      const k = target / (pageSize || target);
-      if (k !== 1) setMatrix(m, mem, first, [matrix[0] * k, matrix[1] * k, matrix[2] * k, matrix[3] * k, matrix[4], matrix[5]]);
-      if (style?.color) setFill(m, first, newColor);
-      const others = op.runIds.slice(1);
-      const t = trashObjects(m, page, others, trash);
-      return finish({
-        ...base,
-        remove: -1,
-        trash: t.id,
-        at: t.at,
-        expect: op.text,
-        kept: { at: shifted(firstId, others), matrix, color },
-      });
+    if (obj !== null && readText(m, page, obj) !== op.text) {
+      m.FPDFPage_RemoveObject(page, obj);
+      m.FPDFPageObj_Destroy(obj);
+      obj = null;
+      const bad = outsideWinAnsi(op.text);
+      if (bad.length) {
+        untrash(m, page, t, trash);
+        throw unsupported(bad);
+      }
+      fallback = standardFontFor(font);
+    } else if (obj === null) {
+      untrash(m, page, t, trash);
+      throw new Error(FAILED);
     }
-    setText(m, mem, first, op.expect);
-    const bad = outsideWinAnsi(op.text);
-    if (bad.length) throw new Error("These characters can't be used in this font: " + bad.join(' '));
-    fallback = standardFontFor(font);
   }
 
-  // Replace: a new object in a standard font, placed and coloured like the first run.
-  const std = m.FPDFText_LoadStandardFont(doc, fallback!);
-  const obj = std ? m.FPDFPageObj_CreateTextObj(doc, std, target) : 0;
-  if (std) m.FPDFFont_Close(std);
-  if (!obj) throw new Error("Couldn't change the text on this page");
-  setText(m, mem, obj, op.text);
-  // Keep rotation and any horizontal stretch, but move the size into the font size so the
-  // object's matrix has a unit-length y axis.
-  const u = Math.hypot(matrix[2], matrix[3]) || 1;
-  setMatrix(m, mem, obj, [matrix[0] / u, matrix[1] / u, matrix[2] / u, matrix[3] / u, matrix[4], matrix[5]]);
-  setFill(m, obj, newColor);
-  const mode = m.FPDFTextObj_GetTextRenderMode(first);
-  if (mode > 0) m.FPDFTextObj_SetTextRenderMode(obj, mode);
-
-  const t = trashObjects(m, page, op.runIds, trash);
-  const at = shifted(firstId, op.runIds);
-  if (!m.FPDFPage_InsertObjectAtIndex(page, obj, at)) {
-    m.FPDFPageObj_Destroy(obj);
-    restoreObjects(m, page, t.at, trash.get(t.id)!);
-    trash.delete(t.id);
-    throw new Error("Couldn't change the text on this page");
+  if (obj === null) {
+    // A standard font instead: keep rotation and any horizontal stretch, but move the size
+    // into the font size so the matrix has a unit-length y axis.
+    const std = m.FPDFText_LoadStandardFont(doc, fallback!);
+    obj = std ? place(std, target, [matrix[0] / scale, matrix[1] / scale, matrix[2] / scale, matrix[3] / scale, matrix[4], matrix[5]]) : null;
+    if (std) m.FPDFFont_Close(std);
+    if (obj === null) {
+      untrash(m, page, t, trash);
+      throw new Error(FAILED);
+    }
   }
-  return finish({
-    ...base,
-    remove: at,
-    trash: t.id,
-    at: t.at,
-    expect: readText(m, page, obj),
-  });
+
+  m.FPDFPage_GenerateContent(page);
+  return { inverse: { ...base, remove: at, trash: t.id, at: t.at, expect: readText(m, page, obj) } };
 }
 
-function restoreObjects(m: WrappedPdfiumModule, page: number, at: number[], objs: number[]) {
-  at.forEach((i, k) => m.FPDFPage_InsertObjectAtIndex(page, objs[k], i));
-}
-
-/** Undo a setLineText: puts the original objects back exactly where they were. */
+/** Undo a setLineText: deletes the edited line and puts the untouched originals back where they were. */
 export function applyRestoreLine(m: WrappedPdfiumModule, page: number, op: RestoreLine, trash: ObjectTrash): { inverse: EditOp } {
-  const mem = createMem(m);
-  const edited = op.kept ? op.kept.at : op.remove;
-  const obj = edited >= 0 ? textObjectAt(m, page, edited) : null;
-  if (edited >= 0 && (obj === null || readText(m, page, obj) !== op.expect)) throw new Error(STALE);
-  const objs = op.trash >= 0 ? trash.get(op.trash) : [];
-  if (!objs || objs.length !== op.at.length) throw new Error("This edit can't be undone any more");
+  const objs = trash.get(op.trash);
+  if (!objs || objs.length !== op.at.length) throw Object.assign(new Error("This edit can't be undone any more"), { code: UNDO_GONE });
+  const obj = op.remove >= 0 ? textObjectAt(m, page, op.remove) : null;
+  if (op.remove >= 0 && (obj === null || readText(m, page, obj) !== op.expect)) throw new Error(STALE);
 
-  if (op.kept && obj) {
-    setText(m, mem, obj, op.text);
-    setMatrix(m, mem, obj, op.kept.matrix);
-    setFill(m, obj, op.kept.color);
-  } else if (obj) {
-    m.FPDFPage_RemoveObject(page, obj);
-    m.FPDFPageObj_Destroy(obj);
+  if (obj !== null && !m.FPDFPage_RemoveObject(page, obj)) throw new Error(FAILED);
+  try {
+    insertAll(m, page, op.at, objs);
+  } catch (e) {
+    if (obj !== null) m.FPDFPage_InsertObjectAtIndex(page, obj, op.remove);
+    throw e;
   }
-  restoreObjects(m, page, op.at, objs);
+  if (obj !== null) m.FPDFPageObj_Destroy(obj);
   trash.delete(op.trash);
   m.FPDFPage_GenerateContent(page);
   return {
@@ -349,7 +360,7 @@ export function applyRestoreLine(m: WrappedPdfiumModule, page: number, op: Resto
       type: 'setLineText',
       page: op.page,
       runIds: op.runIds,
-      expect: op.text,
+      expect: op.runTexts,
       text: op.expect,
       ...(op.style ? { style: op.style } : {}),
     },

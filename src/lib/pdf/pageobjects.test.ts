@@ -4,6 +4,7 @@ import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
 import { heap, loadPdfium, makeObjectDoc, makeTextDoc, openDoc, saveDoc, scratch } from './testkit';
 import { applyLineOp, applyObjectOp, applySetLineText, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectOp } from './pageobjects';
 import type { EditOp, PageObjectInfo, PdfRect, TextRun } from './protocol';
+import { History } from '../edit/history';
 
 const SUBSET = new Uint8Array(readFileSync(new URL('./fixtures/subset.pdf', import.meta.url)));
 
@@ -515,6 +516,41 @@ describe('applySetLineText', () => {
       edit(doc, trash, redo);
       expect(runs(doc)).toEqual(styled);
     });
+  });
+
+  // The style panel merges quick changes to one line into one undo step. Each change replaces
+  // the line's objects, so the merged step holds ops on different ids: undo must still walk
+  // back to the original, and redo (which runs freshly built ops) to the final look.
+  it('restyles merged into one history step undo and redo exactly', async () => {
+    const doc = makeTextDoc(m, [
+      { text: 'Hello', x: 72, y: 700, font: 'Helvetica', size: 12 },
+      { text: 'world', x: 110, y: 700, font: 'Helvetica', size: 12 },
+      { text: 'Next', x: 72, y: 600, font: 'Helvetica', size: 12 },
+    ]);
+    const trash: Trash = new Map();
+    try {
+      const before = runs(doc);
+      const history = new History<EditOp>(async (op) => edit(doc, trash, op), { now: () => 0 });
+      await history.do('Change text style', { type: 'setLineText', page: 0, runIds: [0, 1], expect: ['Hello', 'world'], text: 'Hello world', style: { color: [255, 0, 0] } }, 'k');
+      // The line is now one object where its first run was; 'Next' moved up to index 1.
+      expect(texts(doc)).toEqual(['Hello world', 'Next']);
+      await history.do('Change text style', { type: 'setLineText', page: 0, runIds: [0], expect: ['Hello world'], text: 'Hello world', style: { fontSize: 30 } }, 'k');
+      const after = runs(doc);
+      expect(after[0].color).toEqual([255, 0, 0]);
+      expect(after[0].fontSize).toBeCloseTo(30);
+      expect(history.state.canUndo).toBe(true);
+
+      for (let i = 0; i < 2; i++) {
+        await history.undo();
+        expect(runs(doc)).toEqual(before);
+        expect(history.state.canUndo).toBe(false);
+        await history.redo();
+        expect(runs(doc)).toEqual(after);
+      }
+    } finally {
+      emptyObjectTrash(m, trash);
+      m.FPDF_CloseDocument(doc);
+    }
   });
 
   it('a stale undo throws and changes nothing', () => {

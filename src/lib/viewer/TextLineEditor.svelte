@@ -25,6 +25,7 @@
   import { pageRectToView, pageToView, type PageGeometry } from '$lib/pdf/coords';
   import type { RGB } from '$lib/pdf/protocol';
   import { planFont } from '$lib/edit/fontplan';
+  import { editedIndex } from '$lib/edit/linestyle';
   import { sampleBackground } from '$lib/edit/pagebg';
   import type { TextLine } from '$lib/edit/textlines';
 
@@ -250,10 +251,7 @@
     const painted = doc.painted.get(page) ?? 0;
     // doc.edit reports a refusal itself and resolves false.
     const ok = await doc.edit('Edit text', op(text));
-    // The worker takes the line's objects out and inserts the new one where the first run
-    // was, so its index is runIds[0] less the removed objects that sat before it.
-    const first = line.runIds[0];
-    saved = { ok, index: ok && text ? first - line.runIds.filter((id) => id < first).length : null };
+    saved = { ok, index: ok && text ? editedIndex(line.runIds) : null };
     // Refused, or the editor is already gone: nothing to wait for on screen.
     if (!ok || closed) return done();
     paintedAt = painted;

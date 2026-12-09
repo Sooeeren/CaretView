@@ -1,8 +1,11 @@
 <script lang="ts" module>
+  import { StyleChain } from '$lib/edit/linestyle';
   // "No editable text" is said once per page per document, not on every visit.
   const told = new WeakMap<object, Set<number>>();
   // The locked-document message is said once per document per time the tool is picked up.
   const toldLocked = new WeakSet<object>();
+  // One style chain per document: which restyle continues which, for undo merging.
+  const chains = new WeakMap<object, StyleChain>();
 </script>
 
 <script lang="ts">
@@ -24,6 +27,10 @@
   import { tools } from '$lib/tools.svelte';
   import type { OverlayActions } from './PageOverlay.svelte';
   import TextLineEditor, { type Saved } from './TextLineEditor.svelte';
+  import type { LineActions } from '$lib/doc.svelte';
+  import type { LineStyle } from '$lib/pdf/protocol';
+  import { planFont } from '$lib/edit/fontplan';
+  import { editedIndex } from '$lib/edit/linestyle';
 
   let {
     doc,
@@ -221,15 +228,33 @@
     settling = true;
     queuedPick = undefined;
     queuedOpen = null;
-    const { ok, index } = await done;
-    // An applied edit dropped the page's lines and objects; wait for them to be read again.
-    if (ok) await Promise.all([doc.ensureTextLines(page), doc.ensurePageObjects(page)]);
-    settling = false;
+    let saved: Saved = { ok: false, index: null };
+    try {
+      saved = await done;
+      // An applied edit dropped the page's lines and objects; wait for them to be read again.
+      if (saved.ok) await Promise.all([doc.ensureTextLines(page), doc.ensurePageObjects(page)]);
+    } finally {
+      settling = false;
+    }
+    settled(saved);
+  }
+
+  /**
+   * A line edit (text or style) has settled: reselect the edited line on the fresh lines, or
+   * whatever was clicked meanwhile, open the editor if keys were typed meanwhile, then run a
+   * style change that waited.
+   */
+  function settled({ ok, index }: Saved) {
     // Casts: TypeScript keeps the narrowing from before the awaits; picks and keys change these meanwhile.
     const pickAt = queuedPick as Point | undefined;
     const openWith = queuedOpen as string | null;
     queuedPick = undefined;
     queuedOpen = null;
+    reselect(ok, index, pickAt, openWith);
+    flushStyle();
+  }
+
+  function reselect(ok: boolean, index: number | null, pickAt: Point | undefined, openWith: string | null) {
     if (gone || !active) return;
     // A selection made meanwhile on another page wins.
     if ((doc.selectedLine && doc.selectedLine.page !== page) || (doc.selectedObject && doc.selectedObject.page !== page)) return;
@@ -263,6 +288,102 @@
     if (o) selectObject(o);
     return o;
   }
+
+  // ---- style changes and opens asked for from outside (tool panel, menus) -------------------
+
+  /** A style asked for while an edit settled: merged, then applied to the reselected line. */
+  let pendingStyle: LineStyle | null = null;
+  let pendingDone: (() => void)[] = [];
+
+  function restyle(style: LineStyle): Promise<void> {
+    return new Promise((resolve) => {
+      if (settling) {
+        // The lines on hand are stale; the latest of each setting wins once they're fresh.
+        pendingStyle = { ...pendingStyle, ...style };
+        pendingDone.push(resolve);
+        return;
+      }
+      const l = selected;
+      if (!l || editing) return resolve();
+      if (doc.signatures && !doc.contentEditWarned) {
+        void confirmed().then((ok) => (ok && !gone && active ? commitStyle(l, style).then(resolve) : resolve()));
+        return;
+      }
+      void commitStyle(l, style).then(resolve);
+    });
+  }
+
+  /** Run the style change that waited for the last edit to settle, on the line selected now. */
+  function flushStyle() {
+    const style = pendingStyle;
+    const done = pendingDone;
+    pendingStyle = null;
+    pendingDone = [];
+    if (!style) return;
+    const finish = () => done.forEach((f) => f());
+    const l = selected;
+    if (gone || !active || editing || !l) return finish();
+    void commitStyle(l, style).then(finish);
+  }
+
+  /**
+   * Restyle a line: the same text with a new colour or size, as one setLineText. Quick
+   * changes to one line share a merge key, so they undo as one step.
+   */
+  async function commitStyle(l: TextLine, style: LineStyle) {
+    if (settling) {
+      // A signed-document prompt was answered while another edit started.
+      pendingStyle = { ...pendingStyle, ...style };
+      return new Promise<void>((res) => pendingDone.push(res));
+    }
+    const cache = doc.textLines.get(page);
+    // Never send runIds read before the page last changed.
+    if (!cache?.lines.includes(l)) return;
+    // The text sent back has the spaces inferred between runs; a subset font may lack them.
+    const plan = planFont(l.font, l.text, cache.knownChars.get(l.font.name) ?? new Set());
+    if (plan.kind === 'unsupported') return flash?.(`Can't restyle this line: ${plan.chars.join(' ')}`);
+    if (plan.kind === 'standard') flash?.(`Uses ${plan.font} for this line`);
+    let chain = chains.get(doc);
+    if (!chain) chains.set(doc, (chain = new StyleChain()));
+    const key = chain.keyFor(page, l.runIds);
+    settling = true;
+    queuedPick = undefined;
+    queuedOpen = null;
+    let saved: Saved = { ok: false, index: null };
+    try {
+      const ok = await doc.edit(
+        'Change text style',
+        { type: 'setLineText', page, runIds: [...l.runIds], expect: [...l.runTexts], text: l.text, style: { ...style } },
+        key,
+      );
+      saved = { ok, index: ok ? editedIndex(l.runIds) : null };
+      chain.landed(page, saved.index);
+      if (ok) await Promise.all([doc.ensureTextLines(page), doc.ensurePageObjects(page)]);
+    } finally {
+      settling = false;
+    }
+    settled(saved);
+  }
+
+  /** "Edit This Text": select the line and open the editor on it. */
+  function openLine(runIds: number[]) {
+    if (!active) return;
+    // The right-click that offered this already queued its spot; open there once fresh.
+    if (settling) return void (queuedOpen = '');
+    const l = lines.find((x) => x.runIds[0] === runIds[0]);
+    if (!l) return;
+    select(l);
+    open(l, l.text);
+  }
+
+  const actions: LineActions = { restyle, open: openLine };
+  $effect(() => {
+    if (!active) return;
+    const d = doc;
+    const p = page;
+    untrack(() => d.lineActions.set(p, actions));
+    return () => untrack(() => d.lineActions.get(p) === actions && d.lineActions.delete(p));
+  });
 
   /** A finger that went down: selects on release if it stayed put, else it scrolled. */
   let touch: { id: number; x: number; y: number } | null = null;
@@ -428,14 +549,24 @@
     settlingObjects = true;
     queuedPick = undefined;
     queuedOpen = null;
-    const ok = await doc.edit(label, op);
-    if (ok) await Promise.all([doc.ensureTextLines(page), doc.ensurePageObjects(page)]);
-    settling = false;
-    settlingObjects = false;
-    drag = null;
+    let ok = false;
+    try {
+      ok = await doc.edit(label, op);
+      if (ok) await Promise.all([doc.ensureTextLines(page), doc.ensurePageObjects(page)]);
+    } finally {
+      settling = false;
+      settlingObjects = false;
+      drag = null;
+    }
     const pickAt = queuedPick as Point | undefined;
     queuedPick = undefined;
     queuedOpen = null;
+    afterObjects(ok, keep, pickAt);
+    // A style change asked for meanwhile only applies if a line ended up selected.
+    flushStyle();
+  }
+
+  function afterObjects(ok: boolean, keep: PageObjectInfo | null, pickAt: Point | undefined) {
     if (gone || !active) return;
     // A selection made meanwhile on another page wins.
     if ((doc.selectedLine && doc.selectedLine.page !== page) || (doc.selectedObject && doc.selectedObject.page !== page)) return;

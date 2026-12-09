@@ -7,10 +7,20 @@
   import { tools, swatchesFor, rgbCss, hexToRgb, rgbToHex } from '$lib/tools.svelte';
   import { signatures } from '$lib/edit/library.svelte';
   import { STAMPS } from '$lib/edit/images';
-  import type { FontFamily } from '$lib/pdf/protocol';
+  import type { FontFamily, LineStyle, RGB } from '$lib/pdf/protocol';
+  import type { DocState } from '$lib/doc.svelte';
+  import { planFont } from '$lib/edit/fontplan';
+  import type { TextLine } from '$lib/edit/textlines';
+  import { roundSize, sizeInput, stepSize, SIZE_MAX, SIZE_MIN } from '$lib/edit/linestyle';
   import Icon from './Icon.svelte';
 
-  let { category, contentLocked = false, onnewsignature, oncollapse }: { category: string; contentLocked?: boolean; onnewsignature: () => void; oncollapse: () => void } = $props();
+  let {
+    category,
+    doc,
+    contentLocked = false,
+    onnewsignature,
+    oncollapse,
+  }: { category: string; doc?: DocState; contentLocked?: boolean; onnewsignature: () => void; oncollapse: () => void } = $props();
 
   const cat = $derived(CATEGORIES.find((c) => c.id === category)!);
   // Tools that haven't shipped stay out of sight; the plan lives in PLAN.md, not the UI.
@@ -49,10 +59,65 @@
     datestamp: "Click to stamp today's date.",
     note: 'Click to add a sticky note.',
     callout: 'Press at what to point at, then drag to where the text goes.',
+    edit_text: 'Click a line of text to restyle it, then type or double-click to change its words. Click an image or drawing to move it.',
   };
   const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48];
   const font = $derived(tools.opt('font'));
   const setFont = (patch: Partial<typeof font>) => tools.setOpt('font', { ...font, ...patch });
+
+  // ---- Edit Text: style of the selected line ------------------------------------------------
+  // Changes go through the page's content layer (doc.lineActions), which holds them while an
+  // edit on that page settles and reselects the line afterwards.
+  const sel = $derived(v === 'edit_text' ? (doc?.selectedLine ?? null) : null);
+  const freshLine = $derived(sel ? (doc?.textLines.get(sel.page)?.lines.find((l) => l.runIds[0] === sel.runIds[0]) ?? null) : null);
+  // Each change drops the page's lines and the selection until they're read again. While a
+  // change is in flight the controls stay put on the line as last seen, so quick clicks
+  // land (the content layer applies them to the line once it's reselected).
+  let busy = $state(0);
+  let held = $state.raw<{ page: number; line: TextLine } | null>(null);
+  const shown = $derived(freshLine && sel ? { page: sel.page, line: freshLine } : busy ? held : null);
+  const line = $derived(shown?.line ?? null);
+  const lineCache = $derived(shown ? doc?.textLines.get(shown.page) : undefined);
+  const lineActs = $derived(shown ? doc?.lineActions.get(shown.page) : undefined);
+  // A restyle sends the line's text back; if its font can't draw that (spaces between runs in a
+  // subset font), say so here rather than surprise anyone on click.
+  // (None while the lines are being read again: without the page's known characters it would guess.)
+  const linePlan = $derived(line && lineCache ? planFont(line.font, line.text, lineCache.knownChars.get(line.font.name) ?? new Set()) : null);
+  const styleOff = $derived(contentLocked || !lineActs || linePlan?.kind === 'unsupported');
+  // What was last asked for, shown until it has landed: quick clicks step on from there, not
+  // from the size the page still has while the previous change is on its way.
+  // Raw: compared by identity when the change lands.
+  let wantSize = $state.raw<number | null>(null);
+  let wantColor = $state.raw<RGB | null>(null);
+  const shownSize = $derived(wantSize ?? (line ? roundSize(line.fontSize) : 0));
+  const shownColor = $derived(wantColor ?? line?.color ?? null);
+
+  function restyle(style: LineStyle) {
+    const acts = lineActs;
+    if (!acts || styleOff) return;
+    const size = style.fontSize ?? null;
+    const color = style.color ?? null;
+    if (size !== null) wantSize = size;
+    if (color) wantColor = color;
+    held = shown;
+    busy++;
+    void acts.restyle(style).then(() => {
+      busy--;
+      if (size !== null && wantSize === size) wantSize = null;
+      if (color && wantColor === color) wantColor = null;
+    });
+  }
+
+  function step(dir: 1 | -1) {
+    const next = stepSize(shownSize, dir);
+    if (next !== null) restyle({ fontSize: next });
+  }
+
+  function typedSize(input: HTMLInputElement) {
+    const next = sizeInput(input.value, shownSize);
+    if (next === null) input.value = String(shownSize);
+    else restyle({ fontSize: next });
+  }
 </script>
 
 <aside class="panel" aria-label="{cat.label} options">
@@ -72,6 +137,44 @@
       </button>
     {/each}
   </div>
+
+  {#if line}
+    <section aria-label="Selected text">
+      <h3>Colour</h3>
+      <div class="swatches">
+        {#each swatchesFor(v) as s (s.name)}
+          <button class="swatch" class:on={!!shownColor && same(shownColor, s.rgb)} title={s.name} aria-label={s.name} disabled={styleOff} style:background={rgbCss(s.rgb)} onclick={() => restyle({ color: s.rgb })}></button>
+        {/each}
+        <label class="swatch custom" class:off={styleOff} title="Custom colour">
+          <input type="color" disabled={styleOff} value={rgbToHex(shownColor ?? [0, 0, 0])} onchange={(e) => restyle({ color: hexToRgb(e.currentTarget.value) })} />
+        </label>
+      </div>
+      <h3 id="line-size">Size</h3>
+      <div class="stepper" role="group" aria-labelledby="line-size">
+        <button class="toggle" title="Smaller" aria-label="Smaller" disabled={styleOff || shownSize <= SIZE_MIN} onclick={() => step(-1)}>−</button>
+        <label class="size">
+          <input
+            type="number"
+            min={SIZE_MIN}
+            max={SIZE_MAX}
+            step="0.5"
+            aria-label="Font size in points"
+            disabled={styleOff}
+            value={shownSize}
+            onchange={(e) => typedSize(e.currentTarget)}
+            onkeydown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          />
+          <span>pt</span>
+        </label>
+        <button class="toggle" title="Larger" aria-label="Larger" disabled={styleOff || shownSize >= SIZE_MAX} onclick={() => step(1)}>+</button>
+      </div>
+      {#if linePlan?.kind === 'unsupported'}
+        <p class="note">This line's font can't be restyled here</p>
+      {:else if linePlan?.kind === 'standard'}
+        <p class="note">Uses {linePlan.font} for this line</p>
+      {/if}
+    </section>
+  {/if}
 
   {#if v === 'pen'}
     <section>
@@ -329,6 +432,59 @@
     position: absolute;
     inset: 0;
     opacity: 0;
+  }
+  .swatch:disabled,
+  .custom.off {
+    opacity: 0.4;
+  }
+  .stepper {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .stepper .toggle {
+    font-size: 15px;
+  }
+  .toggle:disabled {
+    opacity: 0.4;
+  }
+  .size {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 28px;
+    padding: 0 6px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .size input {
+    flex: 1;
+    min-width: 0;
+    width: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-family: var(--font-mono);
+    color: var(--fg);
+    text-align: right;
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+  .size input::-webkit-inner-spin-button,
+  .size input::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  .note {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.4;
   }
   .presets {
     display: grid;

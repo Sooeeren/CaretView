@@ -44,6 +44,7 @@
   import type { DocState } from '$lib/doc.svelte';
   import { CancelledError, PasswordError } from '$lib/pdf/engine';
   import type { AnnotInfo, AnnotSpec, EditOp, LinkInfo, PageSize, PdfRect, RGB } from '$lib/pdf/protocol';
+  import type { TextLine } from '$lib/edit/textlines';
   import { lineRects, quadsFromRects } from '$lib/pdf/text';
   import {
     isTauri,
@@ -1145,6 +1146,7 @@
         { id: 'delete_annot', label: 'Delete Annotation', kbd: 'Del', disabled: !doc.selectedAnnot && !doc.selectedGroup },
         { id: 'insert_image', label: 'Insert Image…', disabled: !hasDoc },
         { id: 'new_signature', label: 'New Signature…' },
+        { id: 'tool_edit_text', label: 'Edit Text', kbd: 'X', disabled: !hasDoc },
         { sep: true },
         {
           label: 'Find',
@@ -1337,10 +1339,15 @@
     doc.selection = null;
   }
 
-  function pageMenu(e: MouseEvent, hit: { page: number; annot?: AnnotInfo; link?: LinkInfo }) {
-    const { annot, link } = hit;
+  function pageMenu(e: MouseEvent, hit: { page: number; annot?: AnnotInfo; link?: LinkInfo; line?: TextLine }) {
+    const { annot, link, line } = hit;
     const hasText = !!doc.selection && doc.selectedText().trim().length > 0;
     const items: CtxItem[] = [];
+    if (line) {
+      // Only the Edit Text tool's layer reports a line, so its page has the open action.
+      const runIds = [...line.runIds];
+      items.push({ label: 'Edit This Text', icon: 'editText', run: () => doc.lineActions.get(hit.page)?.open(runIds) }, { sep: true });
+    }
     if (hasText) {
       items.push(
         { label: 'Copy', icon: 'copy', kbd: 'Ctrl+C', run: () => actions.copy(doc.selectedText()) },
@@ -1606,7 +1613,7 @@
 
   <div class="workspace">
     <ToolRail handOverride={spaceHand} joined={toolPanelOpen && hasToolOptions} ontogglepanel={toggleToolPanel} />
-    {#if toolPanelOpen && hasToolOptions}<ToolPanel category={tools.category} contentLocked={!!active && !active.doc.canEditContent} onnewsignature={newSignature} oncollapse={toggleToolPanel} />{/if}
+    {#if toolPanelOpen && hasToolOptions}<ToolPanel category={tools.category} doc={active?.doc} contentLocked={!!active && !active.doc.canEditContent} onnewsignature={newSignature} oncollapse={toggleToolPanel} />{/if}
 
     <main class="stage">
       {#if active}

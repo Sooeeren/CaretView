@@ -3,7 +3,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { CancelledError, type PdfEngine } from './pdf/engine';
-import type { AnnotInfo, EditOp, FieldInfo, PdfRect, PageData, PageObjectInfo, PageSize, SearchMatch } from './pdf/protocol';
+import type { AnnotInfo, EditOp, FieldInfo, LineStyle, PdfRect, PageData, PageObjectInfo, PageSize, SearchMatch } from './pdf/protocol';
 import type { FindOptions } from './pdf/text';
 import { rectsFromQuads, textBetween, type TextLayer } from './pdf/text';
 import { boundsOf } from './edit/geometry';
@@ -14,6 +14,13 @@ export interface Selection {
   /** Caret positions; start <= end. */
   start: number;
   end: number;
+}
+
+export interface LineActions {
+  /** Restyle the selected line; resolves once that change (or a later one merged into it) settled. */
+  restyle(style: LineStyle): Promise<void>;
+  /** Select this line and open the inline editor on it. */
+  open(runIds: number[]): void;
 }
 
 export class DocState {
@@ -58,6 +65,12 @@ export class DocState {
   editText = $state<{ page: number; id: string } | null>(null);
   /** Per page: start dragging the selected annotation(s); registered by the edit layer. */
   readonly moveStarters = new Map<number, (e: PointerEvent) => void>();
+  /**
+   * Per page: act on the Edit Text tool's selected line; registered by the content layer while
+   * the tool is active there. It owns the settling gate, the signed-document prompt and the
+   * reselect after an edit, so the style panel and menus go through it rather than doc.edit.
+   */
+  readonly lineActions = new SvelteMap<number, LineActions>();
   /** Bumped when a new document opens (not when pages are reorganized). */
   docGen = $state(0);
   /** Ask the annotation popover to focus its note field when it next opens. */

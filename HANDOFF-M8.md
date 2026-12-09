@@ -21,7 +21,8 @@ Edit menu / right-click "Edit This Text" / palette. Task 12: QA table in
 ## Still open
 1. By hand: a real signed PDF; saved files in Edge and Acrobat; LaTeX and LibreOffice exports
    (neither is installed on the dev machine).
-2. Merge `m8-content-editing` into `main` (your call; it is a fast-forward).
+2. Merged into `main` and released as v0.1.0 on 9 Dec (Windows .msi and setup .exe, built by `.github/workflows/release.yml`
+   on a pushed `v*` tag). Edit Text shows a one-time "experimental" notice before first use.
 
 Settled 9 Dec: AGENTS.md now states the page-content exception to the annotations rule, and that the
 Co-Authored-By trailer goes on every commit even when an agent's settings say otherwise. The evening

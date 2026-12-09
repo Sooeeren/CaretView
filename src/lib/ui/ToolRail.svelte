@@ -10,7 +10,8 @@
   let { handOverride = false, joined = true, ontogglepanel }: { handOverride?: boolean; joined?: boolean; ontogglepanel: () => void } = $props();
 
   // Categories with nothing shipped yet are left out; they appear once a tool ships.
-  const groups = [['select', 'hand'], ['markup', 'draw', 'text'], ['image', 'sign', 'shapes', 'measure']].map((g) =>
+  // Edit Text comes last, apart: it changes the page itself, where the rest add marks on top.
+  const groups = [['select', 'hand'], ['markup', 'draw', 'text'], ['image', 'sign', 'shapes', 'measure'], ['content']].map((g) =>
     g.filter((id) => !categoryComingIn(CATEGORIES.find((c) => c.id === id)!)),
   );
   const byId = Object.fromEntries(CATEGORIES.map((c) => [c.id, c]));
@@ -20,7 +21,9 @@
   function tip(id: string) {
     const c = byId[id];
     const keys = c.variants.filter((v) => v.key && !v.comingIn).map((v) => v.key);
-    return keys.length ? `${c.label} (${keys.join(', ')})` : c.id === 'hand' ? 'Hand (hold Space)' : c.label;
+    // A category with one tool is named after the tool ("Edit Text", not "Content").
+    const name = c.variants.length === 1 && c.id !== 'hand' ? c.variants[0].label : c.label;
+    return keys.length ? `${name} (${keys.join(', ')})` : c.id === 'hand' ? 'Hand (hold Space)' : name;
   }
 </script>
 

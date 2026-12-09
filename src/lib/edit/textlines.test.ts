@@ -79,6 +79,16 @@ describe('groupRuns', () => {
     expect(groupRuns([a, hasSpace])[0].text).toBe('Hello world');
   });
 
+  it('never infers a space between Chinese or Japanese runs, which have no word spaces', () => {
+    // Chrome splits a Japanese line into two objects with a small gap; a made-up space is a
+    // character the subset font lacks, so every reword of that line would be refused.
+    const a = run('日', 100, 700, 50);
+    const b = run('本語のテキスト', 152, 700, 50); // 0.2 em
+    expect(groupRuns([a, b])[0].text).toBe('日本語のテキスト');
+    // Latin next to CJK still gets one: a gap there is a real space.
+    expect(groupRuns([run('PDF', 100, 700, 50), run('を編集', 152, 700, 50)])[0].text).toBe('PDF を編集');
+  });
+
   it('keeps each run\'s own text, in runIds order, without the inferred spaces', () => {
     // The edit op checks each object's text exactly, so the joined line text won't do.
     const a = run('Hello', 100, 700, 50);

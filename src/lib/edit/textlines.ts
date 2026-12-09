@@ -25,6 +25,10 @@ const ANGLE_TOLERANCE = 0.01; // radians
 const BASELINE_TOLERANCE = 0.2; // of font size, perpendicular to the baseline
 const SPLIT_GAP_EM = 0.6; // this much empty space or more starts a new line
 const SPACE_GAP_EM = 0.15; // a gap this wide reads as a space
+// Chinese and Japanese put no spaces between words, so a gap between two such characters is
+// layout, not a space. Inventing one would also add a character the subset font lacks,
+// which forces a standard-font fallback that can't draw the line at all. Korean uses spaces.
+const NO_SPACE_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Bopomofo}　-〿＀-￯]/u;
 
 /** Working state while a line grows; kept in the line's own axes. */
 interface Open {
@@ -125,7 +129,8 @@ function finish(o: Open): TextLine {
     const [near, far] = project(r.bounds, ux, uy);
     const gap = (near - prevFar) / first.fontSize;
     // Spaces are often not drawn at all, only left as a gap between objects.
-    if (gap >= SPACE_GAP_EM && !/\s$/.test(text) && !/^\s/.test(r.text)) text += ' ';
+    const cjk = NO_SPACE_SCRIPT.test(text.slice(-1)) && NO_SPACE_SCRIPT.test(r.text.charAt(0));
+    if (gap >= SPACE_GAP_EM && !cjk && !/\s$/.test(text) && !/^\s/.test(r.text)) text += ' ';
     text += r.text;
     prevFar = Math.max(prevFar, far);
     bounds.left = Math.min(bounds.left, r.bounds.left);

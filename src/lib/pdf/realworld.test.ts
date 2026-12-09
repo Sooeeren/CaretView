@@ -65,3 +65,59 @@ describe.each(['chrome', 'word'])('real PDF: %s', (name) => {
     emptyObjectTrash(m, trash);
   });
 });
+
+// Chrome embeds the Japanese line as a subset Identity-H CID font, split over two objects.
+// Review Focus 4: SetText into such a font must either read back exactly or be refused.
+describe('real PDF: chrome, Japanese line', () => {
+  const name = 'chrome';
+  const JA = '日本語のテキストを編集します';
+
+  it.skipIf(!existsSync(fixture(name)))('rewords with characters the subset already has, keeping its font, and saves', async () => {
+    const m = await loadPdfium();
+    const trash: ObjectTrash = new Map();
+    let re = openDoc(m, new Uint8Array(readFileSync(fixture(name))));
+    const target = lines(m, re.doc).find((l) => l.text.includes('日'));
+    expect(target?.text, 'no space is made up between the two objects').toBe(JA);
+
+    // Characters the line already prints, reordered. Not 日: PDFium decodes it from this font
+    // but can't encode it back (see the next test).
+    const text = 'テキストの本語を編集します';
+    apply(m, re.doc, { type: 'setLineText', page: 0, runIds: target!.runIds, expect: [...target!.runTexts], text }, trash);
+    const saved = saveDoc(m, re.doc);
+    re.close();
+    re = openDoc(m, saved);
+    const after = lines(m, re.doc).find((l) => l.text === text);
+    expect(after, 'the reworded line survives save and reopen').toBeDefined();
+    expect(after!.font.name).toBe(target!.font.name);
+    re.close();
+    emptyObjectTrash(m, trash);
+  });
+
+  it.skipIf(!existsSync(fixture(name)))('names only the character the font cannot encode back, not the whole line', async () => {
+    // 日 is printed in the font, so the font plan keeps it; SetText then silently drops it.
+    // The read-back check must refuse the edit and blame 日 alone.
+    const m = await loadPdfium();
+    const trash: ObjectTrash = new Map();
+    const re = openDoc(m, new Uint8Array(readFileSync(fixture(name))));
+    const before = lines(m, re.doc).map((l) => l.text);
+    const target = lines(m, re.doc).find((l) => l.text.includes('日'))!;
+    const op: EditOp = { type: 'setLineText', page: 0, runIds: target.runIds, expect: [...target.runTexts], text: '日本語を編集します' };
+    expect(() => apply(m, re.doc, op, trash)).toThrow(/can't be used in this font: 日$/);
+    expect(lines(m, re.doc).map((l) => l.text)).toEqual(before);
+    re.close();
+    emptyObjectTrash(m, trash);
+  });
+
+  it.skipIf(!existsSync(fixture(name)))('refuses a character the subset lacks, naming it, and changes nothing', async () => {
+    const m = await loadPdfium();
+    const trash: ObjectTrash = new Map();
+    const re = openDoc(m, new Uint8Array(readFileSync(fixture(name))));
+    const before = lines(m, re.doc).map((l) => l.text);
+    const target = lines(m, re.doc).find((l) => l.text.includes('日'))!;
+    const op: EditOp = { type: 'setLineText', page: 0, runIds: target.runIds, expect: [...target.runTexts], text: '漢字を編集します' };
+    expect(() => apply(m, re.doc, op, trash)).toThrow(/can't be used in this font: .*漢/);
+    expect(lines(m, re.doc).map((l) => l.text)).toEqual(before);
+    re.close();
+    emptyObjectTrash(m, trash);
+  });
+});

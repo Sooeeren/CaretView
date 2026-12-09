@@ -158,6 +158,19 @@ let nextTrashId = 1;
 
 const unsupported = (chars: string[]) => new Error("These characters can't be used in this font: " + chars.join(' '));
 
+/** Distinct characters of `wanted` that occur fewer times in `got` (what an encode dropped). */
+function lostChars(wanted: string, got: string): string[] {
+  const left = new Map<string, number>();
+  for (const c of got) left.set(c, (left.get(c) ?? 0) + 1);
+  const lost: string[] = [];
+  for (const c of wanted) {
+    const n = left.get(c) ?? 0;
+    if (n > 0) left.set(c, n - 1);
+    else if (!/\s/.test(c) && !lost.includes(c)) lost.push(c);
+  }
+  return lost;
+}
+
 export function emptyObjectTrash(m: WrappedPdfiumModule, trash: ObjectTrash) {
   for (const objs of trash.values()) for (const obj of objs) m.FPDFPageObj_Destroy(obj);
   trash.clear();
@@ -306,14 +319,17 @@ export function applySetLineText(
     // Same font, same matrix; only the font size carries a size change.
     obj = place(fontPtr, raw * k, matrix);
     // SetText succeeds even when the font lacks a glyph; only reading the text back shows it.
-    if (obj !== null && readText(m, page, obj) !== op.text) {
+    const back = obj !== null ? readText(m, page, obj) : '';
+    if (obj !== null && back !== op.text) {
       m.FPDFPage_RemoveObject(page, obj);
       m.FPDFPageObj_Destroy(obj);
       obj = null;
-      const bad = outsideWinAnsi(op.text);
-      if (bad.length) {
+      if (outsideWinAnsi(op.text).length) {
         untrash(m, page, t, trash);
-        throw unsupported(bad);
+        // Name what the font lost, not every non-Latin character: a font can print a character
+        // PDFium can't encode back (seen with 日 in a Chrome CID subset) while the rest work.
+        const lost = lostChars(op.text, back);
+        throw unsupported(lost.length ? lost : outsideWinAnsi(op.text));
       }
       fallback = standardFontFor(font);
     } else if (obj === null) {

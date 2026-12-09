@@ -156,6 +156,31 @@
     resolveDialog = null;
   }
 
+  // Edit Text is new and still rough, so the first time it is picked (rail, X, menu or
+  // palette: they all end in tools.select) the app says so. Only accepting keeps the tool on,
+  // and that is remembered; "Not now" goes back to Select and asks again next time.
+  let editTextOk = localStorage.getItem('pdfreader.editTextNotice') === 'accepted';
+  let editTextAsking = false;
+  $effect(() => {
+    if (tools.active !== 'edit_text' || editTextOk || editTextAsking) return;
+    editTextAsking = true;
+    void ask({
+      title: 'Edit Text is experimental',
+      message:
+        "Editing the text, images and drawings already on a page is new and still somewhat buggy. Some lines can't be changed, and the result may not always look exactly like the original. Every change can be undone with Ctrl+Z, but keep a copy of important files before saving over them.",
+      buttons: [
+        { id: 'cancel', label: 'Not now' },
+        { id: 'ok', label: 'Use Edit Text', primary: true },
+      ],
+    }).then((r) => {
+      editTextAsking = false;
+      if (r.id === 'ok') {
+        editTextOk = true;
+        localStorage.setItem('pdfreader.editTextNotice', 'accepted');
+      } else if (tools.active === 'edit_text') tools.select('select');
+    });
+  });
+
   function report(e: unknown) {
     if (e instanceof CancelledError) return;
     error = String((e as Error)?.message ?? e);

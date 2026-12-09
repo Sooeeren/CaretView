@@ -114,6 +114,13 @@ export async function openExternal(url: string) {
   await openUrl(url);
 }
 
+/** Show a file selected in Explorer. */
+export async function revealInFolder(path: string) {
+  if (!isTauri) return;
+  const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
+  await revealItemInDir(path);
+}
+
 export async function userName(): Promise<string> {
   return isTauri ? invoke<string>('user_name').catch(() => '') : '';
 }

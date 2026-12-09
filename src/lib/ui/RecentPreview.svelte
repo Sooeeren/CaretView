@@ -1,72 +1,83 @@
 <script lang="ts" module>
   // First pages already drawn, by path. A file that failed (moved, locked) is kept as
   // null so hovering it again doesn't retry. Closed when evicted so memory stays small.
-  const cache = new Map<string, ImageBitmap | null>();
+  type Thumb = { bitmap: ImageBitmap; pages: number };
+  const cache = new Map<string, Thumb | null>();
   const CACHE_MAX = 8;
-  export const W = 220; // CSS px
-  const MAX_H = 300;
+  export const W = 232; // CSS px, the page itself
+  const MAX_H = 310;
+  const CARD_W = W + 20;
 
-  function remember(path: string, bitmap: ImageBitmap | null) {
+  function remember(path: string, thumb: Thumb | null) {
     cache.delete(path);
-    cache.set(path, bitmap);
+    cache.set(path, thumb);
     if (cache.size > CACHE_MAX) {
-      const [oldest, b] = cache.entries().next().value!;
-      b?.close();
+      const [oldest, t] = cache.entries().next().value!;
+      t?.bitmap.close();
       cache.delete(oldest);
     }
   }
 </script>
 
 <script lang="ts">
-  // A picture of the first page of a recent file, shown while the mouse rests on it on
+  // A card with the first page of a recent file, shown while the mouse rests on it on
   // the start page. It opens the file in its own short-lived engine (never the main
   // thread), draws page 1 and throws the engine away.
   import { onDestroy } from 'svelte';
   import { PdfEngine } from '$lib/pdf/engine';
   import { readPdf } from '$lib/files';
 
-  let { path, x, y }: { path: string; x: number; y: number } = $props();
+  let { path, name, folder, x, y }: { path: string; name: string; folder: string; x: number; y: number } = $props();
 
   let canvas = $state<HTMLCanvasElement>();
-  let status = $state<'loading' | 'ready' | 'failed'>('loading');
+  let status = $state<'waiting' | 'loading' | 'ready' | 'failed'>('waiting');
+  let pageCount = $state(0);
+  let ratio = $state(1.414); // height / width, until the real page is known
   let engine: PdfEngine | undefined;
   let alive = true;
 
-  function draw(b: ImageBitmap) {
-    const ctx = canvas?.getContext('2d');
-    if (!ctx) return;
-    canvas!.width = b.width;
-    canvas!.height = b.height;
-    ctx.drawImage(b, 0, 0);
+  function show(t: Thumb) {
+    pageCount = t.pages;
+    ratio = t.bitmap.height / t.bitmap.width;
     status = 'ready';
+    // The canvas is only in the DOM once the card is "ready".
+    requestAnimationFrame(() => {
+      const ctx = canvas?.getContext('2d');
+      if (!ctx) return;
+      canvas!.width = t.bitmap.width;
+      canvas!.height = t.bitmap.height;
+      ctx.drawImage(t.bitmap, 0, 0);
+    });
   }
 
-  // Beside the row, flipped to stay inside the window.
-  const left = $derived(Math.max(8, Math.min(x, innerWidth - W - 16)));
-  const top = $derived(Math.max(8, Math.min(y, innerHeight - MAX_H - 16)));
+  // Beside the row, kept inside the window.
+  const left = $derived(Math.max(8, Math.min(x, innerWidth - CARD_W - 16)));
+  const top = $derived(Math.max(8, Math.min(y - 8, innerHeight - MAX_H - 80)));
 
   $effect(() => {
     const p = path;
-    if (!canvas) return;
-    status = 'loading';
+    status = 'waiting';
     if (cache.has(p)) {
       const hit = cache.get(p);
-      if (hit) draw(hit);
+      if (hit) show(hit);
       else status = 'failed';
       return;
     }
     // Wait a moment so sweeping the mouse down the list doesn't open every file.
     const timer = setTimeout(async () => {
+      status = 'loading';
       const e = new PdfEngine();
       engine = e;
       try {
         const sizes = await e.open(await readPdf(p));
+        ratio = sizes[0].height / sizes[0].width;
         const dpr = devicePixelRatio;
         const w = Math.round(W * dpr);
-        const h = Math.round(Math.min(MAX_H, (W * sizes[0].height) / sizes[0].width) * dpr);
+        const h = Math.round(Math.min(MAX_H, W * ratio) * dpr);
         const bitmap = await e.render(0, w, h, 0).promise;
-        remember(p, bitmap);
-        if (alive && p === path) draw(bitmap);
+        const thumb = { bitmap, pages: sizes.length };
+        remember(p, thumb);
+        if (alive && p === path) show(thumb);
       } catch {
         remember(p, null);
         if (alive && p === path) status = 'failed';
@@ -84,26 +95,100 @@
   });
 </script>
 
-<div class="preview" class:hidden={status !== 'ready'} style:left="{left}px" style:top="{top}px" style:width="{W}px" role="tooltip">
-  <canvas bind:this={canvas} style:width="{W}px"></canvas>
-</div>
+{#if status !== 'waiting'}
+  <div class="card" style:left="{left}px" style:top="{top}px" style:width="{CARD_W}px" role="tooltip">
+    <div class="paper" style:height="{Math.min(MAX_H, W * ratio)}px">
+      {#if status === 'ready'}
+        <canvas bind:this={canvas}></canvas>
+      {:else if status === 'failed'}
+        <span class="none">No preview available</span>
+      {:else}
+        <span class="shimmer"></span>
+      {/if}
+    </div>
+    <div class="meta">
+      <strong>{name}</strong>
+      <small>{status === 'ready' ? `${pageCount} ${pageCount === 1 ? 'page' : 'pages'} · ` : ''}{folder}</small>
+    </div>
+  </div>
+{/if}
 
 <style>
-  .preview {
+  .card {
     position: fixed;
     z-index: 40;
-    background: #fff;
+    padding: 10px;
+    background: var(--bg);
     border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    box-shadow: var(--shadow);
-    overflow: hidden;
+    border-radius: 10px;
+    box-shadow: var(--shadow), 0 16px 36px rgb(0 0 0 / 0.2);
     pointer-events: none;
+    animation: rise 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
-  .preview.hidden {
-    visibility: hidden; /* still mounted, so the canvas is there to draw on */
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateX(-6px);
+    }
+  }
+  .paper {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    overflow: hidden;
+    border-radius: 3px;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08), 0 2px 8px rgb(0 0 0 / 0.14);
   }
   canvas {
     display: block;
-    max-height: 300px;
+    width: 100%;
+    height: 100%;
+    animation: fade 160ms ease-out;
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  .none {
+    padding: 0 16px;
+    text-align: center;
+    color: #6b7080;
+    font-size: 12px;
+  }
+  .shimmer {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg, #f1f2f5 30%, #fff 50%, #f1f2f5 70%) 0 0 / 200% 100%;
+    animation: sweep 1.1s linear infinite;
+  }
+  @keyframes sweep {
+    to {
+      background-position: -200% 0;
+    }
+  }
+  .meta {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin-top: 9px;
+    min-width: 0;
+  }
+  .meta strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+    color: var(--fg-strong);
+  }
+  .meta small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: rtl; /* keeps the end of a long path visible */
+    text-align: left;
+    color: var(--muted);
   }
 </style>

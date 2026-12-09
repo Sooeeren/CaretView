@@ -29,6 +29,7 @@
     onclose,
     onopen,
     onsearch,
+    oncontext,
   }: {
     menus: MenuDef[];
     oncommand: (id: string) => void;
@@ -38,6 +39,7 @@
     onclose: (t: Tab) => void;
     onopen: () => void;
     onsearch: () => void;
+    oncontext?: (e: MouseEvent, t: Tab) => void;
   } = $props();
 
   let openIndex = $state<number | null>(null);
@@ -153,7 +155,7 @@
 
   <div class="tabs" role="tablist" aria-label="Open documents">
     {#each tabs as t (t.id)}
-      <div class="tab" class:on={t === active}>
+      <div class="tab" class:on={t === active} oncontextmenu={(e) => oncontext?.(e, t)} role="none">
         <button
           class="name"
           role="tab"

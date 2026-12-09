@@ -13,7 +13,8 @@
     current,
     ongoto,
     marks = [],
-  }: { engine: PdfEngine; pages: PageSize[]; current: number; ongoto: (page: number) => void; marks?: number[] } = $props();
+    oncontext,
+  }: { engine: PdfEngine; pages: PageSize[]; current: number; ongoto: (page: number) => void; marks?: number[]; oncontext?: (e: MouseEvent, page: number) => void } = $props();
 
   const THUMB_W = 112; // CSS px
   const GAP = 30; // room for the page number under each thumbnail
@@ -158,6 +159,7 @@
         style:top="{layout.tops[i]}px"
         style:width="{THUMB_W}px"
         onclick={() => ongoto(i)}
+        oncontextmenu={(e) => oncontext?.(e, i)}
         title="Page {pageLabel(pages, i)}"
       >
         <span class="paper" style:height="{layout.heights[i]}px"

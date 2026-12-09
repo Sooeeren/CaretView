@@ -16,7 +16,10 @@
   import Preferences from '$lib/ui/Preferences.svelte';
   import SetupAssistant from '$lib/ui/SetupAssistant.svelte';
   import PrintDialog from '$lib/ui/PrintDialog.svelte';
+  import { startEventLog } from '$lib/debugevents';
   import RecentPreview from '$lib/ui/RecentPreview.svelte';
+  import ContextMenu from '$lib/ui/ContextMenu.svelte';
+  import { showContextMenu, type CtxItem } from '$lib/ui/menustate.svelte';
   import { pageLabel } from '$lib/pagelabels';
   import { citeText } from '$lib/cite';
   import { ankiFile, type Card } from '$lib/anki';
@@ -41,7 +44,7 @@
   import { tools, SWATCHES } from '$lib/tools.svelte';
   import type { DocState } from '$lib/doc.svelte';
   import { CancelledError, PasswordError } from '$lib/pdf/engine';
-  import type { AnnotInfo, AnnotSpec, EditOp, PageSize, PdfRect, RGB } from '$lib/pdf/protocol';
+  import type { AnnotInfo, AnnotSpec, EditOp, LinkInfo, PageSize, PdfRect, RGB } from '$lib/pdf/protocol';
   import { lineRects, quadsFromRects } from '$lib/pdf/text';
   import {
     isTauri,
@@ -51,6 +54,7 @@
     savePdfAs,
     saveText,
     openExternal,
+    revealInFolder,
     userName,
     addRecentDoc,
     windowLabel,
@@ -199,12 +203,12 @@
     storeMarks(t.positionKey, marks);
   }
 
-  function toggleBookmark() {
+  function toggleBookmark(at = page) {
     const t = active;
     if (!t) return;
-    const was = t.marks.includes(page);
-    setMarks(t, toggleMark(t.marks, page));
-    flash(was ? 'Bookmark removed' : `Bookmarked page ${pageLabel(pages, page)}`);
+    const was = t.marks.includes(at);
+    setMarks(t, toggleMark(t.marks, at));
+    flash(was ? 'Bookmark removed' : `Bookmarked page ${pageLabel(pages, at)}`);
   }
 
   // ---- tabs -----------------------------------------------------------------------------
@@ -576,6 +580,7 @@
   const MARK_LABEL = { highlight: 'Highlight', underline: 'Underline', strikeout: 'Strikeout', squiggly: 'Squiggly' };
 
   const actions: OverlayActions = {
+    context: (e, hit) => pageMenu(e, hit),
     markup(p, subtype, rects, opts = {}) {
       if (!rects.length) return;
       const id = crypto.randomUUID();
@@ -971,7 +976,7 @@
     redo: () => active?.history.redo().catch(report),
     copy: () => actions.copy(doc.selectedText()),
     copy_cite: () => actions.copy(doc.selectedText(), true),
-    bookmark_page: toggleBookmark,
+    bookmark_page: () => toggleBookmark(),
     find: () => openPanel('search'),
     find_next: () => stepSearch(1),
     find_prev: () => stepSearch(-1),
@@ -1279,6 +1284,145 @@
     return all.filter((c, n) => all.findIndex((x) => x.id === c.id) === n);
   });
 
+  // ---- right-click menus --------------------------------------------------------------------
+  // Each thing you can right-click builds its own list here, so a menu only offers what
+  // makes sense for what was clicked. They call the same operations as the menu bar.
+
+  /** What can be done to one page; shared by the page list and the page itself. */
+  function pageItems(i: number): CtxItem[] {
+    const t = active;
+    const marked = !!t?.marks.includes(i);
+    return [
+      { label: marked ? 'Remove Bookmark' : 'Bookmark This Page', icon: 'bookmark', kbd: i === page ? 'Ctrl+D' : undefined, run: () => toggleBookmark(i) },
+      { sep: true },
+      { label: 'Rotate Right', icon: 'rotateRight', run: () => pageOp('Rotate page', { type: 'rotatePages', pages: [i], quarterTurns: 1 }) },
+      { label: 'Rotate Left', icon: 'rotateLeft', run: () => pageOp('Rotate page', { type: 'rotatePages', pages: [i], quarterTurns: 3 }) },
+      { sep: true },
+      { label: 'Insert Blank Page After', icon: 'plus', run: () => pageOp('Insert page', { type: 'insertBlankPages', at: i + 1, count: 1, width: pages[i].width, height: pages[i].height, pattern: 'blank' }) },
+      { label: 'Insert Pages from PDF…', run: () => insertPdfPages(i + 1) },
+      { label: 'Duplicate Page', icon: 'copy', run: () => pageOp('Duplicate page', { type: 'duplicatePages', pages: [i] }) },
+      { label: 'Extract This Page…', run: () => extractPages([i]) },
+      { sep: true },
+      { label: 'Delete Page', icon: 'trash', danger: true, disabled: pages.length < 2, run: () => pageOp('Delete page', { type: 'deletePages', pages: [i] }) },
+    ];
+  }
+
+  function thumbnailMenu(e: MouseEvent, i: number) {
+    showContextMenu(e, [
+      { heading: `Page ${pageLabel(pages, i)}` },
+      { label: 'Go to Page', run: () => (remember(), viewer?.goToPage(i)) },
+      { sep: true },
+      ...pageItems(i),
+    ]);
+  }
+
+  function markSelected(subtype: 'highlight' | 'underline' | 'strikeout' | 'squiggly', openNote = false) {
+    const sel = doc.selection;
+    const data = sel && doc.pageData.get(sel.page);
+    if (!sel || !data) return;
+    actions.markup(sel.page, subtype, lineRects(data, sel.start, sel.end), { color: tools.color(subtype), openNote });
+    doc.selection = null;
+  }
+
+  function pageMenu(e: MouseEvent, hit: { page: number; annot?: AnnotInfo; link?: LinkInfo }) {
+    const { annot, link } = hit;
+    const hasText = !!doc.selection && doc.selectedText().trim().length > 0;
+    const items: CtxItem[] = [];
+    if (hasText) {
+      items.push(
+        { label: 'Copy', icon: 'copy', kbd: 'Ctrl+C', run: () => actions.copy(doc.selectedText()) },
+        { label: 'Copy with Source', icon: 'quote', kbd: 'Ctrl+Shift+C', run: () => actions.copy(doc.selectedText(), true) },
+        { sep: true },
+        { label: 'Highlight', icon: 'highlight', run: () => markSelected('highlight') },
+        { label: 'Highlight and Add Note', icon: 'note', run: () => markSelected('highlight', true) },
+        { label: 'Underline', icon: 'underline', run: () => markSelected('underline') },
+        { label: 'Strikethrough', icon: 'strike', run: () => markSelected('strikeout') },
+        { label: 'Squiggly Underline', icon: 'squiggly', run: () => markSelected('squiggly') },
+        { sep: true },
+      );
+    }
+    if (annot) {
+      items.push(
+        { heading: annot.subtype === 'text' ? 'Note' : annot.subtype[0].toUpperCase() + annot.subtype.slice(1) },
+        ...(annot.contents.trim() ? [{ label: 'Copy Comment', icon: 'copy', run: () => actions.copy(annot.contents) } as CtxItem] : []),
+        { label: 'Delete', icon: 'trash', danger: true, kbd: 'Del', disabled: !annot.editable, run: deleteSelectedAnnot },
+        { sep: true },
+      );
+    }
+    if (link) {
+      items.push(
+        link.uri
+          ? { label: 'Open Link', icon: 'link', run: () => actions.followLink(link) }
+          : { label: 'Go to Destination', icon: 'link', run: () => actions.followLink(link) },
+        ...(link.uri ? [{ label: 'Copy Link Address', icon: 'copy', run: () => actions.copy(link.uri!) } as CtxItem] : []),
+        { sep: true },
+      );
+    }
+    items.push(
+      { label: 'Back', icon: 'left', kbd: 'Alt+←', disabled: !active?.canBack, run: () => navigate(-1) },
+      { label: 'Forward', icon: 'chevron', kbd: 'Alt+→', disabled: !active?.canForward, run: () => navigate(1) },
+      { sep: true },
+      {
+        label: 'Zoom',
+        icon: 'fit',
+        submenu: [
+          { label: 'Zoom In', kbd: 'Ctrl+=', run: () => viewer?.zoomBy(1.2) },
+          { label: 'Zoom Out', kbd: 'Ctrl+−', run: () => viewer?.zoomBy(1 / 1.2) },
+          { sep: true },
+          { label: 'Actual Size', kbd: 'Ctrl+1', run: () => viewer?.setZoom(1) },
+          { label: 'Fit Width', kbd: 'Ctrl+0', run: () => viewer?.fit() },
+          { label: 'Fit Page', kbd: 'Ctrl+2', run: () => viewer?.fitPage() },
+          { label: 'Fit Text', kbd: 'Ctrl+3', run: () => viewer?.fitText() },
+        ],
+      },
+      { label: `Page ${pageLabel(pages, hit.page)}`, icon: 'pages', submenu: pageItems(hit.page) },
+      { sep: true },
+      { label: 'Find in Document…', icon: 'search', kbd: 'Ctrl+F', run: () => openPanel('search') },
+      { label: 'Print…', kbd: 'Ctrl+P', run: () => (printOpen = true) },
+    );
+    showContextMenu(e, items);
+  }
+
+  async function closeTabs(list: Tab[]) {
+    for (const t of list) if (tabs.includes(t)) await closeTab(t);
+  }
+
+  function tabMenu(e: MouseEvent, t: Tab) {
+    const i = tabs.indexOf(t);
+    showContextMenu(e, [
+      { label: 'Close', icon: 'close', kbd: t === active ? 'Ctrl+W' : undefined, run: () => closeTab(t) },
+      { label: 'Close Other Tabs', disabled: tabs.length < 2, run: () => closeTabs(tabs.filter((x) => x !== t)) },
+      { label: 'Close Tabs to the Right', disabled: i >= tabs.length - 1, run: () => closeTabs(tabs.slice(i + 1)) },
+      { sep: true },
+      { label: 'Copy File Path', icon: 'copy', disabled: !t.filePath, run: () => actions.copy(t.filePath!) },
+      ...(isTauri ? [{ label: 'Show in Folder', icon: 'open', disabled: !t.filePath, run: () => revealInFolder(t.filePath!).catch(report) } as CtxItem] : []),
+      ...(isTauri ? [{ label: 'Move to New Window', disabled: tabs.length < 2, run: () => activate(t).then(moveTabToWindow) } as CtxItem] : []),
+      { sep: true },
+      { label: 'Save', icon: 'save', kbd: t === active ? 'Ctrl+S' : undefined, disabled: !t.dirty && !!t.filePath, run: () => activate(t).then(() => save()) },
+    ]);
+  }
+
+  function recentMenu(e: MouseEvent, p: string) {
+    showContextMenu(e, [
+      { label: 'Open', icon: 'open', run: () => openPath(p) },
+      { sep: true },
+      { label: 'Copy File Path', icon: 'copy', run: () => actions.copy(p) },
+      ...(isTauri ? [{ label: 'Show in Folder', run: () => revealInFolder(p).catch(report) } as CtxItem] : []),
+      { sep: true },
+      { label: 'Remove from Recent', icon: 'close', run: () => setRecent(removeRecent(recent, p)) },
+      { label: 'Clear Recent Files', danger: true, run: () => setRecent([]) },
+    ]);
+  }
+
+  /** Anything without a menu of its own: no browser menu (Reload, Inspect…), except for
+   *  text fields, which keep Cut, Copy and Paste. Shift+right-click still reaches the browser's in dev. */
+  function fallbackMenu(e: MouseEvent) {
+    const t = e.target;
+    if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA)$/.test(t.tagName))) return;
+    if (import.meta.env.DEV && e.shiftKey) return;
+    e.preventDefault();
+  }
+
   // ---- keyboard -------------------------------------------------------------------------------
 
   function isTextField(t: EventTarget | null) {
@@ -1354,6 +1498,7 @@
   }
 
   onMount(() => {
+    if (isTauri) startEventLog();
     applyTheme(theme);
     dark = isDarkTheme();
     userName().then((n) => (accountName = n));
@@ -1429,7 +1574,8 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} onkeyup={onKeyUp} onpaste={onPaste} onblur={() => (spaceHand = false)} />
+<svelte:window onkeydown={onKey} onkeyup={onKeyUp} onpaste={onPaste} onblur={() => (spaceHand = false)} oncontextmenu={fallbackMenu} />
+<ContextMenu />
 
 <div
   class="app"
@@ -1438,7 +1584,7 @@
   ondragleave={() => !isTauri && (dragging = false)}
   ondrop={onBrowserDrop}
 >
-  <TitleBar {menus} oncommand={command} {tabs} {active} onselect={activate} onclose={closeTab} onopen={openDialog} onsearch={() => command('find')} />
+  <TitleBar {menus} oncontext={tabMenu} oncommand={command} {tabs} {active} onselect={activate} onclose={closeTab} onopen={openDialog} onsearch={() => command('find')} />
 
   <div class="workspace">
     <ToolRail handOverride={spaceHand} joined={toolPanelOpen && hasToolOptions} ontogglepanel={toggleToolPanel} />
@@ -1494,6 +1640,7 @@
                         onclick={() => openPath(p)}
                         onpointerenter={(e) => (recentHover = { path: p, x: e.currentTarget.getBoundingClientRect().right + 12, y: e.currentTarget.getBoundingClientRect().top })}
                         onpointerleave={() => (recentHover = null)}
+                        oncontextmenu={(e) => ((recentHover = null), recentMenu(e, p))}
                       >
                         <span class="rname">{nameOf(p)}</span>
                         <small>{folderOf(p)}</small>
@@ -1506,7 +1653,7 @@
               {/if}
             </section>
 
-            {#if recentHover}<RecentPreview path={recentHover.path} x={recentHover.x} y={recentHover.y} />{/if}
+            {#if recentHover}<RecentPreview path={recentHover.path} name={nameOf(recentHover.path)} folder={folderOf(recentHover.path)} x={recentHover.x} y={recentHover.y} />{/if}
 
             <section>
               <div class="sec-head"><h2>Good to know</h2></div>
@@ -1547,7 +1694,7 @@
       {#snippet content(id: PanelId)}
         {#each [active] as tab (tab?.id)}
         {#if id === 'pages'}
-          <Thumbnails engine={tab!.engine} {pages} current={page} marks={clampMarks(tab!.marks, pages.length)} ongoto={(p) => (remember(), viewer?.goToPage(p))} />
+          <Thumbnails engine={tab!.engine} {pages} current={page} marks={clampMarks(tab!.marks, pages.length)} oncontext={thumbnailMenu} ongoto={(p) => (remember(), viewer?.goToPage(p))} />
         {:else if id === 'outline'}
           <OutlinePanel
             engine={tab!.engine}

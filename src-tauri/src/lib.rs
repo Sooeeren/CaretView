@@ -131,6 +131,19 @@ fn recovery_clear(app: AppHandle, key: String) -> Result<(), String> {
     }
 }
 
+/// TEMPORARY: appends a line to a log in the temp folder (input-event diagnosis).
+#[tauri::command]
+fn debug_log(line: String) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::temp_dir().join("pdfreader-events.log"))
+    {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
 /// The Windows (or Unix) account name, used as the author of new annotations.
 #[tauri::command]
 fn user_name() -> String {
@@ -243,6 +256,7 @@ pub fn run() {
             recovery_read,
             recovery_clear,
             user_name,
+            debug_log,
             take_open_requests,
             open_default_apps,
             add_recent_doc

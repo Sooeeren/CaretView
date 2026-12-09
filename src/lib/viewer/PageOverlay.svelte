@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import type { LinkInfo, MarkupSubtype, PdfRect, RGB } from '$lib/pdf/protocol';
+  import type { AnnotInfo, LinkInfo, MarkupSubtype, PdfRect, RGB } from '$lib/pdf/protocol';
 
   /** What the overlay asks the app to do; the app turns these into undoable edits. */
   export interface OverlayActions {
@@ -9,6 +9,8 @@
     copy(text: string, withSource?: boolean): void;
     /** The mouse rests on an internal link (null when it leaves one), for a preview. */
     hoverLink?(link: LinkInfo | null, at: { x: number; y: number }): void;
+    /** Right-click on a page: what is under the pointer, for the app's context menu. */
+    context?(e: MouseEvent, hit: { page: number; annot?: AnnotInfo; link?: LinkInfo }): void;
   }
 </script>
 
@@ -109,6 +111,18 @@
   let cursor = $state('default');
 
   const countClick = clickCounter();
+
+  /** Right-click: pick the annotation under the pointer (so the menu acts on it) and hand over. */
+  function onContext(e: MouseEvent) {
+    if (!data || !geo || !actions.context) return;
+    const p = viewToPage(geo, local(e), scale);
+    const annot = annotAt(p.x, p.y);
+    if (annot && !doc.selectedGroup) {
+      doc.selectedAnnot = { page, id: annot.id };
+      doc.selection = null;
+    }
+    actions.context(e, { page, annot, link: linkAt(p.x, p.y) });
+  }
 
   function onDown(e: PointerEvent) {
     if (hand || e.button !== 0 || !data || !geo) return;
@@ -301,6 +315,7 @@
   bind:this={el}
   style:cursor={hand ? undefined : cursor}
   onclick={onTap}
+  oncontextmenu={onContext}
   onpointerdown={onDown}
   onpointermove={onMove}
   onpointerleave={(e) => actions.hoverLink?.(null, { x: e.clientX, y: e.clientY })}

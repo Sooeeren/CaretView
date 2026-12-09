@@ -690,6 +690,8 @@
         style:left="{(layout.spacerW - layout.w[i]) / 2}px"
         style:width="{layout.w[i]}px"
         style:height="{layout.h[i]}px"
+        role="presentation"
+        oncontextmenu={(e) => overlayActions.context?.(e, { page: i })}
       >
         <canvas use:pageCanvas={i}></canvas>
         {#each tiles.get(i) ?? [] as t (t.key)}

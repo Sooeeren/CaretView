@@ -123,7 +123,10 @@
     toolPanelOpen = !toolPanelOpen;
     localStorage.setItem('pdfreader.toolPanel', toolPanelOpen ? 'open' : 'closed');
   }
-  let panelOpen = $state(true);
+  // The right-hand side panel. Like the tool panel, whether it was put away is remembered,
+  // so someone who reads without it doesn't have to close it on every start.
+  let panelOpen = $state(localStorage.getItem('pdfreader.sidePanel') !== 'closed');
+  $effect(() => localStorage.setItem('pdfreader.sidePanel', panelOpen ? 'open' : 'closed'));
   let panelTab = $state<PanelId>('pages');
   let theme = $state<ThemeChoice>(savedTheme());
   let accent = $state<AccentChoice>(savedAccent());

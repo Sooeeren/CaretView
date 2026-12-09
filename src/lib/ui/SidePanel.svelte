@@ -13,9 +13,10 @@
 
 <script lang="ts">
   // Right-hand panel with underlined tabs (design A2). It opens and closes with F4,
-  // View > Side Panel or the status bar's panel button; the icon rail that used to do
-  // this is gone, so the tools on the left are the only rail.
+  // View > Side Panel, the status bar's panel button or its own › button, mirroring
+  // the tool panel's ‹ on the left so each panel can be put away where it sits.
   import type { Snippet } from 'svelte';
+  import Icon from './Icon.svelte';
 
   let {
     open = $bindable(true),
@@ -29,13 +30,18 @@
 
 {#if open}
   <aside class="panel">
-    <div class="tabs" role="tablist">
-      {#each PANELS.filter((p) => !p.railOnly) as p (p.id)}
-        <button role="tab" aria-selected={tab === p.id} class:active={tab === p.id} onclick={() => (tab = p.id)}>
-          {p.label}
-        </button>
-      {/each}
-    </div>
+    <header>
+      <div class="tabs" role="tablist">
+        {#each PANELS.filter((p) => !p.railOnly) as p (p.id)}
+          <button role="tab" aria-selected={tab === p.id} class:active={tab === p.id} onclick={() => (tab = p.id)}>
+            {p.label}
+          </button>
+        {/each}
+      </div>
+      <button class="hide" title="Hide side panel (F4)" aria-label="Hide side panel" onclick={() => (open = false)}>
+        <Icon name="right" size={14} />
+      </button>
+    </header>
     <div class="body">
       {#if current.comingIn}
         <div class="soon">
@@ -54,7 +60,8 @@
 
 <style>
   .panel {
-    width: 236px;
+    /* 24px more than before the hide button, so the tabs keep their spacing. */
+    width: 260px;
     flex: none;
     display: flex;
     flex-direction: column;
@@ -62,13 +69,36 @@
     border-left: 1px solid var(--border);
     min-width: 0;
   }
-  .tabs {
+  header {
     display: flex;
-    justify-content: space-between;
+    align-items: stretch;
+    gap: 6px;
     height: 44px;
-    padding: 0 14px;
+    padding: 0 6px 0 14px;
     flex: none;
     border-bottom: 1px solid var(--border);
+  }
+  .tabs {
+    display: flex;
+    flex: 1;
+    justify-content: space-between;
+    min-width: 0;
+  }
+  .hide {
+    align-self: center;
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--muted);
+    cursor: default;
+  }
+  .hide:hover {
+    background: var(--chrome-2);
+    color: var(--fg-strong);
   }
   .tabs button {
     position: relative;

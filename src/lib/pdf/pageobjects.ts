@@ -481,3 +481,19 @@ export function applyObjectOp(m: WrappedPdfiumModule, page: number, op: ObjectOp
       return applyRestoreObjects(m, page, op, trash);
   }
 }
+
+// ---- signatures and permissions ----------------------------------------------------------
+
+/**
+ * What the document says about being changed. Editing content invalidates a signature, and a
+ * document whose permissions drop "modify contents" (bit 3, value 4) asks not to be edited.
+ * PDFium returns all ones for an unencrypted file, which has the bit set, so it's allowed.
+ */
+export function docSafety(m: WrappedPdfiumModule, doc: number): { signatures: number; canModify: boolean } {
+  const count = m.FPDF_GetSignatureCount(doc);
+  return {
+    // -1 means the count couldn't be read: no signature we know of.
+    signatures: count > 0 ? count : 0,
+    canModify: (m.FPDF_GetDocPermissions(doc) & 4) !== 0,
+  };
+}

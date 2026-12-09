@@ -1,6 +1,8 @@
 <script lang="ts" module>
   // "No editable text" is said once per page per document, not on every visit.
   const told = new WeakMap<object, Set<number>>();
+  // The locked-document message is said once per document per time the tool is picked up.
+  const toldLocked = new WeakSet<object>();
 </script>
 
 <script lang="ts">
@@ -45,7 +47,11 @@
   let el: HTMLDivElement;
   const geo = $derived(doc.pageData.get(page)?.geometry);
   const scale = $derived(geo ? width / displaySize(geo).width : 1);
-  const active = $derived(!hand && tools.active === 'edit_text');
+  const wanted = $derived(!hand && tools.active === 'edit_text');
+  // A document that forbids changes gets an inert layer: it takes no pointer input and
+  // opens nothing, so every pick, open, drag and delete is ignored in one place.
+  const locked = $derived(wanted && !doc.canEditContent);
+  const active = $derived(wanted && doc.canEditContent);
   const cache = $derived(doc.textLines.get(page));
   const lines = $derived(cache?.lines ?? []);
 
@@ -65,6 +71,14 @@
   $effect(() => {
     if (!active || !geo || objects) return;
     doc.ensurePageObjects(page);
+  });
+
+  // Say why nothing responds, once each time the tool is picked up.
+  $effect(() => {
+    if (!wanted) return void toldLocked.delete(doc);
+    if (!locked || toldLocked.has(doc)) return;
+    toldLocked.add(doc);
+    flash?.("This document doesn't allow changing its content");
   });
 
   // A page without text objects (a scan, say) has nothing to edit: say so once.
@@ -155,7 +169,24 @@
     if (!active || !geo) editing = null;
   });
 
+  /**
+   * Editing a signed document invalidates its signature, so the first edit asks. Accepting
+   * is remembered for the document; declining leaves everything, selection included, as is.
+   */
+  async function confirmed(): Promise<boolean> {
+    if (!doc.signatures || doc.contentEditWarned) return true;
+    const ok = await doc.confirmSignedEdit();
+    if (ok) doc.contentEditWarned = true;
+    return ok;
+  }
+
   function open(l: TextLine, initial: string) {
+    if (doc.signatures && !doc.contentEditWarned) {
+      void confirmed().then((ok) => {
+        if (ok && !gone && active) editing = { line: l, initial };
+      });
+      return;
+    }
     editing = { line: l, initial };
   }
 
@@ -359,6 +390,14 @@
     }
     drag = { ...d, committing: true };
     const label = `${d.handle === 'move' ? 'Move' : 'Resize'} ${kindName(d.obj)}`;
+    // The box stays where it was let go while a signed document's warning is answered.
+    if (doc.signatures && !doc.contentEditWarned) {
+      void confirmed().then((ok) => {
+        if (!ok) drag = null;
+        else if (!gone) commitObjects(label, { type: 'transformObjects', page, ids: [d.obj.id], kinds: [d.obj.kind], from: f, to: t }, d.obj);
+      });
+      return;
+    }
     commitObjects(label, { type: 'transformObjects', page, ids: [d.obj.id], kinds: [d.obj.kind], from: f, to: t }, d.obj);
   }
 
@@ -369,7 +408,14 @@
   function deleteSelected() {
     const o = selectedObj;
     if (!o || settling || drag) return;
-    commitObjects(`Delete ${kindName(o)}`, { type: 'deleteObjects', page, ids: [o.id], kinds: [o.kind] }, null);
+    const go = () => commitObjects(`Delete ${kindName(o)}`, { type: 'deleteObjects', page, ids: [o.id], kinds: [o.kind] }, null);
+    if (doc.signatures && !doc.contentEditWarned) {
+      void confirmed().then((ok) => {
+        if (ok && !gone) go();
+      });
+      return;
+    }
+    go();
   }
 
   /**

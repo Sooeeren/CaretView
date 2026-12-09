@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
 import { heap, loadPdfium, makeObjectDoc, makeTextDoc, openDoc, saveDoc, scratch } from './testkit';
-import { applyLineOp, applyObjectOp, applySetLineText, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectOp } from './pageobjects';
+import { applyLineOp, applyObjectOp, applySetLineText, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectOp } from './pageobjects';
 import type { EditOp, PageObjectInfo, PdfRect, TextRun } from './protocol';
 
 const SUBSET = new Uint8Array(readFileSync(new URL('./fixtures/subset.pdf', import.meta.url)));
@@ -798,5 +798,43 @@ describe('page objects (images and drawings)', () => {
       expect(err).toMatchObject({ code: UNDO_GONE });
       expect(list(doc).map((o) => o.kind)).toEqual(['path']);
     });
+  });
+});
+
+// Signed and permission-locked documents. The locked case is stubbed: PDFium can't write an
+// encrypted file, and a hand-built one would need RC4/AES keys. So the permission bits are
+// fed in through a fake module; the plain-document case runs against the real one.
+describe('docSafety', () => {
+  it('reports zero signatures for a plain document', () => {
+    // Saved and reopened: a document built in memory has no parsed permissions, a loaded file does.
+    const made = makeTextDoc(m, [{ text: 'Hello', x: 72, y: 700, font: 'Helvetica', size: 12 }]);
+    const bytes = saveDoc(m, made);
+    m.FPDF_CloseDocument(made);
+    const opened = openDoc(m, bytes);
+    try {
+      expect(docSafety(m, opened.doc)).toEqual({ signatures: 0, canModify: true });
+    } finally {
+      opened.close();
+    }
+  });
+
+  const stub = (perms: number, sigs = 0) =>
+    ({ FPDF_GetDocPermissions: () => perms, FPDF_GetSignatureCount: () => sigs }) as unknown as WrappedPdfiumModule;
+
+  it('reports canModify false for a document with the modify bit cleared', () => {
+    expect(docSafety(stub(0xfffffffb), 0).canModify).toBe(false);
+    // Printing and copying allowed, modifying not: still locked.
+    expect(docSafety(stub(0xfffff0fb), 0).canModify).toBe(false);
+  });
+
+  it('allows modifying when the bit is set, including the all-ones value of an unencrypted file', () => {
+    expect(docSafety(stub(0xffffffff), 0).canModify).toBe(true);
+    expect(docSafety(stub(-1), 0).canModify).toBe(true);
+    expect(docSafety(stub(0x4), 0).canModify).toBe(true);
+  });
+
+  it('counts signatures, treating an unreadable count as none', () => {
+    expect(docSafety(stub(0xffffffff, 2), 0).signatures).toBe(2);
+    expect(docSafety(stub(0xffffffff, -1), 0).signatures).toBe(0);
   });
 });

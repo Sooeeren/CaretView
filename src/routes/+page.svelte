@@ -221,6 +221,17 @@
       viewer?.goToPage(p);
       t.doc.loadPage(p).then(() => active === t && viewer?.revealRect(p, rect));
     };
+    t.doc.confirmSignedEdit = async () =>
+      (
+        await ask({
+          title: 'Signed document',
+          message: "Changing this page will invalidate the document's signature. Continue?",
+          buttons: [
+            { id: 'cancel', label: 'Cancel' },
+            { id: 'ok', label: 'Continue', primary: true },
+          ],
+        })
+      ).id === 'ok';
     return t;
   }
 
@@ -306,6 +317,8 @@
         sizes = await unlock(t, name, e.message);
       }
       t.doc.reset(sizes);
+      t.doc.canEditContent = t.engine.safety.canModify;
+      t.doc.signatures = t.engine.safety.signatures;
       t.fileName = name;
       t.filePath = path;
       t.restoredDirty = !!opts.restored;
@@ -1593,7 +1606,7 @@
 
   <div class="workspace">
     <ToolRail handOverride={spaceHand} joined={toolPanelOpen && hasToolOptions} ontogglepanel={toggleToolPanel} />
-    {#if toolPanelOpen && hasToolOptions}<ToolPanel category={tools.category} onnewsignature={newSignature} oncollapse={toggleToolPanel} />{/if}
+    {#if toolPanelOpen && hasToolOptions}<ToolPanel category={tools.category} contentLocked={!!active && !active.doc.canEditContent} onnewsignature={newSignature} oncollapse={toggleToolPanel} />{/if}
 
     <main class="stage">
       {#if active}

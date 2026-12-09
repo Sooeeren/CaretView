@@ -48,7 +48,9 @@ export class PdfEngine {
       }
       this.pending.delete(msg.reqId);
       switch (msg.type) {
-        case 'opened': return p.resolve(msg.pages);
+        case 'opened':
+          this.safety = { signatures: msg.signatures, canModify: msg.canModify };
+          return p.resolve(msg.pages);
         case 'rendered': return p.resolve(msg.bitmap);
         case 'pageData': return p.resolve(msg.data);
         case 'annots': return p.resolve(msg.annots);
@@ -77,6 +79,9 @@ export class PdfEngine {
     this.worker.postMessage(build(reqId), transfer);
     return { reqId, promise };
   }
+
+  /** What the open document says about being changed; read from the last open or unlock. */
+  safety = { signatures: 0, canModify: true };
 
   /** Rejects with PasswordError if the document needs a password; then call unlock(). */
   open(data: ArrayBuffer): Promise<PageSize[]> {

@@ -43,6 +43,15 @@ export class DocState {
   selectedObject = $state<{ page: number; id: number; kind: PageObjectInfo['kind'] } | null>(null);
   /** Whether this document's text can be edited; the app sets it when a document opens. */
   canEditContent = $state(true);
+  /** How many signatures the document carries; editing content invalidates them. */
+  signatures = $state(0);
+  /** The signed-document warning was accepted, so it isn't asked again for this document. */
+  contentEditWarned = $state(false);
+  /**
+   * Set by the app: asks whether to edit a signed document anyway. Resolves true on confirm.
+   * Defaults to refusing, so nothing edits a signed document unasked.
+   */
+  confirmSignedEdit: () => Promise<boolean> = async () => false;
   /** Bumped by the viewer each time a page's re-render after an edit reaches the screen. */
   readonly painted = new SvelteMap<number, number>();
   /** Ask a page's edit layer to open a text box for editing (double-click in Select). */
@@ -110,6 +119,7 @@ export class DocState {
 
   reset(pages: PageSize[]) {
     this.docGen++;
+    this.contentEditWarned = false;
     this.clearPages(pages);
     this.cancelSearch();
     this.search.matches = [];

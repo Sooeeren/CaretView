@@ -33,7 +33,7 @@ import type {
 import { widenRight, type Rotation } from './coords';
 import { createMem, type WasmMem } from './wasmmem';
 import { findAll, type FindOptions } from './text';
-import { applyLineOp, applyObjectOp, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
+import { applyLineOp, applyObjectOp, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
 
 const FPDF_ANNOT = 0x01;
 const FPDF_LCD_TEXT = 0x02;
@@ -1574,12 +1574,12 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
   switch (msg.type) {
     case 'open':
       queue.length = 0;
-      now(msg.reqId, () => post({ type: 'opened', reqId: msg.reqId, pages: load(new Uint8Array(msg.data), '') }));
+      now(msg.reqId, () => post({ type: 'opened', reqId: msg.reqId, pages: load(new Uint8Array(msg.data), ''), ...docSafety(M(), doc) }));
       break;
     case 'unlock':
       now(msg.reqId, () => {
         if (!pendingBytes) throw new Error('No document is waiting for a password');
-        post({ type: 'opened', reqId: msg.reqId, pages: load(pendingBytes, msg.password) });
+        post({ type: 'opened', reqId: msg.reqId, pages: load(pendingBytes, msg.password), ...docSafety(M(), doc) });
       });
       break;
     case 'close':

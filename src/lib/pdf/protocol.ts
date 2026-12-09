@@ -341,7 +341,7 @@ export type ToWorker =
   | { type: 'pageImage'; reqId: number; page: number; scale: number; annots: boolean; format: 'image/png' | 'image/jpeg'; quality?: number };
 
 export type FromWorker =
-  | { type: 'opened'; reqId: number; pages: PageSize[] }
+  | { type: 'opened'; reqId: number; pages: PageSize[]; signatures: number; canModify: boolean }
   | { type: 'rendered'; reqId: number; page: number; bitmap: ImageBitmap }
   | { type: 'pageData'; reqId: number; data: PageData }
   | { type: 'annots'; reqId: number; annots: AnnotInfo[] }

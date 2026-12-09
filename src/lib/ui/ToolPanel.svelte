@@ -10,7 +10,7 @@
   import type { FontFamily } from '$lib/pdf/protocol';
   import Icon from './Icon.svelte';
 
-  let { category, onnewsignature, oncollapse }: { category: string; onnewsignature: () => void; oncollapse: () => void } = $props();
+  let { category, contentLocked = false, onnewsignature, oncollapse }: { category: string; contentLocked?: boolean; onnewsignature: () => void; oncollapse: () => void } = $props();
 
   const cat = $derived(CATEGORIES.find((c) => c.id === category)!);
   // Tools that haven't shipped stay out of sight; the plan lives in PLAN.md, not the UI.
@@ -184,7 +184,7 @@
   {/if}
 
   <div class="spacer"></div>
-  {#if HINTS[v]}<p class="hint">{HINTS[v]}</p>{/if}
+  {#if v === 'edit_text' && contentLocked}<p class="hint">This document doesn't allow changing its content</p>{:else if HINTS[v]}<p class="hint">{HINTS[v]}</p>{/if}
 </aside>
 
 <style>

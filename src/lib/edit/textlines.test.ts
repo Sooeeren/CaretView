@@ -79,6 +79,41 @@ describe('groupRuns', () => {
     expect(groupRuns([a, hasSpace])[0].text).toBe('Hello world');
   });
 
+  it('groups 180 and 270 degree text along its own axis', () => {
+    // 180 deg reads leftward: next run sits at smaller x. Gap 4 pt = 0.4 em.
+    const a = run('Left', 300, 500, 0, { angle: Math.PI, bounds: { left: 270, right: 300, bottom: 498, top: 507 } });
+    const b = run('ward', 266, 500, 0, { angle: Math.PI, bounds: { left: 226, right: 266 - 0, bottom: 498, top: 507 } });
+    b.bounds.right = 266;
+    const l180 = groupRuns([b, a]);
+    expect(l180).toHaveLength(1);
+    expect(l180[0].runIds).toEqual([a.id, b.id]);
+    expect(l180[0].text).toBe('Left ward');
+    // 270 deg reads downward: next run sits at smaller y.
+    const c = run('Down', 300, 400, 0, { angle: -Math.PI / 2, bounds: { left: 293, right: 302, bottom: 370, top: 400 } });
+    const d = run('ward', 300, 366, 0, { angle: -Math.PI / 2, bounds: { left: 293, right: 302, bottom: 326, top: 366 } });
+    const l270 = groupRuns([d, c]);
+    expect(l270).toHaveLength(1);
+    expect(l270[0].runIds).toEqual([c.id, d.id]);
+    expect(l270[0].text).toBe('Down ward');
+  });
+
+  it('treats +pi and -pi as the same direction', () => {
+    const bounds = (l: number, r: number) => ({ left: l, right: r, bottom: 498, top: 507 });
+    const a = run('Left', 300, 500, 0, { angle: Math.PI, bounds: bounds(270, 300) });
+    const b = run('ward', 266, 500, 0, { angle: -Math.PI, bounds: bounds(226, 266) });
+    expect(groupRuns([a, b])).toHaveLength(1);
+  });
+
+  it('joins overlapping and out-of-order runs (negative gap)', () => {
+    const a = run('Hello', 100, 700, 50);
+    const b = run('lo', 140, 700, 20); // overlaps a by 10 pt, gap -1 em
+    const lines = groupRuns([b, a]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0].runIds).toEqual([a.id, b.id]);
+    expect(lines[0].bounds.right).toBe(160);
+    expect(lines[0].text).toBe('Hellolo');
+  });
+
   it('orders lines top to bottom and groups in reading order', () => {
     const low = run('low', 50, 100, 20);
     const high = run('high', 50, 700, 20);

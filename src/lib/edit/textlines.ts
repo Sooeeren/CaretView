@@ -40,6 +40,15 @@ function project(b: PdfRect, ux: number, uy: number): [number, number] {
   return [Math.min(xs[0], xs[1]) + Math.min(ys[0], ys[1]), Math.max(xs[0], xs[1]) + Math.max(ys[0], ys[1])];
 }
 
+/** Smallest absolute difference between two angles; +pi and -pi are the same direction. */
+function angleDiff(a: number, b: number): number {
+  const d = a - b;
+  return Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+}
+
+/** Highest run id per line, cached so lineAt does not rescan runIds on every hit-test. */
+const topId = new WeakMap<TextLine, number>();
+
 function sameColor(a: RGB, b: RGB): boolean {
   return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 }
@@ -47,9 +56,10 @@ function sameColor(a: RGB, b: RGB): boolean {
 /**
  * Merges runs that sit on one baseline into editable lines.
  *
- * One sort by position along the baseline, then a greedy merge into the open
- * lines of the same font, so a page of thousands of runs stays well under a
- * millisecond or two.
+ * One sort by position along the baseline, then a greedy merge: each run is
+ * checked against the open lines of its font (a bucket scan, so cost grows
+ * with runs x lines per font). A 2,000-run, 100-line page is covered by a
+ * timing test in textlines.test.ts.
  */
 export function groupRuns(runs: TextRun[]): TextLine[] {
   // Position along each run's own baseline axis. Runs that can share a line
@@ -76,7 +86,7 @@ export function groupRuns(runs: TextRun[]): TextLine[] {
       const f = o.first;
       if (
         Math.abs(f.fontSize - run.fontSize) > SIZE_TOLERANCE * f.fontSize ||
-        Math.abs(f.angle - run.angle) > ANGLE_TOLERANCE ||
+        angleDiff(f.angle, run.angle) > ANGLE_TOLERANCE ||
         !sameColor(f.color, run.color) ||
         // Offset measured in the line's own frame so rotated text works too.
         Math.abs(-run.baseline.x * o.uy + run.baseline.y * o.ux - o.d) > BASELINE_TOLERANCE * f.fontSize
@@ -118,7 +128,7 @@ function finish(o: Open): TextLine {
     bounds.right = Math.max(bounds.right, r.bounds.right);
     bounds.top = Math.max(bounds.top, r.bounds.top);
   }
-  return {
+  const line: TextLine = {
     runIds: runs.map((r) => r.id),
     text,
     bounds,
@@ -128,6 +138,8 @@ function finish(o: Open): TextLine {
     font: first.font,
     color: first.color
   };
+  topId.set(line, Math.max(...line.runIds));
+  return line;
 }
 
 /**
@@ -155,7 +167,7 @@ export function lineAt(lines: TextLine[], x: number, y: number, slop = 2): TextL
     }
     const [pu, pv] = local(x, y);
     if (pu < minU - slop || pu > maxU + slop || pv < minV - slop || pv > maxV + slop) continue;
-    const top = Math.max(...line.runIds);
+    const top = topId.get(line) ?? Math.max(...line.runIds);
     if (top > bestTop) { bestTop = top; best = line; }
   }
   return best;

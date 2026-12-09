@@ -62,10 +62,22 @@ export class DocState {
   private generation = 0;
 
   constructor(private engine: PdfEngine) {
-    engine.onChange((pages, layout) => {
-      if (layout) this.relayout(layout);
-      else for (const p of pages) this.refreshAnnots(p);
+    engine.onChange((pages, layout, content) => {
+      if (layout) return this.relayout(layout);
+      for (const p of pages) {
+        if (content) this.refreshText(p);
+        this.refreshAnnots(p);
+      }
     });
+  }
+
+  /** The page's own text changed: drop its cached text (offsets into it are stale) and reload it. */
+  private refreshText(page: number) {
+    const had = this.pageData.has(page) || this.loadingData.has(page);
+    this.pageData.delete(page);
+    this.loadingData.delete(page);
+    if (this.selection?.page === page) this.selection = null;
+    if (had) this.ensurePage(page);
   }
 
   reset(pages: PageSize[]) {

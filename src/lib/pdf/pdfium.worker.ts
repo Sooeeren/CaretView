@@ -33,6 +33,7 @@ import type {
 import { widenRight, type Rotation } from './coords';
 import { createMem, type WasmMem } from './wasmmem';
 import { findAll, type FindOptions } from './text';
+import { applyLineOp, emptyObjectTrash, knownCharsOf, listTextRuns, type ObjectTrash } from './pageobjects';
 
 const FPDF_ANNOT = 0x01;
 const FPDF_LCD_TEXT = 0x02;
@@ -1045,6 +1046,8 @@ function flatten(): ArrayBuffer {
 /** Deleted pages live on here so undo can put them back, annotations and all. */
 let trash = 0;
 let trashCount = 0;
+/** Text objects taken off pages by line edits, kept for undo (see pageobjects.ts). */
+const objectTrash: ObjectTrash = new Map();
 const sources = new Map<number, { doc: number; ptr: number }>();
 let nextSource = 1;
 
@@ -1258,6 +1261,9 @@ function restoreSnapshot(id: number) {
     throw new Error("Couldn't bring the page back");
   }
   closeForm();
+  // Kept text objects belong to the old document and can't move to the new one, so undoing
+  // a text edit made before this point reports that it can't be undone any more.
+  emptyObjectTrash(m, objectTrash);
   m.FPDF_CloseDocument(doc);
   free(docPtr);
   doc = next;
@@ -1277,12 +1283,14 @@ function closeExtras() {
   if (trash) m.FPDF_CloseDocument(trash);
   trash = 0;
   trashCount = 0;
+  // Before the document closes: the objects still point at its fonts.
+  emptyObjectTrash(m, objectTrash);
   imageCache.clear();
 }
 
 // ---- edits --------------------------------------------------------------------------------------------
 
-type Applied = { inverse: EditOp; pages: number[]; layout?: PageSize[] };
+type Applied = { inverse: EditOp; pages: number[]; layout?: PageSize[]; content?: boolean };
 
 function apply(op: EditOp): Applied {
   const m = M();
@@ -1444,6 +1452,13 @@ function apply(op: EditOp): Applied {
       );
       return { inverse: { type: 'setPageBoxes', pages: op.pages, media: old.map((o) => o.media), crop: old.map((o) => o.crop) }, ...all() };
     }
+    case 'setLineText':
+    case 'restoreLine': {
+      const { inverse } = withPage(op.page, (page) => applyLineOp(m, doc, page, op, objectTrash));
+      // The page's own text changed, not just its annotations: search must read it again.
+      textCache.delete(op.page);
+      return { inverse, pages: [op.page], content: true };
+    }
     case 'setPageBoxes': {
       const old = op.pages.map((p, i) =>
         withPage(p, (page) => {
@@ -1588,6 +1603,16 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
         reqId: msg.reqId,
         priority: -2e9,
         run: () => post({ type: 'annots', reqId: msg.reqId, annots: pageAnnots(msg.page) }),
+      });
+      break;
+    case 'textRuns':
+      enqueue({
+        reqId: msg.reqId,
+        priority: -2e9,
+        run: () => {
+          const runs = withPage(msg.page, (page) => listTextRuns(M(), page));
+          post({ type: 'textRuns', reqId: msg.reqId, runs, knownChars: knownCharsOf(runs) });
+        },
       });
       break;
     case 'allAnnots': {

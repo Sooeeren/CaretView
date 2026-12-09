@@ -1,7 +1,7 @@
 // Main-thread handle to the PDFium worker: promise-based, with cancellable requests,
 // streamed search results and a change signal after edits.
 
-import type { AnnotInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageSize, PdfRect, SearchMatch, ToWorker } from './protocol';
+import type { AnnotInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageSize, PdfRect, SearchMatch, TextRun, ToWorker } from './protocol';
 import type { FindOptions } from './text';
 import PdfiumWorker from './pdfium.worker?worker';
 
@@ -19,8 +19,12 @@ export class CancelledError extends Error {
 
 export class PasswordError extends Error {}
 
-/** Called after every edit with the pages that changed, and the new page sizes when pages were added, removed or moved. */
-export type ChangeListener = (pages: number[], layout?: PageSize[]) => void;
+/**
+ * Called after every edit with the pages that changed, and the new page sizes when pages were
+ * added, removed or moved. `content` is true when the pages' own content changed (their text
+ * and layout, not just annotations), so cached page text is stale.
+ */
+export type ChangeListener = (pages: number[], layout?: PageSize[], content?: boolean) => void;
 
 export class PdfEngine {
   private worker = new PdfiumWorker();
@@ -47,11 +51,12 @@ export class PdfEngine {
         case 'rendered': return p.resolve(msg.bitmap);
         case 'pageData': return p.resolve(msg.data);
         case 'annots': return p.resolve(msg.annots);
+        case 'textRuns': return p.resolve({ runs: msg.runs, knownChars: new Map(Object.entries(msg.knownChars).map(([k, v]) => [k, new Set(v)])) });
         case 'outline': return p.resolve(msg.items);
         case 'fields': return p.resolve(msg.fields);
         case 'searchProgress': return p.resolve(undefined);
         case 'applied':
-          for (const fn of this.changeListeners) fn(msg.pages, msg.layout);
+          for (const fn of this.changeListeners) fn(msg.pages, msg.layout, msg.content);
           return p.resolve(msg.inverse);
         case 'saved': return p.resolve(msg.data);
         case 'source': return p.resolve({ id: msg.id, pages: msg.pages });
@@ -90,6 +95,11 @@ export class PdfEngine {
 
   annots(page: number): Promise<AnnotInfo[]> {
     return this.request<AnnotInfo[]>((reqId) => ({ type: 'annots', reqId, page })).promise;
+  }
+
+  /** The visible text objects on a page, and per subset font the characters already printed in it. */
+  textRuns(page: number): Promise<{ runs: TextRun[]; knownChars: Map<string, Set<string>> }> {
+    return this.request<{ runs: TextRun[]; knownChars: Map<string, Set<string>> }>((reqId) => ({ type: 'textRuns', reqId, page })).promise;
   }
 
   allAnnots() {

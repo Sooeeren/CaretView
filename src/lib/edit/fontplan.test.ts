@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FontInfo } from '../pdf/protocol';
-import { planFont, WIN_ANSI } from './fontplan';
+import { outsideWinAnsi, planFont, standardFontFor, WIN_ANSI } from './fontplan';
 
 const font = (over: Partial<FontInfo> = {}): FontInfo => ({
   name: 'AAAAAA+Test',
@@ -90,6 +90,23 @@ describe('planFont', () => {
 
   it('a known character outside WinAnsi keeps', () => {
     expect(planFont(font(), '日本', known('日本'))).toEqual({ kind: 'keep' });
+  });
+});
+
+describe('standardFontFor', () => {
+  it('maps style flags to the same standard font planFont picks', () => {
+    expect(standardFontFor(font())).toBe('Helvetica');
+    expect(standardFontFor(font({ serif: true, bold: true }))).toBe('Times-Bold');
+    expect(standardFontFor(font({ mono: true, italic: true }))).toBe('Courier-Oblique');
+    const f = font({ serif: true, italic: true });
+    expect(planFont(f, 'x', known(''))).toEqual({ kind: 'standard', font: standardFontFor(f) });
+  });
+});
+
+describe('outsideWinAnsi', () => {
+  it('lists characters a standard font cannot show, once each, in order', () => {
+    expect(outsideWinAnsi('a日b😀日')).toEqual(['日', '😀']);
+    expect(outsideWinAnsi('Héllo €')).toEqual([]);
   });
 });
 

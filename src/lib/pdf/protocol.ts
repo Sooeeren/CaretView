@@ -229,7 +229,43 @@ export type EditOp =
   /** Add blank space on the right of each page for notes, `fraction` of its width. */
   | { type: 'widenPages'; pages: number[]; fraction: number }
   /** Set each page's media and crop boxes (the inverse of widenPages). */
-  | { type: 'setPageBoxes'; pages: number[]; media: PdfRect[]; crop: (PdfRect | null)[] };
+  | { type: 'setPageBoxes'; pages: number[]; media: PdfRect[]; crop: (PdfRect | null)[] }
+  // ---- page content (M8) ----
+  /**
+   * Replace the text of one line made of the text objects `runIds` (object indices from
+   * textRuns; `runIds[0]` is the run the line starts with). `expect` is that run's current
+   * text: if it no longer matches, the page changed and nothing is done. Empty text removes
+   * the line.
+   */
+  | { type: 'setLineText'; page: number; runIds: number[]; expect: string; text: string; style?: LineStyle }
+  /** Undo of setLineText (built by the worker, never by the UI). */
+  | {
+      type: 'restoreLine';
+      page: number;
+      /** Index of the new text object the edit inserted, deleted on undo; -1 if it inserted none. */
+      remove: number;
+      /** Worker-side id of the original objects the edit took off the page; -1 if none. */
+      trash: number;
+      /** Those objects' original indices, ascending; each goes back exactly there. */
+      at: number[];
+      /** Text the edited object has now (at `remove`, or `kept.at`): a stale-page check. '' if none. */
+      expect: string;
+      /** The line's original first-run text: put back on `kept`, and what a redo expects to find. */
+      text: string;
+      /** An original object edited in place: its current index, and the matrix and RGBA fill to restore. */
+      kept?: { at: number; matrix: number[]; color: RGBA };
+      /** The forward edit's runIds and style, so undoing this (redo) repeats it exactly. */
+      runIds: number[];
+      style?: LineStyle;
+    };
+
+export type RGBA = [number, number, number, number]; // 0-255
+
+/** Style changes for an edited line. `fontSize` is the size on the page, in points. */
+export interface LineStyle {
+  color?: RGB;
+  fontSize?: number;
+}
 
 /** Ops that change the number, order or size of pages. */
 export const PAGE_OPS = new Set<EditOp['type']>([
@@ -265,6 +301,8 @@ export type ToWorker =
   | { type: 'cancel'; reqIds: number[] }
   | { type: 'pageData'; reqId: number; page: number }
   | { type: 'annots'; reqId: number; page: number }
+  /** The visible text objects on a page, for editing page content. */
+  | { type: 'textRuns'; reqId: number; page: number }
   | { type: 'allAnnots'; reqId: number }
   | { type: 'fields'; reqId: number; page: number }
   /** A copy of the document with fields and annotations baked into the pages. */
@@ -287,12 +325,17 @@ export type FromWorker =
   | { type: 'rendered'; reqId: number; page: number; bitmap: ImageBitmap }
   | { type: 'pageData'; reqId: number; data: PageData }
   | { type: 'annots'; reqId: number; annots: AnnotInfo[] }
+  /** knownChars: subset font base name to the distinct characters printed in it on that page. */
+  | { type: 'textRuns'; reqId: number; runs: TextRun[]; knownChars: Record<string, string> }
   | { type: 'outline'; reqId: number; items: OutlineItem[] }
   | { type: 'fields'; reqId: number; fields: FieldInfo[] }
   /** Search streams results; `done` marks the last message. */
   | { type: 'searchProgress'; reqId: number; matches: SearchMatch[]; pagesDone: number; done: boolean }
-  /** `layout` is present when pages were added, removed, reordered or resized. */
-  | { type: 'applied'; reqId: number; inverse: EditOp; pages: number[]; layout?: PageSize[] }
+  /**
+   * `layout` is present when pages were added, removed, reordered or resized. `content` is
+   * true when the pages' own content (not just annotations) changed, so their text is stale.
+   */
+  | { type: 'applied'; reqId: number; inverse: EditOp; pages: number[]; layout?: PageSize[]; content?: boolean }
   | { type: 'source'; reqId: number; id: number; pages: number }
   | { type: 'rects'; reqId: number; rects: (PdfRect | null)[] }
   | { type: 'saved'; reqId: number; data: ArrayBuffer }

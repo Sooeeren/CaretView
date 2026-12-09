@@ -41,7 +41,8 @@ export const WIN_ANSI: ReadonlySet<string> = new Set([
   ...Array.from({ length: 0x100 - 0xa0 }, (_, i) => String.fromCharCode(0xa0 + i)),
 ]);
 
-function standardFont(f: FontInfo): StandardFont {
+/** The standard font closest in style to `f` (used wherever a fallback font is needed). */
+export function standardFontFor(f: FontInfo): StandardFont {
   const family = f.mono ? 'Courier' : f.serif ? 'Times' : 'Helvetica';
   if (family === 'Times') {
     if (f.bold && f.italic) return 'Times-BoldItalic';
@@ -56,7 +57,7 @@ function standardFont(f: FontInfo): StandardFont {
 }
 
 /** Characters of `text` (by code point) outside WinAnsi, unique, in order of first appearance. */
-function outsideWinAnsi(text: string): string[] {
+export function outsideWinAnsi(text: string): string[] {
   const out: string[] = [];
   for (const ch of text) if (!WIN_ANSI.has(ch) && !out.includes(ch)) out.push(ch);
   return out;
@@ -86,5 +87,5 @@ export function planFont(font: FontInfo, newText: string, knownChars: ReadonlySe
   if (allKnown) return { kind: 'keep' };
 
   const bad = outsideWinAnsi(newText);
-  return bad.length ? { kind: 'unsupported', chars: bad } : { kind: 'standard', font: standardFont(font) };
+  return bad.length ? { kind: 'unsupported', chars: bad } : { kind: 'standard', font: standardFontFor(font) };
 }

@@ -1,4 +1,5 @@
 <script lang="ts" module>
+  import type { TextLine } from '$lib/edit/textlines';
   import type { AnnotInfo, LinkInfo, MarkupSubtype, PdfRect, RGB } from '$lib/pdf/protocol';
 
   /** What the overlay asks the app to do; the app turns these into undoable edits. */
@@ -10,7 +11,7 @@
     /** The mouse rests on an internal link (null when it leaves one), for a preview. */
     hoverLink?(link: LinkInfo | null, at: { x: number; y: number }): void;
     /** Right-click on a page: what is under the pointer, for the app's context menu. */
-    context?(e: MouseEvent, hit: { page: number; annot?: AnnotInfo; link?: LinkInfo }): void;
+    context?(e: MouseEvent, hit: { page: number; annot?: AnnotInfo; link?: LinkInfo; line?: TextLine }): void;
   }
 </script>
 

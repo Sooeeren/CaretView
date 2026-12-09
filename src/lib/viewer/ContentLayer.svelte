@@ -7,11 +7,13 @@
   // The Edit Text tool's layer: outlines the page's editable text lines on hover and
   // selects one on click. The inline editor (a later task) opens on the selected line.
   // It sits above the text layer and only takes pointer input while the tool is active,
-  // so every other tool sees the page as before.
+  // so every other tool sees the page as before. That also keeps EditLayer inert for
+  // this tool: it ignores unknown tool ids, and this layer sits on top of it anyway.
   import type { DocState } from '$lib/doc.svelte';
   import { displaySize, pageRectToView, viewToPage } from '$lib/pdf/coords';
   import { lineAt, type TextLine } from '$lib/edit/textlines';
   import { tools } from '$lib/tools.svelte';
+  import type { OverlayActions } from './PageOverlay.svelte';
 
   let {
     doc,
@@ -20,7 +22,17 @@
     height,
     hand,
     flash,
-  }: { doc: DocState; page: number; width: number; height: number; hand: boolean; flash?: (message: string) => void } = $props();
+    context,
+  }: {
+    doc: DocState;
+    page: number;
+    width: number;
+    height: number;
+    hand: boolean;
+    flash?: (message: string) => void;
+    /** The page's context menu (this layer covers PageOverlay, so right-clicks arrive here). */
+    context?: OverlayActions['context'];
+  } = $props();
 
   let el: HTMLDivElement;
   const geo = $derived(doc.pageData.get(page)?.geometry);
@@ -54,7 +66,7 @@
     if (!active && doc.selectedLine?.page === page) doc.selectedLine = null;
   });
   $effect(() => {
-    if (!cache) hover = null;
+    if (!cache || !active) hover = null;
   });
 
   const viewRect = (l: TextLine) => pageRectToView(geo!, l.bounds, scale);
@@ -78,16 +90,40 @@
     if (l !== hover) hover = l;
   }
 
-  function onDown(e: PointerEvent) {
-    if (e.button !== 0) return;
-    // Let go of a field that still has focus, so its edit is saved before the click lands.
-    const focused = document.activeElement;
-    if (focused instanceof HTMLElement && (focused.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName))) focused.blur();
-    const l = lineUnder(e);
+  function pick(l: TextLine | undefined) {
     doc.selection = null;
     doc.selectedAnnot = null;
     doc.selectedGroup = null;
     doc.selectedLine = l ? { page, runIds: [...l.runIds] } : null;
+  }
+
+  /** A finger that went down: selects on release if it stayed put, else it scrolled. */
+  let touch: { id: number; x: number; y: number } | null = null;
+
+  function onUp(e: PointerEvent) {
+    const t = touch;
+    touch = null;
+    if (!t || t.id !== e.pointerId || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 6) return;
+    pick(lineUnder(e));
+  }
+
+  function onContext(e: MouseEvent) {
+    const l = lineUnder(e);
+    pick(l);
+    context?.(e, { page, line: l });
+  }
+
+  function onDown(e: PointerEvent) {
+    if (e.button !== 0) return;
+    if (e.pointerType === 'touch') {
+      // Leave touch to the browser so a finger still scrolls; a tap selects on release.
+      touch = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      return;
+    }
+    // Let go of a field that still has focus, so its edit is saved before the click lands.
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && (focused.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName))) focused.blur();
+    pick(lineUnder(e));
     e.preventDefault();
   }
 
@@ -110,6 +146,9 @@
   style:height="{height}px"
   onpointerdown={onDown}
   onpointermove={onMove}
+  onpointerup={onUp}
+  onpointercancel={() => (touch = null)}
+  oncontextmenu={onContext}
   onpointerleave={() => (hover = null)}
 >
   {#if active && geo}
@@ -132,6 +171,7 @@
   }
   .content.active {
     pointer-events: auto;
+    touch-action: pan-x pan-y;
     cursor: default;
   }
   .content.active.over {

@@ -722,7 +722,7 @@
         <PageOverlay {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={overlayActions} />
         <FormLayer {doc} page={i} width={layout.w[i]} {hand} />
         <EditLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={editActions} />
-        <ContentLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} flash={editActions.flash} />
+        <ContentLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} flash={editActions.flash} context={overlayActions.context} />
       </div>
     {/each}
   </div>

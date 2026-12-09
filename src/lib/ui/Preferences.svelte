@@ -75,6 +75,13 @@
       </label>
       <p class="hint">The zoom above is used for documents opened for the first time{s.rememberPosition ? '' : ', and every time while this is off'}.</p>
 
+      <h2>Updates</h2>
+      <label class="check">
+        <input type="checkbox" checked={s.updateChecks === 'on'} disabled={!isTauri} onchange={(e) => settings.set('updateChecks', e.currentTarget.checked ? 'on' : 'off')} />
+        Check for updates automatically
+      </label>
+      <p class="hint">Once a day CaretView asks GitHub whether a new version is out; nothing about you or your files is sent. Help › Check for Updates… checks right away.</p>
+
       <h2>Appearance</h2>
       <label class="row">
         <span>Theme</span>

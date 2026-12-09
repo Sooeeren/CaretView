@@ -9,6 +9,7 @@
   import { settings, type ZoomChoice } from '../settings.svelte';
   import { ACCENTS, THEMES, type AccentChoice, type ThemeChoice } from './theme';
   import { isTauri } from '../files';
+  import Icon from './Icon.svelte';
 
   let {
     open = $bindable(false),
@@ -31,7 +32,9 @@
     dark?: boolean;
   } = $props();
 
-  const STEPS = ['welcome', 'look', 'accent', 'name', 'opening', 'done'] as const;
+  type Step = 'welcome' | 'look' | 'accent' | 'name' | 'opening' | 'updates' | 'done';
+  // Update checks only exist in the desktop app; the browser build skips the question.
+  const STEPS: readonly Step[] = ['welcome', 'look', 'accent', 'name', 'opening', ...(isTauri ? (['updates'] as const) : []), 'done'];
   const ZOOMS: { id: ZoomChoice; label: string; hint: string }[] = [
     { id: 'fit_width', label: 'Fit width', hint: 'Pages fill the window from side to side' },
     { id: 'fit_page', label: 'Fit page', hint: 'A whole page is always in view' },
@@ -220,6 +223,38 @@
                   Reopen my tabs when I start the app
                 </label>
               {/if}
+            {:else if STEPS[step] === 'updates'}
+              <h1 class="st" style:--i="0">Stay up to date?</h1>
+              <p class="lead st" style:--i="1">
+                Once a day CaretView can ask GitHub whether a new version is out, and show you what changed before you install it.
+                Nothing about you or your files is sent.
+              </p>
+              <div class="zooms two" role="radiogroup" aria-label="Update checks">
+                <button
+                  class="zoom st"
+                  style:--i="2"
+                  role="radio"
+                  aria-checked={s.updateChecks === 'on'}
+                  class:on={s.updateChecks === 'on'}
+                  onclick={() => settings.set('updateChecks', 'on')}
+                >
+                  <span class="frame icon"><Icon name="download" size={22} /></span>
+                  <span class="name">Check automatically</span>
+                  <small>A popup tells you when an update is ready</small>
+                </button>
+                <button
+                  class="zoom st"
+                  style:--i="3"
+                  role="radio"
+                  aria-checked={s.updateChecks === 'off'}
+                  class:on={s.updateChecks === 'off'}
+                  onclick={() => settings.set('updateChecks', 'off')}
+                >
+                  <span class="frame icon"><Icon name="close" size={22} /></span>
+                  <span class="name">Don't check</span>
+                  <small>CaretView never goes online; use Help › Check for Updates…</small>
+                </button>
+              </div>
             {:else}
               <div class="hero">
                 <svg class="done" viewBox="0 0 52 52" aria-hidden="true">
@@ -583,6 +618,15 @@
     grid-template-columns: repeat(3, 1fr);
     gap: 12px;
     margin-bottom: 20px;
+  }
+  .zooms.two {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .frame.icon {
+    color: var(--muted);
+  }
+  .zoom.on .frame.icon {
+    color: var(--accent);
   }
   .zoom {
     align-items: flex-start;

@@ -35,6 +35,8 @@
   import CommentsPanel from '$lib/ui/CommentsPanel.svelte';
   import StatusBar from '$lib/ui/StatusBar.svelte';
   import Dialog, { type DialogSpec } from '$lib/ui/Dialog.svelte';
+  import UpdateDialog from '$lib/ui/UpdateDialog.svelte';
+  import { checkForUpdate, dueForCheck, lastCheck, relaunchApp, type AvailableUpdate } from '$lib/updates';
   import CommandPalette from '$lib/ui/CommandPalette.svelte';
   import type { PaletteCommand } from '$lib/palette';
   import { addRecent, loadRecent, removeRecent, storeRecent } from '$lib/recent';
@@ -315,6 +317,77 @@
   }
 
   /** Before closing the window: ask about every unsaved document, discarding nothing until all are answered. */
+  // ---- updates ------------------------------------------------------------------------
+  // The only network request the app makes, and only once the user said yes. The main
+  // window checks a few seconds after starting (never slowing a file that is opening),
+  // at most once a day; Help › Check for Updates… checks now and says what it found.
+
+  let update = $state<AvailableUpdate | null>(null);
+  let updateState = $state<'ready' | 'installing' | 'failed'>('ready');
+  let updateProgress = $state<number | null>(null);
+  let updateError = $state('');
+
+  async function startupUpdateCheck() {
+    // People who finished setup before updates existed are asked once, here.
+    if (settings.value.updateChecks === 'unasked' && !setupOpen) {
+      const r = await ask({
+        title: 'Check for updates automatically?',
+        message:
+          'Once a day CaretView can ask GitHub whether a new version is out, and show you what changed. Nothing about you or your files is sent. You can change this in Preferences.',
+        buttons: [
+          { id: 'off', label: "Don't check" },
+          { id: 'on', label: 'Check automatically', primary: true },
+        ],
+      });
+      settings.set('updateChecks', r.id === 'on' ? 'on' : 'off');
+    }
+    if (!dueForCheck(settings.value.updateChecks, lastCheck(), Date.now())) return;
+    try {
+      const u = await checkForUpdate();
+      if (u) showUpdate(u);
+    } catch {
+      // Offline, or the newest release has no update file: say nothing, try again tomorrow.
+    }
+  }
+
+  async function checkUpdatesNow() {
+    try {
+      const u = await checkForUpdate();
+      if (u) return showUpdate(u);
+      await ask({ title: "You're up to date", message: 'This is the newest version of CaretView.', buttons: [{ id: 'ok', label: 'OK', primary: true }] });
+    } catch (e) {
+      await ask({
+        title: "Couldn't check for updates",
+        message: "CaretView couldn't get the newest version from GitHub. Check that you're online, or try again later.",
+        detail: String(e instanceof Error ? e.message : e),
+        buttons: [{ id: 'ok', label: 'OK', primary: true }],
+      });
+    }
+  }
+
+  function showUpdate(u: AvailableUpdate) {
+    updateState = 'ready';
+    updateProgress = null;
+    updateError = '';
+    update = u;
+  }
+
+  async function installUpdate() {
+    const u = update;
+    if (!u) return;
+    // The installer closes the app, so unsaved changes are settled first, as on Exit.
+    if (!(await confirmAll())) return;
+    updateState = 'installing';
+    updateProgress = null;
+    try {
+      await u.install((p) => (updateProgress = p));
+      await relaunchApp();
+    } catch (e) {
+      updateState = 'failed';
+      updateError = `The update could not be installed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
   async function confirmAll(): Promise<boolean> {
     commitTyping();
     const discarded: Tab[] = [];
@@ -1072,6 +1145,7 @@
     },
     flatten: exportFlattened,
     default_app: () => openDefaultAppSettings().catch(report),
+    check_updates: () => void checkUpdatesNow(),
     palette: () => (paletteOpen = true),
     clear_recent: () => setRecent([]),
   };
@@ -1307,7 +1381,7 @@
     },
     {
       label: 'Help',
-      items: [soon('Keyboard Shortcuts', 'M6'), { id: 'default_app', label: 'Set as Default PDF App…', disabled: !isTauri }, { id: 'setup', label: 'Setup Assistant…' }, { sep: true }, { id: 'about', label: 'About CaretView' }],
+      items: [soon('Keyboard Shortcuts', 'M6'), { id: 'check_updates', label: 'Check for Updates…', disabled: !isTauri }, { id: 'default_app', label: 'Set as Default PDF App…', disabled: !isTauri }, { id: 'setup', label: 'Setup Assistant…' }, { sep: true }, { id: 'about', label: 'About CaretView' }],
     },
   ]);
 
@@ -1574,6 +1648,10 @@
       else await openMovedTab(new URLSearchParams(location.search)).catch(report);
     });
     const offOpen = started.then(() => onOpenRequests(openPath, !isMainWindow));
+    let updateTimer: ReturnType<typeof setTimeout> | undefined;
+    started.then(() => {
+      if (isTauri && isMainWindow) updateTimer = setTimeout(() => void startupUpdateCheck(), 5000);
+    });
     // Settings and theme changed in another window.
     const onStorage = (e: StorageEvent) => {
       if (e.key === 'pdfreader.theme') setTheme(savedTheme());
@@ -1601,6 +1679,7 @@
     return () => {
       window.removeEventListener('wheel', noPageZoom);
       clearInterval(timer);
+      clearTimeout(updateTimer);
       offDrop.then((fn) => fn());
       offOpen.then((fn) => fn());
       offClose.then((fn) => fn());
@@ -1803,6 +1882,7 @@
   <Preferences bind:open={prefsOpen} {theme} ontheme={setTheme} {accent} onaccent={setAccent} {accountName} {dark} />
   <SetupAssistant bind:open={setupOpen} {theme} ontheme={setTheme} {accent} onaccent={setAccent} {accountName} {dark} onopenfile={openDialog} />
   <CommandPalette bind:open={paletteOpen} commands={paletteCommands} onrun={command} />
+  <UpdateDialog {update} state={updateState} progress={updateProgress} error={updateError} onupdate={installUpdate} onlater={() => (update = null)} />
   <Dialog spec={dialog} onclose={closeDialog} />
   <SignaturePad bind:open={signatureOpen} onsave={onSignatureSaved} />
   <input bind:this={fileInput} type="file" accept="application/pdf,.pdf" hidden onchange={onPicked} />

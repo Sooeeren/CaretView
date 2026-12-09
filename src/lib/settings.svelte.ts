@@ -23,6 +23,13 @@ export const MEMORY_CHOICES = [
 ] as const;
 export type MemoryChoice = (typeof MEMORY_CHOICES)[number]['id'];
 
+/**
+ * Whether CaretView asks GitHub for new versions. 'unasked' counts as off: nothing goes over
+ * the network until the user has said yes, in the setup assistant or when asked once.
+ */
+export const UPDATE_CHOICES = [{ id: 'unasked' }, { id: 'on' }, { id: 'off' }] as const;
+export type UpdateChoice = (typeof UPDATE_CHOICES)[number]['id'];
+
 export interface Settings {
   /** Name written on new comments and stamps. Empty means the Windows account name. */
   authorName: string;
@@ -33,9 +40,11 @@ export interface Settings {
   /** Reopen the tabs that were open when the app closed (desktop app). */
   restoreTabs: boolean;
   memory: MemoryChoice;
+  /** Check for a new version once a day (desktop app). */
+  updateChecks: UpdateChoice;
 }
 
-export const DEFAULT_SETTINGS: Settings = { authorName: '', defaultZoom: 'fit_width', rememberPosition: true, restoreTabs: true, memory: 'normal' };
+export const DEFAULT_SETTINGS: Settings = { authorName: '', defaultZoom: 'fit_width', rememberPosition: true, restoreTabs: true, memory: 'normal', updateChecks: 'unasked' };
 
 /** Settings from storage: anything missing, unknown or malformed falls back to its default. */
 export function parseSettings(stored: string | null): Settings {
@@ -51,6 +60,7 @@ export function parseSettings(stored: string | null): Settings {
     rememberPosition: typeof v.rememberPosition === 'boolean' ? v.rememberPosition : DEFAULT_SETTINGS.rememberPosition,
     restoreTabs: typeof v.restoreTabs === 'boolean' ? v.restoreTabs : DEFAULT_SETTINGS.restoreTabs,
     memory: pick(v.memory, MEMORY_CHOICES, DEFAULT_SETTINGS.memory),
+    updateChecks: pick(v.updateChecks, UPDATE_CHOICES, DEFAULT_SETTINGS.updateChecks),
   };
 }
 

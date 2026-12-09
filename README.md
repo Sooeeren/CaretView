@@ -35,8 +35,9 @@ It is built around a few simple ideas:
 
 - **Scrolling comes first.** The window only draws finished pages; rendering, search and saving run
   in the background, and work for pages you scrolled past is cancelled.
-- **Private by default.** No accounts, no telemetry and no network access. Your files never leave
-  your computer.
+- **Private by default.** No accounts and no telemetry, and your files never leave your computer.
+  The only network request is an update check that asks GitHub for the newest version, once a
+  day, and only if you turn it on.
 - **Standard PDFs.** Marks, notes, signatures and form entries are saved as ordinary PDF annotations,
   so they look the same in Edge, Acrobat and every other reader.
 - **Everything can be undone.** Every change is one step in the undo history, and an autosave keeps
@@ -152,8 +153,14 @@ npm test               # unit tests (Vitest)
 npm run tauri build    # an installer in src-tauri/target/release/bundle
 ```
 
-Releases are built by GitHub Actions: pushing a tag like `v0.2.0` runs
-[`.github/workflows/release.yml`](.github/workflows/release.yml) and publishes the installers.
+`tauri build` also signs the update files, so it needs the update signing key in
+`TAURI_SIGNING_PRIVATE_KEY`. Without the key, leave the update files out:
+`npm run tauri build -- --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
+
+Releases are built by GitHub Actions: write the notes in `docs/releases/vX.Y.Z.md` (the app's
+update popup shows them as "What's new"), then push a tag like `v0.2.0`.
+[`.github/workflows/release.yml`](.github/workflows/release.yml) builds, signs and publishes the
+installers and the `latest.json` that installed copies check for updates.
 [PLAN.md](PLAN.md) has the full feature plan and milestones.
 
 ## Contributing

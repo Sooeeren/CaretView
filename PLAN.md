@@ -17,7 +17,7 @@ These rules decide the trade-offs further down.
 2. **Edits are real PDF.** Highlights, ink, text and stamps are saved as standard PDF annotations with appearance streams. Other apps (Acrobat, Edge, Chrome, Preview, phone readers) must show them correctly.
 3. **Nothing is lost.** Every change can be undone. The app autosaves a recovery copy, never overwrites the original until you press Save, and offers "Save as copy" everywhere.
 4. **Pen-native.** It should feel as good with a Surface pen or drawing tablet as with a mouse. Pen pressure, tilt, palm rejection and the pen's eraser end all work.
-5. **Offline and private.** No accounts, no telemetry, and nothing is uploaded. OCR and every other feature run on the device.
+5. **Offline and private.** No accounts, no telemetry, and nothing is uploaded. OCR and every other feature run on the device. The only request is an opt-in, once-a-day update check against GitHub releases.
 6. **Keyboard reachable.** Every tool has a shortcut, and a command palette (Ctrl+K) finds everything.
 
 ---

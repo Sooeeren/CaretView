@@ -96,7 +96,7 @@ Before committing, run `npm run check` and `npm test`. If you changed Rust code,
 - **Every document edit is an operation** that goes through the undo history (`src/lib/edit/history.ts`). Nothing edits the PDF directly.
 - **Coordinate conversions** between PDF space and the screen go through `src/lib/pdf/coords.ts`. Don't add one-off conversion maths elsewhere.
 - **Edits are saved as standard PDF annotations** with appearance streams, so other PDF readers show them. The one exception is Edit Text and changes to a page's own images and drawings (M8), which change the page content itself.
-- **Keep it offline.** No network requests at runtime, and no telemetry.
+- **Keep it offline.** No network requests at runtime, and no telemetry. The one exception is the update check (`src/lib/updates.ts`): it asks GitHub for `latest.json`, at most once a day, and only after the user turned it on. Don't add any other request.
 
 ## Code style
 

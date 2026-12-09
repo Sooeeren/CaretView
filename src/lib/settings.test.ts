@@ -13,9 +13,17 @@ describe('settings', () => {
     const s = parseSettings(
       JSON.stringify({ authorName: 'Ada', defaultZoom: 'fit_page', rememberPosition: false, restoreTabs: false, memory: 'high', extra: 1 }),
     );
-    expect(s).toEqual({ authorName: 'Ada', defaultZoom: 'fit_page', rememberPosition: false, restoreTabs: false, memory: 'high' });
+    expect(s).toEqual({ authorName: 'Ada', defaultZoom: 'fit_page', rememberPosition: false, restoreTabs: false, memory: 'high', updateChecks: 'unasked' });
     const bad = parseSettings(JSON.stringify({ authorName: 7, defaultZoom: '999', rememberPosition: 'yes', restoreTabs: 1, memory: 'huge' }));
     expect(bad).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('keeps update checks off until the user has been asked', () => {
+    // Nothing goes over the network unless the user said yes.
+    expect(DEFAULT_SETTINGS.updateChecks).toBe('unasked');
+    expect(parseSettings(JSON.stringify({ updateChecks: 'on' })).updateChecks).toBe('on');
+    expect(parseSettings(JSON.stringify({ updateChecks: 'off' })).updateChecks).toBe('off');
+    expect(parseSettings(JSON.stringify({ updateChecks: true })).updateChecks).toBe('unasked');
   });
 
   it('uses the account name when no author is set', () => {

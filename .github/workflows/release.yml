@@ -1,8 +1,11 @@
-# Builds the Windows installers and publishes them as a GitHub release.
+# Builds the signed Windows installers and publishes them as a GitHub release.
 #
-# Runs when a version tag is pushed (git tag v0.1.0 && git push origin v0.1.0), or by hand
-# from the Actions tab. The tag must match the version in package.json, tauri.conf.json
-# and Cargo.toml. Windows only for now: the app relies on WebView2 and the jump list.
+# Runs when a version tag is pushed (git tag v0.2.0 && git push origin v0.2.0), or by hand
+# from the Actions tab. The tag must match the version in package.json, tauri.conf.json and
+# Cargo.toml; docs/releases/vX.Y.Z.md must hold the release notes (they are also the
+# "What's new" in the in-app update popup); and the repository needs the
+# TAURI_SIGNING_PRIVATE_KEY secret. Windows only for now: the app relies on WebView2 and
+# the jump list.
 name: Release
 
 on:
@@ -16,14 +19,35 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    env:
+      # Signs the update files; installed copies only accept updates signed with this key.
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # The build runs scripts/ai-stats.ts, which blames every line back through the
           # whole history for the About page; a shallow clone would credit one commit.
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - name: Signing key and release notes are in place
+        id: notes
+        shell: bash
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::The TAURI_SIGNING_PRIVATE_KEY secret is missing"; exit 1
+          fi
+          version="$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match package.json version $version"; exit 1
+          fi
+          file="docs/releases/v$version.md"
+          if [ ! -f "$file" ]; then
+            echo "::error::$file is missing: write the release notes before tagging"; exit 1
+          fi
+          { echo 'body<<CARETVIEW_NOTES'; cat "$file"; echo; echo 'CARETVIEW_NOTES'; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v5
         with:
           # ai-stats.ts is run by node directly, which needs built-in TypeScript support.
           node-version: 24
@@ -47,9 +71,9 @@ jobs:
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: CaretView v__VERSION__
-          releaseBody: |
-            Windows installers for CaretView v__VERSION__. Download the `.msi` or the `-setup.exe` below.
-
-            New in this version: Edit Text (key X) rewords the text already on a page and moves, resizes or deletes its images and drawings. It is experimental: the app says so the first time you use it.
+          # Also the "What's new" in the update popup: tauri-action copies it into latest.json.
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
+          # Updates install with the setup .exe, which also adds Open with CaretView.
+          updaterJsonPreferNsis: true

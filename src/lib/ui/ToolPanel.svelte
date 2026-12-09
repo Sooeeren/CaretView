@@ -3,6 +3,7 @@
   // float over the top of the document, which split "pick a tool" (left) from "set it
   // up" (top). Every tool that has options gets the same width, so switching between
   // them never resizes the document area. Select and Hand have none and get no panel.
+  import { untrack } from 'svelte';
   import { CATEGORIES } from '$lib/features';
   import { tools, swatchesFor, rgbCss, hexToRgb, rgbToHex } from '$lib/tools.svelte';
   import { signatures } from '$lib/edit/library.svelte';
@@ -92,16 +93,33 @@
   const shownSize = $derived(wantSize ?? (line ? roundSize(line.fontSize) : 0));
   const shownColor = $derived(wantColor ?? line?.color ?? null);
 
+  // Changes in flight belong to the document they were made on. Another tab's panel state starts
+  // clean, and late results from the old one are ignored (gen), so they can't touch its lines.
+  let gen = 0;
+  $effect.pre(() => {
+    void doc;
+    untrack(() => {
+      gen++;
+      busy = 0;
+      held = null;
+      wantSize = null;
+      wantColor = null;
+    });
+  });
+
   function restyle(style: LineStyle) {
     const acts = lineActs;
-    if (!acts || styleOff) return;
+    const target = shown;
+    if (!acts || !target || styleOff) return;
     const size = style.fontSize ?? null;
     const color = style.color ?? null;
     if (size !== null) wantSize = size;
     if (color) wantColor = color;
-    held = shown;
+    held = target;
     busy++;
-    void acts.restyle(style).then(() => {
+    const g = gen;
+    void acts.restyle(style, [...target.line.runIds]).then(() => {
+      if (g !== gen) return;
       busy--;
       if (size !== null && wantSize === size) wantSize = null;
       if (color && wantColor === color) wantColor = null;

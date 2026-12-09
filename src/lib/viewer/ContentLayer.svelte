@@ -30,7 +30,7 @@
   import type { LineActions } from '$lib/doc.svelte';
   import type { LineStyle } from '$lib/pdf/protocol';
   import { planFont } from '$lib/edit/fontplan';
-  import { editedIndex } from '$lib/edit/linestyle';
+  import { editedIndex, pendingApplies } from '$lib/edit/linestyle';
 
   let {
     doc,
@@ -226,6 +226,9 @@
   /** An editor's commit started: hold opens until it settles and the lines are current. */
   async function onSaving(done: Promise<Saved>) {
     settling = true;
+    // The editor is still up while its commit runs: that's the line being changed.
+    settlingLine = editing ? [...editing.line.runIds] : null;
+    lineage = settlingLine ? [settlingLine[0]] : [];
     queuedPick = undefined;
     queuedOpen = null;
     let saved: Saved = { ok: false, index: null };
@@ -251,7 +254,7 @@
     queuedPick = undefined;
     queuedOpen = null;
     reselect(ok, index, pickAt, openWith);
-    flushStyle();
+    flushStyle(ok, index);
   }
 
   function reselect(ok: boolean, index: number | null, pickAt: Point | undefined, openWith: string | null) {
@@ -291,20 +294,38 @@
 
   // ---- style changes and opens asked for from outside (tool panel, menus) -------------------
 
-  /** A style asked for while an edit settled: merged, then applied to the reselected line. */
-  let pendingStyle: LineStyle | null = null;
-  let pendingDone: (() => void)[] = [];
+  /**
+   * A style asked for while an edit settled, with the line it was asked for (runIds as the panel
+   * showed them). Merged, then applied once the lines are fresh, but only to that line's successor.
+   */
+  let pending: { style: LineStyle; for: number[]; done: (() => void)[] } | null = null;
+  /** The line whose edit is settling (null: an object edit). */
+  let settlingLine: number[] | null = null;
+  /**
+   * First ids the settling line had before the chain of style changes that led to it. The panel
+   * keeps showing the line as it was while changes are in flight, so its clicks name an older id.
+   */
+  let lineage: number[] = [];
 
-  function restyle(style: LineStyle): Promise<void> {
+  function queueStyle(style: LineStyle, asked: number[], done: () => void) {
+    // A click on an earlier version of the line being changed is meant for that line.
+    const forIds = settlingLine && lineage.includes(asked[0]) ? settlingLine : asked;
+    if (pending && pending.for[0] !== forIds[0]) {
+      // Asked for another line now: the earlier wish is void.
+      pending.done.forEach((f) => f());
+      pending = null;
+    }
+    // The latest of each setting wins.
+    pending = { style: { ...pending?.style, ...style }, for: forIds, done: [...(pending?.done ?? []), done] };
+  }
+
+  function restyle(style: LineStyle, forIds: number[]): Promise<void> {
     return new Promise((resolve) => {
-      if (settling) {
-        // The lines on hand are stale; the latest of each setting wins once they're fresh.
-        pendingStyle = { ...pendingStyle, ...style };
-        pendingDone.push(resolve);
-        return;
-      }
+      // The lines on hand are stale while an edit settles; wait for fresh ones.
+      if (settling) return queueStyle(style, forIds, resolve);
       const l = selected;
-      if (!l || editing) return resolve();
+      // Only the line the panel showed: never a line it didn't (another tab's, a newer pick).
+      if (!l || editing || l.runIds[0] !== forIds[0]) return resolve();
       if (doc.signatures && !doc.contentEditWarned) {
         void confirmed().then((ok) => (ok && !gone && active ? commitStyle(l, style).then(resolve) : resolve()));
         return;
@@ -313,28 +334,30 @@
     });
   }
 
-  /** Run the style change that waited for the last edit to settle, on the line selected now. */
-  function flushStyle() {
-    const style = pendingStyle;
-    const done = pendingDone;
-    pendingStyle = null;
-    pendingDone = [];
-    if (!style) return;
-    const finish = () => done.forEach((f) => f());
+  /** Run the style change that waited for the last edit to settle, if it still has its line. */
+  function flushStyle(ok: boolean, index: number | null) {
+    const p = pending;
+    const committed = settlingLine;
+    pending = null;
+    settlingLine = null;
+    // The chain ends here unless a waiting change continues it (commitStyle extends it then).
+    if (!p) return void (lineage = []);
+    const finish = () => p.done.forEach((f) => f());
     const l = selected;
-    if (gone || !active || editing || !l) return finish();
-    void commitStyle(l, style).then(finish);
+    const applies = !!l && pendingApplies({ pendingFor: p.for, committed, ok, index, selected: l.runIds });
+    if (gone || !active || editing || !l || !applies) return finish();
+    // The successor continues the line's lineage, so clicks on the older version still count.
+    void commitStyle(l, p.style, [...lineage]).then(finish);
   }
 
   /**
    * Restyle a line: the same text with a new colour or size, as one setLineText. Quick
    * changes to one line share a merge key, so they undo as one step.
    */
-  async function commitStyle(l: TextLine, style: LineStyle) {
+  async function commitStyle(l: TextLine, style: LineStyle, before: number[] = []) {
     if (settling) {
       // A signed-document prompt was answered while another edit started.
-      pendingStyle = { ...pendingStyle, ...style };
-      return new Promise<void>((res) => pendingDone.push(res));
+      return new Promise<void>((res) => queueStyle(style, [...l.runIds], res));
     }
     const cache = doc.textLines.get(page);
     // Never send runIds read before the page last changed.
@@ -347,6 +370,8 @@
     if (!chain) chains.set(doc, (chain = new StyleChain()));
     const key = chain.keyFor(page, l.runIds);
     settling = true;
+    settlingLine = [...l.runIds];
+    lineage = [...before, l.runIds[0]];
     queuedPick = undefined;
     queuedOpen = null;
     let saved: Saved = { ok: false, index: null };
@@ -547,6 +572,7 @@
   async function commitObjects(label: string, op: EditOp, keep: PageObjectInfo | null) {
     settling = true;
     settlingObjects = true;
+    settlingLine = null;
     queuedPick = undefined;
     queuedOpen = null;
     let ok = false;
@@ -562,8 +588,10 @@
     queuedPick = undefined;
     queuedOpen = null;
     afterObjects(ok, keep, pickAt);
-    // A style change asked for meanwhile only applies if a line ended up selected.
-    flushStyle();
+    // An object edit changed no line, so a style asked for meanwhile is dropped.
+    settlingLine = null;
+    lineage = [];
+    flushStyle(ok, null);
   }
 
   function afterObjects(ok: boolean, keep: PageObjectInfo | null, pickAt: Point | undefined) {

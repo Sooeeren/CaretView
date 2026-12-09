@@ -35,6 +35,27 @@ export function editedIndex(runIds: number[]): number {
 }
 
 /**
+ * Whether a style change that waited for an edit to settle still applies to the line selected
+ * afterwards. It was asked for on `pendingFor` (runIds as the panel showed them); it only
+ * carries over when that is the line the edit `committed`, and what's selected now is that
+ * line's successor: the line holding the new object `index`, or after a refusal (`ok` false)
+ * the unchanged line itself. Anything else (another line picked meanwhile, an object edit,
+ * a deleted line) drops it, so a style never lands on a line nobody chose it for.
+ */
+export function pendingApplies(p: {
+  pendingFor: number[];
+  committed: number[] | null;
+  ok: boolean;
+  index: number | null;
+  selected: number[] | null;
+}): boolean {
+  const { pendingFor, committed, ok, index, selected } = p;
+  if (!committed || !selected || pendingFor[0] !== committed[0]) return false;
+  if (!ok) return selected[0] === committed[0];
+  return index !== null && selected.includes(index);
+}
+
+/**
  * Picks the undo merge key for style changes. Each change replaces the line's objects, so
  * runIds can't be the key: instead a change continues the chain when it targets the very
  * object the previous change produced. Another line, another page or a refusal starts anew.

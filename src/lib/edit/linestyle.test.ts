@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editedIndex, roundSize, sizeInput, stepSize, StyleChain, SIZE_MAX, SIZE_MIN } from './linestyle';
+import { editedIndex, pendingApplies, roundSize, sizeInput, stepSize, StyleChain, SIZE_MAX, SIZE_MIN } from './linestyle';
 
 describe('roundSize', () => {
   it('rounds to the nearest half point', () => {
@@ -43,6 +43,33 @@ describe('editedIndex', () => {
     expect(editedIndex([5, 6, 7])).toBe(5);
     // Runs in reading order need not be in content order.
     expect(editedIndex([7, 3, 9])).toBe(6);
+  });
+});
+
+describe('pendingApplies', () => {
+  // A style asked for while line [4, 5] was being committed; it landed as object 4.
+  const base = { pendingFor: [4, 5], committed: [4, 5], ok: true, index: 4 };
+  it("applies to the committed line's successor", () => {
+    expect(pendingApplies({ ...base, selected: [4] })).toBe(true);
+    // The successor may have merged with a neighbour.
+    expect(pendingApplies({ ...base, selected: [3, 4] })).toBe(true);
+  });
+  it('is dropped when another line was picked meanwhile', () => {
+    expect(pendingApplies({ ...base, selected: [7] })).toBe(false);
+    expect(pendingApplies({ ...base, selected: null })).toBe(false);
+  });
+  it('is dropped when it was meant for another line than the one committed', () => {
+    expect(pendingApplies({ ...base, pendingFor: [7], selected: [4] })).toBe(false);
+    // An object edit (nothing committed on a line) never carries a style over.
+    expect(pendingApplies({ ...base, committed: null, selected: [4] })).toBe(false);
+  });
+  it('after a refusal applies only to the same, unchanged line', () => {
+    const refused = { ...base, ok: false, index: null };
+    expect(pendingApplies({ ...refused, selected: [4, 5] })).toBe(true);
+    expect(pendingApplies({ ...refused, selected: [7] })).toBe(false);
+  });
+  it('is dropped when the line was deleted', () => {
+    expect(pendingApplies({ ...base, index: null, selected: [4] })).toBe(false);
   });
 });
 

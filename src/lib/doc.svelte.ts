@@ -17,8 +17,11 @@ export interface Selection {
 }
 
 export interface LineActions {
-  /** Restyle the selected line; resolves once that change (or a later one merged into it) settled. */
-  restyle(style: LineStyle): Promise<void>;
+  /**
+   * Restyle the selected line, which must be the one `runIds` names (as the panel showed it);
+   * resolves once that change (or a later one merged into it) settled or was dropped.
+   */
+  restyle(style: LineStyle, runIds: number[]): Promise<void>;
   /** Select this line and open the inline editor on it. */
   open(runIds: number[]): void;
 }

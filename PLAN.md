@@ -432,7 +432,7 @@ The one place the app changes what a page is made of, rather than adding an anno
 
 | Feature | Detail | Priority | Status |
 |---|---|---|---|
-| Edit text | The *Edit Text* tool (key X, also in the Edit menu and the command palette) outlines the lines of text on a page. Click one, retype it in place, press Enter. Empty text deletes the line. Right-clicking a line offers *Edit This Text* | P0 | ✅ |
+| Edit text | The *Edit Text* tool (key X, also in the Edit menu and the command palette) outlines the lines of text on a page. Click one, retype it in place, press Enter. Empty text deletes the line. In that tool, right-clicking a line offers *Edit This Text* | P0 | ✅ |
 | Keeps the look | The line keeps its font, size, colour and position. When the font can't draw a new character (a subset-embedded font without it), the whole line switches to the closest standard font, and says so | P0 | ✅ |
 | Text style | Change a line's colour and size from the tool panel (ink swatches or a custom colour; size in points, 4 to 200). Quick changes to one line undo as one step | P1 | ✅ |
 | Move, resize, delete | Images and drawings on the page get the same handles as annotations | P1 | ✅ |
@@ -441,6 +441,6 @@ The one place the app changes what a page is made of, rather than adding an anno
 
 **How it works.** PDFium's page-object API (read text objects, `FPDFText_SetText`, `FPDFPage_GenerateContent`) in the worker, behind new edit operations. Runs of text on one baseline are grouped into editable *lines* on the main thread by a pure module. Removed objects are kept in a worker-side trash so undo puts back the original, font and all.
 
-**Limits, stated up front.** No reflow; a longer line is not wrapped and may overlap what is next to it. Standard-font fallback covers Western European text only; other scripts are refused with a message until system-font embedding is added. Scanned pages have no text objects, so the tool says so. Text inside form XObjects is not editable in the first version.
+**Limits, stated up front.** No reflow; a longer line is not wrapped and may overlap what is next to it. Standard-font fallback covers Western European text only; other scripts are refused with a message until system-font embedding is added. Scanned pages have no text objects, so the tool says so. Text inside form XObjects is not editable in the first version. A line is rewritten as one text object in its first run's font, colour and size. If the grouping merged a neighbouring run into the line (a word in another colour, say), editing or restyling the line gives that run the line's look too; Ctrl+Z puts it back.
 
 **Done when:** a sentence in PDFs made by Word, LaTeX and Chrome can be reworded; saved files open identically in Edge and Acrobat; Ctrl+Z restores the exact original; signed and locked documents are handled as described above.

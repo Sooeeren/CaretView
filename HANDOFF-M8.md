@@ -21,7 +21,8 @@ Edit menu / right-click "Edit This Text" / palette. Task 12: QA table in
 ## Still open
 1. By hand: a real signed PDF; saved files in Edge and Acrobat; LaTeX and LibreOffice exports
    (neither is installed on the dev machine).
-2. AGENTS.md wording needs your OK: "Edits are saved as annotations, except Edit Text and object changes, which are page content".
-3. Merge `m8-content-editing` into `main` (your call; it is a fast-forward).
-4. Commits from the 9 Dec evening session carry no Co-Authored-By trailer, so the About page counts them as human
-   unless they are listed under `missingTrailers` in `ai-authors.json`.
+2. Merge `m8-content-editing` into `main` (your call; it is a fast-forward).
+
+Settled 9 Dec: AGENTS.md now states the page-content exception to the annotations rule, and that the
+Co-Authored-By trailer goes on every commit even when an agent's settings say otherwise. The evening
+session's seven commits went out without it and are listed under `missingTrailers` in `ai-authors.json`.

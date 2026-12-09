@@ -16,6 +16,7 @@
   import Preferences from '$lib/ui/Preferences.svelte';
   import SetupAssistant from '$lib/ui/SetupAssistant.svelte';
   import PrintDialog from '$lib/ui/PrintDialog.svelte';
+  import RecentPreview from '$lib/ui/RecentPreview.svelte';
   import { pageLabel } from '$lib/pagelabels';
   import { citeText } from '$lib/cite';
   import { ankiFile, type Card } from '$lib/anki';
@@ -71,6 +72,9 @@
   // Replaced, never mutated, so the strip updates. Each tab keeps its own reactive state.
   let tabs = $state.raw<Tab[]>([]);
   let active = $state.raw<Tab | null>(null);
+  /** The recent file under the mouse on the start page, for its first-page preview. */
+  let recentHover = $state<{ path: string; x: number; y: number } | null>(null);
+
   // What the menus and chrome read. Anything that awaits must hold on to its own tab:
   // the active one may be another by the time it resumes.
   const doc = $derived(active?.doc ?? NO_DOC);
@@ -1485,7 +1489,12 @@
                 <ul class="recent" aria-label="Recent files">
                   {#each recent as p (p)}
                     <li>
-                      <button title={p} onclick={() => openPath(p)}>
+                      <button
+                        title={p}
+                        onclick={() => openPath(p)}
+                        onpointerenter={(e) => (recentHover = { path: p, x: e.currentTarget.getBoundingClientRect().right + 12, y: e.currentTarget.getBoundingClientRect().top })}
+                        onpointerleave={() => (recentHover = null)}
+                      >
                         <span class="rname">{nameOf(p)}</span>
                         <small>{folderOf(p)}</small>
                       </button>
@@ -1496,6 +1505,8 @@
                 <p class="none">Files you open show up here, so you can pick them up again in one click.</p>
               {/if}
             </section>
+
+            {#if recentHover}<RecentPreview path={recentHover.path} x={recentHover.x} y={recentHover.y} />{/if}
 
             <section>
               <div class="sec-head"><h2>Good to know</h2></div>

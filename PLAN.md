@@ -308,6 +308,7 @@ Each milestone ends with a usable app.
 | **M5** ✅ | Shapes and pages | Shapes, snapping, page organizer, insert/extract/merge/split, crop | 3 PDFs can be merged and reordered without leaving the app |
 | **M6** | Forms and polish | AcroForm fill and flatten, tabs, command palette, settings, file association, recent files, themes, night reading, presentation mode | Ready for daily use as the default PDF app |
 | **M7** | Extras | OCR, measuring, compare, read aloud, reading ruler, split view, redaction research, history timeline | Picked from based on what turns out most useful |
+| **M8** | Edit page content | Edit the words already on a page, move, resize and delete images and drawings (§10) | A sentence in a Word-made PDF can be reworded and saved, and it looks the same in Edge and Acrobat |
 
 **Every planned feature is already in the interface.** Features that aren't built yet are greyed out with a pill naming their milestone (for example *M3*). `src/lib/features.ts` is the source of truth for the tools; the menus in `src/routes/+page.svelte` mark the rest.
 
@@ -417,6 +418,29 @@ Each milestone ends with a usable app.
 
 ## 9. Not planned
 
-- **Editing the existing text of a PDF** (changing words already on the page, reflowing paragraphs). It is very hard to do well, and only commercial engines manage it. Covering the old text and adding a text box handles most real cases.
+- **Reflowing paragraphs.** Editing the words of one line is planned (§10); re-wrapping a whole paragraph as you type is not, because a PDF has no paragraphs, only positioned lines.
 - Cloud sync, accounts, collaboration.
 - Mobile apps. Tauri could target them later, but they aren't designed for here.
+
+---
+
+## 10. Editing page content (M8)
+
+The one place the app changes what a page is made of, rather than adding an annotation on top. Plan: [docs/superpowers/plans/2026-12-09-pdf-content-editing.md](docs/superpowers/plans/2026-12-09-pdf-content-editing.md).
+
+**What it does**
+
+| Feature | Detail | Priority |
+|---|---|---|
+| Edit text | The *Edit Text* tool outlines the lines of text on a page. Click one, retype it in place, press Enter. Empty text deletes the line | P0 |
+| Keeps the look | The line keeps its font, size, colour and position. When the font can't draw a new character (a subset-embedded font without it), the whole line switches to the closest standard font, and says so | P0 |
+| Text style | Change a line's colour and size | P1 |
+| Move, resize, delete | Images and drawings on the page get the same handles as annotations | P1 |
+| Safe | Warns before changing a signed document, and is off for documents that don't allow modifying | P0 |
+| Undo | Every change is one undo step | P0 |
+
+**How it works.** PDFium's page-object API (read text objects, `FPDFText_SetText`, `FPDFPage_GenerateContent`) in the worker, behind new edit operations. Runs of text on one baseline are grouped into editable *lines* on the main thread by a pure module. Removed objects are kept in a worker-side trash so undo puts back the original, font and all.
+
+**Limits, stated up front.** No reflow; a longer line is not wrapped and may overlap what is next to it. Standard-font fallback covers Western European text only; other scripts are refused with a message until system-font embedding is added. Scanned pages have no text objects, so the tool says so. Text inside form XObjects is not editable in the first version.
+
+**Done when:** a sentence in PDFs made by Word, LaTeX and Chrome can be reworded; saved files open identically in Edge and Acrobat; Ctrl+Z restores the exact original; signed and locked documents are handled as described above.

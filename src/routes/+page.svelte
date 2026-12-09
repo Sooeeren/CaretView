@@ -54,6 +54,7 @@
     saveText,
     openExternal,
     revealInFolder,
+    resetWindowZoom,
     userName,
     addRecentDoc,
     windowLabel,
@@ -1497,6 +1498,7 @@
   }
 
   onMount(() => {
+    resetWindowZoom().catch(() => {});
     // With the web view's zoom controls on (needed for touchpad pinch to reach the viewer),
     // Ctrl+wheel anywhere else would zoom the whole window: keep it out.
     const noPageZoom = (e: WheelEvent) => e.ctrlKey && e.preventDefault();

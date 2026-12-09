@@ -114,6 +114,13 @@ export async function openExternal(url: string) {
   await openUrl(url);
 }
 
+/** The web view remembers a window-wide zoom between runs; the app does its own zooming. */
+export async function resetWindowZoom() {
+  if (!isTauri) return;
+  const { getCurrentWebview } = await import('@tauri-apps/api/webview');
+  await getCurrentWebview().setZoom(1);
+}
+
 /** Show a file selected in Explorer. */
 export async function revealInFolder(path: string) {
   if (!isTauri) return;

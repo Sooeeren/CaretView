@@ -372,13 +372,18 @@ export function applySetLineText(
   const oldWidth = boundsWidth(m, mem, first);
   const oldText = op.expect[0];
   const axisAligned = Math.abs(matrix[1]) < 1e-3 && Math.abs(matrix[2]) < 1e-3;
-  const t = trashObjects(m, page, ids, trash);
+  // Bold faked by drawing the text twice, a hair apart: the copy goes with the line and the
+  // edit draws it again. PDFium's text reading drops such a copy, so it's never in the line.
+  const bold = fakeBoldCopies(m, mem, page, first, new Set(ids), raw * scale);
+  const boldShift = bold.shift;
+  const removed = [...ids, ...bold.ids];
+  const t = trashObjects(m, page, removed, trash);
   if (text === '') {
     m.FPDFPage_GenerateContent(page);
     return { inverse: { ...base, remove: -1, trash: t.id, at: t.at, expect: '' } };
   }
 
-  const at = shifted(ids[0], ids);
+  const at = shifted(ids[0], removed);
   /** A new object in `fontHandle` with the first run's look, inserted where it was; null if refused. */
   const place = (fontHandle: number, size: number, mx: number[]): number | null => {
     const obj = m.FPDFPageObj_CreateTextObj(doc, fontHandle, size);
@@ -469,8 +474,59 @@ export function applySetLineText(
     keepSpacing(obj);
   }
 
+  let copy = false;
+  if (boldShift) {
+    // The copy goes right after the line, where undo looks for it (restoreLine.copy).
+    const c = m.FPDFPageObj_CreateTextObj(doc, m.FPDFTextObj_GetFont(obj), rawSize(m, mem, obj) || 1);
+    if (c) {
+      setText(m, mem, c, text);
+      copyMarks(m, mem, doc, obj, c);
+      const mx = getMatrix(m, mem, obj);
+      setMatrix(m, mem, c, [mx[0], mx[1], mx[2], mx[3], mx[4] + boldShift[0], mx[5] + boldShift[1]]);
+      if (color) m.FPDFPageObj_SetFillColor(c, ...color);
+      if (stroke) m.FPDFPageObj_SetStrokeColor(c, ...stroke);
+      if (mode > 0) m.FPDFTextObj_SetTextRenderMode(c, mode);
+      copy = m.FPDFPage_InsertObjectAtIndex(page, c, at + 1);
+      if (!copy) m.FPDFPageObj_Destroy(c);
+    }
+  }
+
   m.FPDFPage_GenerateContent(page);
-  return { inverse: { ...base, remove: at, trash: t.id, at: t.at, expect: readText(m, page, obj) } };
+  return { inverse: { ...base, remove: at, ...(copy ? { copy: true } : {}), trash: t.id, at: t.at, expect: readText(m, page, obj) } };
+}
+
+/**
+ * Fake-bold copies of `first`: other text objects (not in `skip`) in the same font, size and
+ * shape, drawn the same width with their origin within a tenth of the font size. Their text
+ * can't be compared, as PDFium's text reading leaves the overlapping copy out. `shift` is
+ * where the first copy sits relative to `first`.
+ */
+function fakeBoldCopies(m: WrappedPdfiumModule, mem: WasmMem, page: number, first: number, skip: Set<number>, size: number): { ids: number[]; shift: [number, number] | null } {
+  const a = getMatrix(m, mem, first);
+  const font = m.FPDFTextObj_GetFont(first);
+  const fontName = readFont(m, font).name;
+  const raw = rawSize(m, mem, first);
+  const width = boundsWidth(m, mem, first);
+  const ids: number[] = [];
+  let shift: [number, number] | null = null;
+  for (let i = 0, n = m.FPDFPage_CountObjects(page); i < n; i++) {
+    if (skip.has(i)) continue;
+    const obj = m.FPDFPage_GetObject(page, i);
+    if (m.FPDFPageObj_GetType(obj) !== OBJ_TEXT) continue;
+    const f = m.FPDFTextObj_GetFont(obj);
+    // Usually the very same font; a copy may also load it again under another resource name.
+    if (f !== font && readFont(m, f).name !== fontName) continue;
+    if (Math.abs(rawSize(m, mem, obj) - raw) > 1e-3 * raw) continue;
+    const b = getMatrix(m, mem, obj);
+    if ([0, 1, 2, 3].some((k) => Math.abs(b[k] - a[k]) > 1e-3)) continue;
+    const dx = b[4] - a[4];
+    const dy = b[5] - a[5];
+    if (!(dx || dy) || Math.hypot(dx, dy) > 0.1 * size) continue;
+    if (Math.abs(boundsWidth(m, mem, obj) - width) > 0.01 * width + 0.01) continue;
+    ids.push(i);
+    shift ??= [dx, dy];
+  }
+  return { ids, shift };
 }
 
 /** Undo a setLineText: deletes the edited line and puts the untouched originals back where they were. */
@@ -479,15 +535,28 @@ export function applyRestoreLine(m: WrappedPdfiumModule, page: number, op: Resto
   if (!objs || objs.length !== op.at.length) throw Object.assign(new Error("This edit can't be undone any more"), { code: UNDO_GONE });
   const obj = op.remove >= 0 ? textObjectAt(m, page, op.remove) : null;
   if (op.remove >= 0 && (obj === null || readText(m, page, obj) !== op.expect)) throw new Error(STALE);
+  // A fake-bold copy, right after the line. Text reading drops it as an overlap, so it's
+  // recognised by shape: the same width in the same font.
+  const copy = obj !== null && op.copy ? textObjectAt(m, page, op.remove + 1) : null;
+  const mem = createMem(m);
+  if (op.copy && (copy === null || m.FPDFTextObj_GetFont(copy) !== m.FPDFTextObj_GetFont(obj!) || Math.abs(boundsWidth(m, mem, copy) - boundsWidth(m, mem, obj!)) > 0.01))
+    throw new Error(STALE);
 
-  if (obj !== null && !m.FPDFPage_RemoveObject(page, obj)) throw new Error(FAILED);
+  // The copy first: it sits after the line, so taking it off leaves the line's index alone.
+  if (copy !== null && !m.FPDFPage_RemoveObject(page, copy)) throw new Error(FAILED);
+  if (obj !== null && !m.FPDFPage_RemoveObject(page, obj)) {
+    if (copy !== null) m.FPDFPage_InsertObjectAtIndex(page, copy, op.remove + 1);
+    throw new Error(FAILED);
+  }
   try {
     insertAll(m, page, op.at, objs);
   } catch (e) {
     if (obj !== null) m.FPDFPage_InsertObjectAtIndex(page, obj, op.remove);
+    if (copy !== null) m.FPDFPage_InsertObjectAtIndex(page, copy, op.remove + 1);
     throw e;
   }
   if (obj !== null) m.FPDFPageObj_Destroy(obj);
+  if (copy !== null) m.FPDFPageObj_Destroy(copy);
   trash.delete(op.trash);
   m.FPDFPage_GenerateContent(page);
   return {

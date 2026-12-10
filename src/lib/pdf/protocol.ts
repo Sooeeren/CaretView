@@ -261,6 +261,8 @@ export type EditOp =
       page: number;
       /** Index of the new text object the edit inserted, deleted on undo; -1 if none (empty text). */
       remove: number;
+      /** A fake-bold copy of it sits at remove + 1 and goes too. */
+      copy?: boolean;
       /** Worker-side id of the untouched original objects the edit took off the page. */
       trash: number;
       /** Those objects' original indices, ascending; each goes back exactly there. */

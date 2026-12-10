@@ -607,6 +607,50 @@ describe('applySetLineText', () => {
     }
   });
 
+  /** Every text object's x and its own text, read one by one (the text page drops overlaps). */
+  function textObjects(doc: number): [number, string][] {
+    const page = m.FPDF_LoadPage(doc, 0);
+    try {
+      const out: [number, string][] = [];
+      for (let i = 0; i < m.FPDFPage_CountObjects(page); i++) {
+        const obj = m.FPDFPage_GetObject(page, i);
+        if (m.FPDFPageObj_GetType(obj) !== 1) continue;
+        const x = scratch(m, 24, (p) => (m.FPDFPageObj_GetMatrix(obj, p), new Float32Array(heap(m).buffer, p, 6)[4]));
+        // Moved clear of the others for the read, so it isn't dropped as an overlap.
+        m.FPDFPageObj_Transform(obj, 1, 0, 0, 1, 0, -2000);
+        const tp = m.FPDFText_LoadPage(page);
+        const n = m.FPDFTextObj_GetText(obj, tp, 0, 0);
+        const text = scratch(m, n * 2, (p) => (m.FPDFTextObj_GetText(obj, tp, p, n), m.pdfium.UTF16ToString(p)));
+        m.FPDFText_ClosePage(tp);
+        m.FPDFPageObj_Transform(obj, 1, 0, 0, 1, 0, 2000);
+        out.push([Math.round(x * 10) / 10, text]);
+      }
+      return out;
+    } finally {
+      m.FPDF_ClosePage(page);
+    }
+  }
+
+  it('keeps bold faked by overprinting: the copy is redrawn, and undo takes both away', () => {
+    // The same text twice, 0.5 pt apart: how many producers fake bold.
+    withDoc([line('Title', 700), line('Title', 700, 'Helvetica', 72.5)], (doc, trash) => {
+      expect(runs(doc).map((r) => r.text)).toEqual(['Title']); // the copy isn't read as text
+      const inv = edit(doc, trash, { type: 'setLineText', page: 0, runIds: [0], expect: ['Title'], text: 'Headline' });
+      expect(textObjects(doc)).toEqual([[72, 'Headline'], [72.5, 'Headline']]);
+      const redo = edit(doc, trash, inv);
+      expect(textObjects(doc)).toEqual([[72, 'Title'], [72.5, 'Title']]);
+      edit(doc, trash, redo);
+      expect(textObjects(doc)).toEqual([[72, 'Headline'], [72.5, 'Headline']]);
+    });
+  });
+
+  it('the same word further along is not a fake-bold copy', () => {
+    withDoc([line('Go', 700), line('Go', 700, 'Helvetica', 120)], (doc, trash) => {
+      edit(doc, trash, { type: 'setLineText', page: 0, runIds: [0, 1], expect: ['Go', 'Go'], text: 'Go Go Go' });
+      expect(texts(doc)).toEqual(['Go Go Go']);
+    });
+  });
+
   it('an edit in the same font leaves the original object untouched', () => {
     withSubset((doc, trash) => {
       const [before] = runs(doc);

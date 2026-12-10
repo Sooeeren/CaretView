@@ -57,7 +57,7 @@ export function parseSettings(stored: string | null): Settings {
   } catch {}
   const pick = <T extends string>(x: unknown, ok: readonly { id: T }[], d: T): T => (ok.some((c) => c.id === x) ? (x as T) : d);
   return {
-    authorName: typeof v.authorName === 'string' ? v.authorName.slice(0, 100) : DEFAULT_SETTINGS.authorName,
+    authorName: typeof v.authorName === 'string' ? Array.from(v.authorName).slice(0, 100).join('') : DEFAULT_SETTINGS.authorName,
     defaultZoom: pick(v.defaultZoom, ZOOM_CHOICES, DEFAULT_SETTINGS.defaultZoom),
     rememberPosition: typeof v.rememberPosition === 'boolean' ? v.rememberPosition : DEFAULT_SETTINGS.rememberPosition,
     restoreTabs: typeof v.restoreTabs === 'boolean' ? v.restoreTabs : DEFAULT_SETTINGS.restoreTabs,

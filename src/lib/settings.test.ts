@@ -41,4 +41,11 @@ describe('settings', () => {
     expect(memoryFactor('low')).toBe(0.5);
     expect(memoryFactor('high')).toBe(1.5);
   });
+
+  it('cuts a long author name by characters, never inside a surrogate pair', () => {
+    const name = 'a'.repeat(99) + '\u{1F600}' + 'b';
+    const got = parseSettings(JSON.stringify({ authorName: name })).authorName;
+    expect(got).toBe('a'.repeat(99) + '\u{1F600}');
+    expect(got.isWellFormed()).toBe(true);
+  });
 });

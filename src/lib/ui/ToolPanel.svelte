@@ -393,7 +393,8 @@
     white-space: nowrap;
   }
   kbd {
-    font-family: var(--font-mono);
+    /* Not monospace: there the letter O is easily read as a zero. */
+    font-family: inherit;
     font-size: 11px;
     font-weight: 400;
     color: var(--muted);

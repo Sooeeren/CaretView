@@ -76,6 +76,32 @@
     return below + h < pageHeight || anchor.y < h + 10 ? { x, y: below } : { x, y: Math.max(0, anchor.y - h - 10) };
   });
 
+  // The popover lives inside the page, but the status bar and window edge clip it. After
+  // layout, measure it against the scroller: flip above the annotation if it runs off
+  // the bottom, else nudge it back into view.
+  let dy = $state(0);
+  $effect(() => {
+    void pos;
+    void annot.contents;
+    void pinned;
+    tick().then(() => {
+      if (!pop) return;
+      const view = pop.closest('.scroller')?.getBoundingClientRect();
+      if (!view) return;
+      const r = pop.getBoundingClientRect();
+      const top = r.top - dy;
+      const h = r.height;
+      const margin = 8;
+      let next = 0;
+      if (top + h > view.bottom - margin) {
+        const above = anchor.y - h - 10 - pos.y; // offset that puts it above the annotation
+        next = top + above >= view.top + margin ? above : Math.min(0, view.bottom - margin - h - top);
+        next = Math.max(next, view.top + margin - top);
+      } else if (top < view.top + margin) next = view.top + margin - top;
+      if (Math.abs(next - dy) > 0.5) dy = next;
+    });
+  });
+
   const when = $derived.by(() => {
     const m = /^D:(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?/.exec(annot.modified);
     if (!m) return '';
@@ -119,7 +145,7 @@
   bind:this={pop}
   class="pop"
   style:left="{pos.x}px"
-  style:top="{pos.y}px"
+  style:top="{pos.y + dy}px"
   style:width="{W}px"
   onpointerdown={(e) => {
     e.stopPropagation();
@@ -129,7 +155,7 @@
 >
   <header>
     <i class="dot" style:background={rgbCss(annot.color)}></i>
-    <strong>{LABELS[annot.subtype]}</strong>
+    <strong>{annot.subtype === 'stamp' && annot.contents === 'Signature' ? 'Signature' : LABELS[annot.subtype]}</strong>
     <span class="meta">{annot.author}{annot.author && when ? ' · ' : ''}{when}</span>
     <button class="icon" title="Close (Esc)" onclick={() => (doc.selectedAnnot = null)}><Icon name="close" size={14} /></button>
   </header>

@@ -106,12 +106,54 @@ interface Saved {
   presets: PenPreset[];
 }
 
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+const isNum = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+const isRgb = (x: unknown): x is RGB => Array.isArray(x) && x.length === 3 && x.every((c) => isNum(c) && c >= 0 && c <= 255);
+const FAMILIES = ['helvetica', 'times', 'courier'];
+
+/** Keep only the options whose value has the right type and range; the rest fall back to defaults. */
+function cleanOpts(o: unknown): Partial<ToolOptions> {
+  if (!isObj(o)) return {};
+  const out: Partial<ToolOptions> = {};
+  if (isNum(o.width) && o.width > 0) out.width = o.width;
+  if (isNum(o.opacity) && o.opacity >= 0 && o.opacity <= 1) out.opacity = o.opacity;
+  for (const k of ['fill', 'dash', 'boxed'] as const) if (typeof o[k] === 'boolean') out[k] = o[k];
+  if (o.eraser === 'stroke' || o.eraser === 'precise') out.eraser = o.eraser;
+  if (typeof o.stamp === 'string') out.stamp = o.stamp;
+  if (isNum(o.signature) && Number.isInteger(o.signature) && o.signature >= 0) out.signature = o.signature;
+  const f = o.font;
+  if (isObj(f) && typeof f.family === 'string' && FAMILIES.includes(f.family) && isNum(f.size) && f.size > 0) {
+    out.font = { family: f.family as FontSpec['family'], size: f.size };
+    if (typeof f.bold === 'boolean') out.font.bold = f.bold;
+    if (typeof f.italic === 'boolean') out.font.italic = f.italic;
+  }
+  return out;
+}
+
+/** Saved tool settings: wrong shapes are dropped here, so later code can trust what it reads. */
+export function parseSaved(stored: string | null): Saved {
+  let v: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(stored ?? '{}');
+    if (isObj(parsed)) v = parsed;
+  } catch {}
+  const variant: Record<string, string> = {};
+  if (isObj(v.variant)) for (const [k, x] of Object.entries(v.variant)) if (typeof x === 'string') variant[k] = x;
+  const colors: Record<string, RGB> = {};
+  if (isObj(v.colors)) for (const [k, x] of Object.entries(v.colors)) if (isRgb(x)) colors[k] = x;
+  const opts: Record<string, Partial<ToolOptions>> = {};
+  if (isObj(v.opts)) for (const [k, x] of Object.entries(v.opts)) opts[k] = cleanOpts(x);
+  const presets = Array.isArray(v.presets)
+    ? v.presets.filter((p): p is PenPreset => isObj(p) && isRgb(p.color) && isNum(p.width) && p.width > 0)
+    : [];
+  return { variant, colors, opts, presets: presets.length ? presets : DEFAULT_PRESETS };
+}
+
 function load(): Saved {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? '{}');
-    return { variant: v.variant ?? {}, colors: v.colors ?? {}, opts: v.opts ?? {}, presets: v.presets ?? DEFAULT_PRESETS };
+    return parseSaved(localStorage.getItem(KEY));
   } catch {
-    return { variant: {}, colors: {}, opts: {}, presets: DEFAULT_PRESETS };
+    return parseSaved(null);
   }
 }
 

@@ -9,12 +9,12 @@ import { History } from '../edit/history';
 const SUBSET = new Uint8Array(readFileSync(new URL('./fixtures/subset.pdf', import.meta.url)));
 
 /** A one-page PDF with a Helvetica font /F1 and the given content stream, written by hand. */
-function handPdf(content: string): Uint8Array {
+function handPdf(content: string, font = 'Helvetica'): Uint8Array {
   const objs = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    `<< /Type /Font /Subtype /Type1 /BaseFont /${font} /Encoding /WinAnsiEncoding >>`,
     `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
   ];
   let out = '%PDF-1.4\n';
@@ -150,6 +150,25 @@ describe('listTextRuns', () => {
       m.FPDF_ClosePage(page);
       re.close();
     }
+  });
+
+  it('reads a kerning gap narrower than half the font’s space as no space', () => {
+    // Courier's space is 0.6 em; PDFium alone would read anything over about 0.12 em as one.
+    const read = (content: string) => {
+      const re = openDoc(m, handPdf(content, 'Courier'));
+      const page = m.FPDF_LoadPage(re.doc, 0);
+      try {
+        return listTextRuns(m, page).map((r) => r.text);
+      } finally {
+        m.FPDF_ClosePage(page);
+        re.close();
+      }
+    };
+    expect(read('BT /F1 20 Tf 72 700 Td [(Hel) -200 (lo)] TJ ET')).toEqual(['Hello']);
+    expect(read('BT /F1 20 Tf 72 700 Td [(Hel) -400 (lo)] TJ ET')).toEqual(['Hel lo']);
+    // The same with the size in the matrix, as many producers write it.
+    expect(read('BT /F1 1 Tf 20 0 0 20 72 700 Tm [(Hel) -200 (lo)] TJ ET')).toEqual(['Hello']);
+    expect(read('BT /F1 1 Tf 20 0 0 20 72 700 Tm [(Hel) -400 (lo)] TJ ET')).toEqual(['Hel lo']);
   });
 
   it('collects the characters printed in each subset font', () => {

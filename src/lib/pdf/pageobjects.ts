@@ -54,11 +54,13 @@ function readFont(m: WrappedPdfiumModule, font: number): FontInfo {
 function objectTexts(m: WrappedPdfiumModule, page: number): Map<number, string> {
   const out = new Map<number, string>();
   const tp = m.FPDFText_LoadPage(page);
+  const mem = createMem(m);
   try {
     const n = m.FPDFText_CountChars(tp);
     // Generated characters are held back until the next real one: inside an object they are
     // word spaces drawn as a gap (`[(Hello) -1000 (world)] TJ`) and belong to its text.
     let last = 0;
+    let lastIndex = -1;
     let held = '';
     for (let i = 0; i < n; i++) {
       const ch = safeChar(m.FPDFText_GetUnicode(tp, i));
@@ -68,14 +70,40 @@ function objectTexts(m: WrappedPdfiumModule, page: number): Map<number, string> 
       }
       const obj = m.FPDFText_GetTextObject(tp, i);
       if (!obj) continue;
-      out.set(obj, (out.get(obj) ?? '') + (obj === last ? held : '') + ch);
+      const inside = obj === last && !(held.trim() === '' && held && kerningGap(m, mem, tp, obj, lastIndex, i));
+      out.set(obj, (out.get(obj) ?? '') + (inside ? held : '') + ch);
       last = obj;
+      lastIndex = i;
       held = '';
     }
   } finally {
     m.FPDFText_ClosePage(tp);
   }
   return out;
+}
+
+/**
+ * Whether the gap between characters `a` and `b` of one text object is kerning rather than a
+ * word space. PDFium reports a space for any gap over about 0.12 to 0.15 em, whatever the
+ * font, so a tightly kerned `[(Hel) -150 (lo)] TJ` reads "Hel lo", and an edit would write
+ * that space for real. A word gap is at least half the font's own space; less is kerning.
+ * Only for horizontal text, where the gap is plain to measure; otherwise PDFium decides.
+ */
+function kerningGap(m: WrappedPdfiumModule, mem: WasmMem, tp: number, obj: number, a: number, b: number): boolean {
+  if (a < 0 || Math.abs(m.FPDFText_GetCharAngle(tp, b)) > 0.01) return false;
+  return mem.scratch(24, (p) => {
+    if (!m.FPDFText_GetLooseCharBox(tp, a, p)) return false;
+    const right = mem.f32(p, 4)[2];
+    if (!m.FPDFText_GetLooseCharBox(tp, b, p)) return false;
+    const gap = mem.f32(p, 4)[0] - right;
+    // The space's width at the object's size, scaled by its matrix as the boxes are.
+    const size = rawSize(m, mem, obj);
+    if (!(size > 0) || !m.FPDFFont_GetGlyphWidth(m.FPDFTextObj_GetFont(obj), 32, size, p)) return false;
+    const space = mem.f32(p, 1)[0];
+    const mx = getMatrix(m, mem, obj);
+    const spacePage = space * Math.hypot(mx[0], mx[1]);
+    return spacePage > 0 && gap < 0.5 * spacePage;
+  });
 }
 
 /** All visible, non-empty text objects on the page, in content order. */

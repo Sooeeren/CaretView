@@ -34,6 +34,7 @@ import { widenRight, type Rotation } from './coords';
 import { outsideWinAnsi } from '../edit/fontplan';
 import { createMem, type WasmMem } from './wasmmem';
 import { docMdp, saveIncremental } from './save';
+import { addPopup, linkReply, popupRect, replyIndices } from './annotlinks';
 import { assembleText, findAll, type FindOptions } from './text';
 import { applyLineOp, applyObjectOp, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
 
@@ -605,7 +606,10 @@ function writeAnnot(page: number, s: AnnotSpec) {
   // PDFium draws a FreeText with a standard font, which only has WinAnsi characters: anything
   // else would silently produce an empty appearance. Say so before touching the page.
   if (s.subtype === 'freetext') rejectUnsavableText(s.contents);
-  const annot = m.FPDFPage_CreateAnnot(page, CREATE_CODES[s.subtype]);
+  // EPDFPage_CreateAnnot makes the annotation an indirect object. FPDFPage_CreateAnnot writes it
+  // straight into /Annots, and linking a pop-up or a reply to such a dictionary makes PDFium
+  // clone it, leaving a duplicate behind.
+  const annot = m.EPDFPage_CreateAnnot(page, CREATE_CODES[s.subtype]);
   if (!annot) throw new Error("Couldn't create the annotation");
   let closed = false;
   try {
@@ -896,9 +900,65 @@ function deleteAnnotByNumber(page: number, objnum: number) {
 /** Remove an annotation; returns its full description (with the stamp image) for undo. */
 function removeAnnot(pageIndex: number, page: number, id: string): AnnotSpec {
   const { spec, objnum } = describeAnnot(pageIndex, page, id);
+  // Replies go with it, or their text stays in the file pointing at nothing. Each comes back
+  // on undo with its own pop-up and replies. One we can't describe stays, as before.
+  const replies: AnnotSpec[] = [];
+  for (const replyId of replyIds(pageIndex, page, id)) {
+    try {
+      replies.push(removeAnnot(pageIndex, page, replyId));
+    } catch {
+      /* left in place */
+    }
+  }
+  const annot = findAnnot(page, id);
+  let popup: PdfRect | undefined;
+  try {
+    popup = popupRect(M(), annot);
+  } finally {
+    M().FPDFPage_CloseAnnot(annot);
+  }
   deleteAnnotByNumber(page, objnum);
   // Annotations without /NM get one when recreated, so the inverse must name it.
-  return spec.id.startsWith('obj:') ? { ...spec, id: crypto.randomUUID() } : spec;
+  const named = spec.id.startsWith('obj:') ? { ...spec, id: crypto.randomUUID() } : spec;
+  return { ...named, ...(popup && { popup }), ...(replies.length && { replies }) };
+}
+
+/** The ids of the annotations that reply to annotation `id`. */
+function replyIds(pageIndex: number, page: number, id: string): string[] {
+  const m = M();
+  const annot = findAnnot(page, id);
+  try {
+    return replyIndices(m, page, annot).flatMap((i) => {
+      const a = m.FPDFPage_GetAnnot(page, i);
+      try {
+        const info = readAnnot(a, pageIndex);
+        return info ? [info.id] : [];
+      } finally {
+        m.FPDFPage_CloseAnnot(a);
+      }
+    });
+  } finally {
+    m.FPDFPage_CloseAnnot(annot);
+  }
+}
+
+/** Recreate a deleted annotation with its pop-up and replies, linked as they were. */
+function restoreAnnot(page: number, s: AnnotSpec) {
+  const m = M();
+  writeAnnot(page, s);
+  if (!s.popup && !s.replies?.length) return;
+  const parent = findAnnot(page, s.id);
+  try {
+    if (s.popup) addPopup(m, page, parent, s.popup);
+    for (const r of s.replies ?? []) {
+      restoreAnnot(page, r);
+      const child = findAnnot(page, r.id);
+      linkReply(m, child, parent);
+      m.FPDFPage_CloseAnnot(child);
+    }
+  } finally {
+    m.FPDFPage_CloseAnnot(parent);
+  }
 }
 
 /** Apply new properties to an annotation; returns the old description for undo. */
@@ -924,7 +984,33 @@ function replaceAnnot(pageIndex: number, page: number, id: string, next: AnnotSp
   // original is still there, untouched.
   const { spec: removed, objnum } = describeAnnot(pageIndex, page, id);
   const newId = removed.id.startsWith('obj:') ? crypto.randomUUID() : removed.id;
+  // The pop-up and the replies belong to the annotation, not to this version of it: move them
+  // over before the old one goes. (Reply indices stay valid: the new one is appended last.)
+  const oldAnnot = findAnnot(page, id);
+  let popup: PdfRect | undefined;
+  let replies: number[] = [];
+  try {
+    popup = popupRect(m, oldAnnot);
+    replies = replyIndices(m, page, oldAnnot);
+  } finally {
+    m.FPDFPage_CloseAnnot(oldAnnot);
+  }
   writeAnnot(page, { ...next, id: newId, image: next.image ?? removed.image });
+  if (popup || replies.length) {
+    // The new one is last on the page. Not by name: it shares its /NM with the old one,
+    // which is still there until the end of this function.
+    const fresh = m.FPDFPage_GetAnnot(page, m.FPDFPage_GetAnnotCount(page) - 1);
+    try {
+      if (popup) addPopup(m, page, fresh, popup);
+      for (const i of replies) {
+        const r = m.FPDFPage_GetAnnot(page, i);
+        linkReply(m, r, fresh);
+        m.FPDFPage_CloseAnnot(r);
+      }
+    } finally {
+      m.FPDFPage_CloseAnnot(fresh);
+    }
+  }
   deleteAnnotByNumber(page, objnum);
   // Keep the picture out of history entries: moves never need it.
   const before = { ...removed, id: newId };
@@ -1417,7 +1503,7 @@ function apply(op: EditOp): Applied {
       const a = op.annot;
       // Recreating an annotation that had no /NM: give it one so it can be found again.
       const id = a.id.startsWith('obj:') ? crypto.randomUUID() : a.id;
-      withPage(a.page, (page) => writeAnnot(page, { ...a, id }));
+      withPage(a.page, (page) => restoreAnnot(page, { ...a, id }));
       return { inverse: { type: 'removeAnnot', page: a.page, id }, pages: [a.page] };
     }
     case 'removeAnnot': {

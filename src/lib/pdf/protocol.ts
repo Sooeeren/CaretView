@@ -154,6 +154,10 @@ export interface AnnotSpec {
   multiply?: boolean;
   /** stamp: the picture. Required to create one; never sent back with annotation lists. */
   image?: StampImage;
+  /** Set on a deleted annotation, for undo: its pop-up window's rectangle. */
+  popup?: PdfRect;
+  /** Set on a deleted annotation, for undo: the replies (/IRT) deleted with it. */
+  replies?: AnnotSpec[];
 }
 
 export interface AnnotInfo {

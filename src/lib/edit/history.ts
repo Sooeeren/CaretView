@@ -35,6 +35,11 @@ export interface HistoryState {
   dirty: boolean;
 }
 
+/** Opaque token from History.mark(). */
+export interface SaveMark<Op> {
+  readonly entry: Entry<Op> | null;
+}
+
 const MERGE_MS = 1000;
 
 export class History<Op> {
@@ -44,6 +49,8 @@ export class History<Op> {
   private savedAt: Entry<Op> | null = null;
   /** False once the save point has been dropped from history for good. */
   private savedReachable = true;
+  /** Step captured by mark(): it must not grow by merging while a save is in flight. */
+  private pinned: Entry<Op> | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private listeners = new Set<(s: HistoryState) => void>();
 
@@ -64,7 +71,8 @@ export class History<Op> {
         mergeKey !== undefined &&
         top?.mergeKey === mergeKey &&
         entry.time - top.time < MERGE_MS &&
-        top !== this.savedAt; // never merge across a save point
+        top !== this.savedAt && // never merge across a save point
+        top !== this.pinned;
       if (merge) {
         top.forward.push(...entry.forward);
         top.inverse.unshift(...entry.inverse);
@@ -110,9 +118,21 @@ export class History<Op> {
     });
   }
 
-  markSaved() {
-    this.savedAt = this.undoStack.at(-1) ?? null;
-    this.savedReachable = true;
+  /**
+   * Capture the current position synchronously, right before the document is serialized.
+   * Pass it to markSaved so edits made while the save runs keep the document dirty.
+   */
+  mark(): SaveMark<Op> {
+    this.pinned = this.undoStack.at(-1) ?? null;
+    return { entry: this.pinned };
+  }
+
+  markSaved(mark?: SaveMark<Op>) {
+    const entry = mark ? mark.entry : (this.undoStack.at(-1) ?? null);
+    this.savedAt = entry;
+    // The marked step may have been undone-and-dropped meanwhile: then it can't be reached.
+    this.savedReachable = entry === null || this.undoStack.includes(entry) || this.redoStack.includes(entry);
+    this.pinned = null;
     this.emit();
   }
 
@@ -122,6 +142,7 @@ export class History<Op> {
     this.redoStack = [];
     this.savedAt = null;
     this.savedReachable = true;
+    this.pinned = null;
     this.emit();
   }
 

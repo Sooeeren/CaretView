@@ -254,11 +254,21 @@ fn queue_open(requests: &OpenRequests, paths: Vec<String>) {
 /// Windows doesn't let an app make itself the default, so open the page where the user can.
 #[tauri::command]
 fn open_default_apps() -> Result<(), String> {
-    std::process::Command::new("explorer.exe")
-        .arg("ms-settings:defaultapps")
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("Couldn't open Windows settings: {e}"))
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg("ms-settings:defaultapps")
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Couldn't open Windows settings: {e}"))
+    }
+    // Every Linux desktop keeps this setting somewhere else, so point the way instead.
+    #[cfg(not(windows))]
+    Err(
+        "Choose CaretView for PDF files under Default Applications in your system settings, \
+         or right-click a PDF and pick Open With."
+            .into(),
+    )
 }
 
 /// Tell Windows a file was opened, so it shows under Recent in the taskbar's jump list

@@ -110,6 +110,10 @@ Download one of these from the [latest release](https://github.com/Sooeeren/Care
 | --- | --- |
 | `CaretView_*_x64-setup.exe` | Most people. Installs for you and adds **Open with CaretView** to PDF files. |
 | `CaretView_*_x64_en-US.msi` | Managed installs across many computers. |
+| `CaretView_*_amd64.AppImage` | Linux (any distro). Make it executable and run it. |
+| `CaretView_*_amd64.deb` | Debian / Ubuntu |
+| `CaretView-*.x86_64.rpm` | Fedora / RHEL / openSUSE |
+| `caretview-*-x86_64.pkg.tar.zst` | Arch / Manjaro (`sudo pacman -U` the file) |
 
 To make CaretView your default PDF app, choose **Help → Set as Default PDF App**. To open just
 one file, right-click it and choose **Open with CaretView** (on Windows 11 it's under **Show
@@ -118,8 +122,8 @@ more options**).
 CaretView checks for updates only if you turn that on. It then asks once a day and shows
 what's new before installing.
 
-CaretView runs on Windows 10 and 11 for now. It's built on [Tauri](https://tauri.app), which
-also runs on macOS and Linux, so those versions may follow.
+CaretView runs on Windows 10 and 11 and on 64-bit Linux. It's built on
+[Tauri](https://tauri.app), which also runs on macOS, so that version may follow.
 
 ## Keyboard shortcuts
 

@@ -1,0 +1,22 @@
+# Arch / Manjaro package for CaretView, repacked from the release's .deb.
+#
+# Built by .github/workflows/release.yml, which sets pkgver from the tag. To build it by hand,
+# put CaretView_<version>_amd64.deb from the release next to this file and run `makepkg -si`.
+pkgname=caretview
+pkgver=0.0.0
+pkgrel=1
+pkgdesc='A fast offline PDF reader and editor'
+arch=('x86_64')
+url='https://github.com/Sooeeren/CaretView'
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'hicolor-icon-theme')
+# The binary is already stripped by the release build.
+options=('!strip' '!debug')
+source=("CaretView_${pkgver}_amd64.deb")
+# The .deb is built in the same workflow run moments before; there is no fixed hash to pin.
+sha256sums=('SKIP')
+
+package() {
+  # makepkg unpacks the .deb (an ar archive) into control.tar.* and data.tar.*.
+  bsdtar -xf "$srcdir"/data.tar.* -C "$pkgdir"
+}

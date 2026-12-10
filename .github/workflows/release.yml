@@ -1,39 +1,65 @@
-# Builds the signed Windows installers and publishes them as a GitHub release.
+# Builds the signed Windows and Linux packages and publishes them as a GitHub release.
 #
 # Runs when a version tag is pushed (git tag v0.2.0 && git push origin v0.2.0), or by hand
 # from the Actions tab. The tag must match the version in package.json, tauri.conf.json and
 # Cargo.toml; docs/releases/vX.Y.Z.md must hold the release notes (they are also the
 # "What's new" in the in-app update popup). With the TAURI_SIGNING_PRIVATE_KEY secret the
 # release also gets the signed latest.json that installed copies update from; without it,
-# only the installers are published and installed copies won't be offered the version. Windows only for now: the app relies on WebView2 and the
-# jump list.
+# only the packages are published and installed copies won't be offered the version.
+#
+# By hand, `tag` rebuilds an existing release (for example to add Linux packages to it) and
+# `platforms` picks which packages to build, so the others on the release stay untouched.
+#
+# What each platform publishes:
+#   Windows: the setup .exe and the .msi
+#   Linux:   an AppImage (any distro), a .deb (Debian, Ubuntu), an .rpm (Fedora, RHEL,
+#            openSUSE) and a .pkg.tar.zst (Arch, Manjaro), repacked from the .deb.
+# The .sig files the updater needs are written into latest.json, so they aren't uploaded as
+# separate downloads.
 name: Release
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, such as v0.3.0 (empty builds the current commit as a new release)
+        required: false
+        default: ''
+      platforms:
+        description: Packages to build
+        type: choice
+        options: [all, windows, linux]
+        default: all
 
 permissions:
-  contents: write # create the release and upload the installers
+  contents: write # create the release and upload the packages
 
 jobs:
-  release:
-    runs-on: windows-latest
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.meta.outputs.ref }}
+      tag: ${{ steps.meta.outputs.tag }}
+      matrix: ${{ steps.meta.outputs.matrix }}
+      linux: ${{ steps.meta.outputs.linux }}
+      args: ${{ steps.meta.outputs.args }}
+      body: ${{ steps.meta.outputs.body }}
     steps:
       - uses: actions/checkout@v5
         with:
-          # The build runs scripts/ai-stats.ts, which blames every line back through the
-          # whole history for the About page; a shallow clone would credit one commit.
-          fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref }}
 
-      - name: Release notes and update signing
-        id: notes
+      - name: Versions, release notes and platforms
+        id: meta
         shell: bash
         env:
           # Only whether the key exists, never the key: it is passed to the build step alone,
           # so `npm ci` (and its install scripts) and the tests can't read it.
           HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          INPUT_TAG: ${{ inputs.tag }}
+          PLATFORMS: ${{ inputs.platforms || 'all' }}
         run: |
           if [ "$HAS_SIGNING_KEY" != true ]; then
             echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: building without update files, so installed copies won't be offered this version"
@@ -45,14 +71,53 @@ jobs:
           if [ "$conf_version" != "$version" ] || [ "$cargo_version" != "$version" ]; then
             echo "::error::Versions differ: package.json $version, tauri.conf.json $conf_version, Cargo.toml $cargo_version"; exit 1
           fi
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME doesn't match the app version $version"; exit 1
+          if [ -n "$INPUT_TAG" ]; then tag="$INPUT_TAG"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"
+          else tag="v$version"; fi
+          if [ "$tag" != "v$version" ]; then
+            echo "::error::Tag $tag doesn't match the app version $version"; exit 1
           fi
           file="docs/releases/v$version.md"
           if [ ! -f "$file" ]; then
             echo "::error::$file is missing: write the release notes before tagging"; exit 1
           fi
-          { echo 'body<<CARETVIEW_NOTES'; cat "$file"; echo; echo 'CARETVIEW_NOTES'; } >> "$GITHUB_OUTPUT"
+          case "$PLATFORMS" in
+            windows) matrix='[{"os":"windows-latest"}]' ;;
+            # 22.04 rather than the newest Ubuntu: the packages then run on older glibc too.
+            linux) matrix='[{"os":"ubuntu-22.04"}]' ;;
+            *) matrix='[{"os":"windows-latest"},{"os":"ubuntu-22.04"}]' ;;
+          esac
+          {
+            echo "ref=$(git rev-parse HEAD)"
+            echo "tag=$tag"
+            echo "matrix=$matrix"
+            echo "linux=$([ "$PLATFORMS" = windows ] && echo false || echo true)"
+            echo 'body<<CARETVIEW_NOTES'; cat "$file"; echo; echo 'CARETVIEW_NOTES'
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      # One at a time: each job creates or extends the same release and merges its platforms
+      # into the shared latest.json, which two jobs at once could overwrite.
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          # The build runs scripts/ai-stats.ts, which blames every line back through the
+          # whole history for the About page; a shallow clone would credit one commit.
+          fetch-depth: 0
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - uses: actions/setup-node@v5
         with:
@@ -79,12 +144,43 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         with:
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          tagName: ${{ needs.prepare.outputs.tag }}
           releaseName: CaretView v__VERSION__
-          args: ${{ steps.notes.outputs.args }}
+          releaseCommitish: ${{ needs.prepare.outputs.ref }}
+          args: ${{ needs.prepare.outputs.args }}
           # Also the "What's new" in the update popup: tauri-action copies it into latest.json.
-          releaseBody: ${{ steps.notes.outputs.body }}
+          releaseBody: ${{ needs.prepare.outputs.body }}
           releaseDraft: false
           prerelease: false
+          # The signatures go into latest.json; as downloads they only confuse people.
+          uploadUpdaterSignatures: false
           # Updates install with the setup .exe, which also adds Open with CaretView.
           updaterJsonPreferNsis: true
+
+  # Tauri has no Arch bundle, so the .deb's files are repacked with makepkg on Arch itself.
+  arch:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.linux == 'true'
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - run: pacman -Syu --noconfirm github-cli git
+
+      # The workflow's own commit, not the tag: an older tag may predate packaging/arch.
+      - uses: actions/checkout@v5
+
+      - name: Build the Arch package
+        shell: bash
+        run: |
+          mkdir pkg && cd pkg
+          gh release download "$TAG" --pattern '*_amd64.deb'
+          sed "s/^pkgver=.*/pkgver=${TAG#v}/" ../packaging/arch/PKGBUILD > PKGBUILD
+          # makepkg refuses to run as root.
+          useradd -m builder
+          chown -R builder .
+          sudo -u builder makepkg --nodeps
+          gh release upload "$TAG" ./*.pkg.tar.zst --clobber

@@ -1892,6 +1892,7 @@
         {:else if id === 'search'}
           <SearchPanel
             {doc}
+            {page}
             onreveal={revealMatch}
             focusToken={searchFocus}
             others={tabs.filter((t) => t !== active).map((t) => ({ id: t.id, name: t.fileName, doc: t.doc }))}
@@ -1916,6 +1917,7 @@
     {pages}
     {page}
     {zoom}
+    fitWidth={active?.fitWidth ?? true}
     {dark}
     {panelOpen}
     ontheme={() => command('toggle_theme')}

@@ -81,3 +81,16 @@ describe('findAll', () => {
     expect(findAll(t, '', { caseSensitive: false, wholeWord: false })).toEqual([]);
   });
 });
+
+describe('findAll case folding', () => {
+  const ci = { caseSensitive: false, wholeWord: false };
+  it('keeps offsets aligned when a letter changes length in lower case', () => {
+    // 'İ'.toLowerCase() is two units long, which used to shift every later offset.
+    const text = 'İİ cat';
+    expect(findAll(text, 'cat', ci)).toEqual([text.indexOf('cat')]);
+    expect(findAll(text, 'CAT', ci)).toEqual([3]);
+  });
+  it('still folds ordinary case', () => {
+    expect(findAll('Straße STRASSE Ünder', 'ünder', ci)).toEqual([15]);
+  });
+});

@@ -137,11 +137,25 @@ export interface FindOptions {
 
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 
+/**
+ * Lower-case without ever changing the length: some letters (like 'İ') lower-case to more
+ * UTF-16 units, which would shift every later offset away from the original text.
+ * Such letters are left as they are (so they only match themselves).
+ */
+export function foldCase(s: string): string {
+  let out = '';
+  for (const ch of s) {
+    const l = ch.toLowerCase();
+    out += l.length === ch.length ? l : ch;
+  }
+  return out;
+}
+
 /** Start offsets of every match of `query` in `text`, at most `limit` of them. */
 export function findAll(text: string, query: string, opts: FindOptions, limit = Infinity): number[] {
   if (!query) return [];
-  const hay = opts.caseSensitive ? text : text.toLowerCase();
-  const needle = opts.caseSensitive ? query : query.toLowerCase();
+  const hay = opts.caseSensitive ? text : foldCase(text);
+  const needle = opts.caseSensitive ? query : foldCase(query);
   const out: number[] = [];
   for (let i = hay.indexOf(needle); i >= 0 && out.length < limit; i = hay.indexOf(needle, i + 1)) {
     if (opts.wholeWord && (WORD_CHAR.test(text[i - 1] ?? '') || WORD_CHAR.test(text[i + needle.length] ?? ''))) continue;

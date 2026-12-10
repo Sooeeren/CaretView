@@ -52,12 +52,12 @@
     <p class="empty">No highlights or notes yet. Select text and pick a mark, or use the marking tools (H, U, K).</p>
   {:else}
     <div class="filters">
-      <button class:on={!typeFilter && !colorFilter} onclick={() => ((typeFilter = null), (colorFilter = null))}>All {all.length}</button>
+      <button class:on={!typeFilter && !colorFilter} aria-pressed={!typeFilter && !colorFilter} onclick={() => ((typeFilter = null), (colorFilter = null))}>All {all.length}</button>
       {#each types as t (t)}
-        <button class:on={typeFilter === t} onclick={() => (typeFilter = typeFilter === t ? null : t)}>{LABELS[t]}</button>
+        <button class:on={typeFilter === t} aria-pressed={typeFilter === t} onclick={() => (typeFilter = typeFilter === t ? null : t)}>{LABELS[t]}</button>
       {/each}
       {#each colors as [key, rgb] (key)}
-        <button class="chip" class:on={colorFilter === key} title="Filter by colour" aria-label="Filter by colour" onclick={() => (colorFilter = colorFilter === key ? null : key)}>
+        <button class="chip" class:on={colorFilter === key} aria-pressed={colorFilter === key} title="Filter by colour" aria-label="Filter by colour" onclick={() => (colorFilter = colorFilter === key ? null : key)}>
           <i style:background={rgbCss(rgb)}></i>
         </button>
       {/each}

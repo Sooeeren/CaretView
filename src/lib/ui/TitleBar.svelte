@@ -64,7 +64,10 @@
       if (openIndex !== null && !bar.contains(e.target as Node)) openIndex = null;
     };
     const closeOnEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && openIndex !== null) openIndex = null;
+      if (e.key !== 'Escape' || openIndex === null) return;
+      // Hand focus back to the menu button, so the next Tab continues from there.
+      bar.querySelector<HTMLElement>('.menu-root > button.open')?.focus();
+      openIndex = null;
     };
     const closeOnBlur = () => (openIndex = null);
     window.addEventListener('pointerdown', closeOnOutside, true);
@@ -143,6 +146,8 @@
       <div class="menu-root">
         <button
           class:open={openIndex === i}
+          aria-haspopup="menu"
+          aria-expanded={openIndex === i}
           onclick={() => ((openIndex = openIndex === i ? null : i), (subPath = []))}
           onpointerenter={() => openIndex !== null && openIndex !== i && ((openIndex = i), (subPath = []))}
         >
@@ -157,20 +162,21 @@
     {/each}
   </nav>
 
-  <div class="tabs" role="tablist" aria-label="Open documents">
+  <!-- Plain buttons, not role=tab: a real tablist needs roving tabindex and arrow keys, and
+       each tab here has a close button beside it, which the pattern doesn't allow. -->
+  <div class="tabs" role="group" aria-label="Open documents">
     {#each tabs as t (t.id)}
       <div class="tab" class:on={t === active} oncontextmenu={(e) => oncontext?.(e, t)} role="none">
         <button
           class="name"
-          role="tab"
-          aria-selected={t === active}
-          title={t.filePath ?? t.fileName}
+          aria-current={t === active ? 'true' : undefined}
+          title={(t.filePath ?? t.fileName) + (t.dirty ? ' (unsaved changes)' : '')}
           onclick={() => onselect(t)}
           onmousedown={(e) => e.button === 1 && e.preventDefault()}
           onauxclick={(e) => e.button === 1 && onclose(t)}
         >
           <span>{t.fileName}</span>
-          {#if t.dirty}<i class="dot" aria-label="Unsaved changes"></i>{/if}
+          {#if t.dirty}<i class="dot" role="img" aria-label="Unsaved changes"></i>{/if}
         </button>
         <button class="close" title="Close (Ctrl+W)" aria-label="Close {t.fileName}" onclick={() => onclose(t)}><Icon name="close" size={11} /></button>
       </div>
@@ -188,17 +194,17 @@
 
   {#if isTauri}
     <div class="win-controls">
-      <button title="Minimize" tabindex="-1" onclick={() => win().then((w) => w.minimize())}>
+      <button title="Minimize" aria-label="Minimize" tabindex="-1" onclick={() => win().then((w) => w.minimize())}>
         <svg viewBox="0 0 10 10"><path d="M1.5 5h7" /></svg>
       </button>
-      <button title={maximized ? 'Restore' : 'Maximize'} tabindex="-1" onclick={() => win().then((w) => w.toggleMaximize())}>
+      <button title={maximized ? 'Restore' : 'Maximize'} aria-label={maximized ? 'Restore' : 'Maximize'} tabindex="-1" onclick={() => win().then((w) => w.toggleMaximize())}>
         {#if maximized}
           <svg viewBox="0 0 10 10"><path d="M3 1.5h5.5V7M1.5 3h5.5v5.5H1.5z" /></svg>
         {:else}
           <svg viewBox="0 0 10 10"><rect x="1.5" y="1.5" width="7" height="7" rx="1" /></svg>
         {/if}
       </button>
-      <button class="close" title="Close" tabindex="-1" onclick={() => win().then((w) => w.close())}>
+      <button class="close" title="Close" aria-label="Close window" tabindex="-1" onclick={() => win().then((w) => w.close())}>
         <svg viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6" /></svg>
       </button>
     </div>

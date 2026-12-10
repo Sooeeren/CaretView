@@ -1,6 +1,6 @@
 # Next session
 
-Where work stopped on 5 Dec 2026. PLAN.md has the details under M6.
+Where work stopped on 5 Dec 2026, with later notes below. PLAN.md is the current status: M6 is still in progress (night reading, presentation mode), M8 (Edit Text) is built and waits for hand checks, and the 10 Dec QA leftovers are in PLAN.md §11. HANDOFF-M8.md has the M8 detail.
 
 ## Done
 

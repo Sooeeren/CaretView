@@ -47,18 +47,31 @@
 </script>
 
 <dialog bind:this={dialog} onclose={() => (open = false)} onclick={(e) => e.target === dialog && (open = false)} onkeydown={onKey}>
-  <input bind:this={input} bind:value={query} oninput={() => (index = 0)} placeholder="Search commands and tools" spellcheck="false" aria-label="Search commands" />
-  <ul bind:this={list}>
+  <!-- Combobox pattern: focus stays in the input while arrows move aria-activedescendant. -->
+  <input
+    bind:this={input}
+    bind:value={query}
+    oninput={() => (index = 0)}
+    placeholder="Search commands and tools"
+    spellcheck="false"
+    role="combobox"
+    aria-label="Search commands"
+    aria-expanded="true"
+    aria-controls="palette-list"
+    aria-autocomplete="list"
+    aria-activedescendant={found[index] ? `palette-opt-${index}` : undefined}
+  />
+  <ul bind:this={list} id="palette-list" role="listbox" aria-label="Commands">
     {#each found as c, i (c.id)}
-      <li>
-        <button class:on={i === index} onpointermove={() => (index = i)} onclick={() => run(c.id)}>
-          <span class="label">{c.label}</span>
-          <span class="group">{c.group}</span>
-          {#if c.kbd}<kbd>{c.kbd}</kbd>{/if}
-        </button>
+      <!-- Keyboard use goes through the input (arrows + Enter), as in the combobox pattern. -->
+      <!-- svelte-ignore a11y_click_events_have_key_events -->
+      <li id="palette-opt-{i}" role="option" aria-selected={i === index} class:on={i === index} onpointermove={() => (index = i)} onclick={() => run(c.id)}>
+        <span class="label">{c.label}</span>
+        <span class="group">{c.group}</span>
+        {#if c.kbd}<kbd>{c.kbd}</kbd>{/if}
       </li>
     {:else}
-      <li class="none">No command matches.</li>
+      <li class="none" role="status">No command matches.</li>
     {/each}
   </ul>
 </dialog>
@@ -87,6 +100,10 @@
     font: inherit;
     outline: none;
   }
+  /* The field has no outline, so keyboard focus is shown as an inset accent line. */
+  input:focus-visible {
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
   ul {
     max-height: 46vh;
     overflow: auto;
@@ -94,20 +111,18 @@
     padding: 6px;
     list-style: none;
   }
-  button {
+  li[role='option'] {
     display: flex;
     align-items: center;
     gap: 10px;
     width: 100%;
     padding: 7px 10px;
-    border: 0;
     border-radius: 4px;
-    background: none;
     color: var(--fg);
     text-align: left;
     cursor: default;
   }
-  button.on {
+  li.on {
     background: var(--active);
     color: var(--fg-strong);
   }

@@ -134,12 +134,30 @@ export async function userName(): Promise<string> {
 
 // ---- autosave recovery ---------------------------------------------------------------
 
-/** Stable, file-name-safe key for a document path. */
-export function recoveryKey(path: string) {
+/** The v0.2.0 key: a 32-bit FNV hash, which two different paths can share. Read-only now. */
+function legacyRecoveryKey(path: string) {
   let h = 2166136261;
   for (let i = 0; i < path.length; i++) h = Math.imul(h ^ path.toLowerCase().charCodeAt(i), 16777619);
   return `doc-${(h >>> 0).toString(16)}`;
 }
+
+/** Old key for each new key handed out, so a recovery copy written by v0.2.0 is still found. */
+const legacyKeys = new Map<string, string>();
+
+/** Stable, file-name-safe key for a document path (64-bit FNV-1a of the lower-cased path). */
+export function recoveryKey(path: string) {
+  const lower = path.toLowerCase();
+  let h = 0xcbf29ce484222325n;
+  for (let i = 0; i < lower.length; i++) {
+    h ^= BigInt(lower.charCodeAt(i));
+    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  const key = `doc-${h.toString(16).padStart(16, '0')}`;
+  legacyKeys.set(key, legacyRecoveryKey(path));
+  return key;
+}
+
+type RecoveryInfo = { saved_ms: number; original_ms: number | null };
 
 export const recovery = {
   async write(key: string, data: ArrayBuffer) {
@@ -148,13 +166,22 @@ export const recovery = {
   },
   async info(key: string, original: string | null) {
     if (!isTauri) return null;
-    return invoke<{ saved_ms: number; original_ms: number | null } | null>('recovery_info', { key, original });
+    const found = await invoke<RecoveryInfo | null>('recovery_info', { key, original });
+    const old = legacyKeys.get(key);
+    if (found || !old) return found;
+    return invoke<RecoveryInfo | null>('recovery_info', { key: old, original });
   },
   async read(key: string) {
-    return invoke<ArrayBuffer>('recovery_read', { key });
+    const old = legacyKeys.get(key);
+    // The copy may still sit under the old key if it was never rewritten under the new one.
+    const hasNew = !old || (await invoke<RecoveryInfo | null>('recovery_info', { key, original: null }));
+    return invoke<ArrayBuffer>('recovery_read', { key: hasNew ? key : old });
   },
   async clear(key: string) {
-    if (isTauri) await invoke('recovery_clear', { key }).catch(() => {});
+    if (!isTauri) return;
+    await invoke('recovery_clear', { key }).catch(() => {});
+    const old = legacyKeys.get(key);
+    if (old) await invoke('recovery_clear', { key: old }).catch(() => {});
   },
 };
 

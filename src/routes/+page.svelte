@@ -45,6 +45,7 @@
   import { tools, SWATCHES } from '$lib/tools.svelte';
   import type { DocState } from '$lib/doc.svelte';
   import { CancelledError, PasswordError } from '$lib/pdf/engine';
+  import type { SaveMark } from '$lib/edit/history';
   import type { AnnotInfo, AnnotSpec, EditOp, LinkInfo, PageSize, PdfRect, RGB } from '$lib/pdf/protocol';
   import type { TextLine } from '$lib/edit/textlines';
   import { lineRects, quadsFromRects } from '$lib/pdf/text';
@@ -118,17 +119,23 @@
   let spaceHand = $state(false);
   // The tool panel beside the rail. Only its own ‹ button or View > Tool Options hides
   // it (clicking the active tool only reopens it), and the choice is remembered.
+  /** localStorage can be full or blocked: losing a remembered setting must never break the app. */
+  function store(key: string, value: string) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {}
+  }
   let toolPanelOpen = $state(localStorage.getItem('pdfreader.toolPanel') !== 'closed');
   // Select and Hand have nothing to set up, so they get no panel.
   const hasToolOptions = $derived(tools.category !== 'select' && tools.category !== 'hand');
   function toggleToolPanel() {
     toolPanelOpen = !toolPanelOpen;
-    localStorage.setItem('pdfreader.toolPanel', toolPanelOpen ? 'open' : 'closed');
+    store('pdfreader.toolPanel', toolPanelOpen ? 'open' : 'closed');
   }
   // The right-hand side panel. Like the tool panel, whether it was put away is remembered,
   // so someone who reads without it doesn't have to close it on every start.
   let panelOpen = $state(localStorage.getItem('pdfreader.sidePanel') !== 'closed');
-  $effect(() => localStorage.setItem('pdfreader.sidePanel', panelOpen ? 'open' : 'closed'));
+  $effect(() => store('pdfreader.sidePanel', panelOpen ? 'open' : 'closed'));
   let panelTab = $state<PanelId>('pages');
   let theme = $state<ThemeChoice>(savedTheme());
   let accent = $state<AccentChoice>(savedAccent());
@@ -178,7 +185,7 @@
       editTextAsking = false;
       if (r.id === 'ok') {
         editTextOk = true;
-        localStorage.setItem('pdfreader.editTextNotice', 'accepted');
+        store('pdfreader.editTextNotice', 'accepted');
       } else if (tools.active === 'edit_text') tools.select('select');
     });
   });
@@ -298,7 +305,8 @@
         if (before && tabs.includes(before)) await activate(before);
         return;
       }
-      if (answer === 'discard') await recovery.clear(t.recoveryKey);
+      // A moved tab's recovery copy travels to its new window; otherwise nothing is left to recover.
+      if (!moved) await recovery.clear(t.recoveryKey);
       savePosition(t);
       if (t === active) {
         const next = before && before !== t && tabs.includes(before) ? before : neighbour(tabs, t);
@@ -335,8 +343,9 @@
         message:
           'Once a day CaretView can ask GitHub whether a new version is out, and show you what changed. Nothing about you or your files is sent. You can change this in Preferences.',
         buttons: [
-          { id: 'off', label: "Don't check" },
-          { id: 'on', label: 'Check automatically', primary: true },
+          // Enter must never opt in to network traffic, so "Don't check" is the default.
+          { id: 'off', label: "Don't check", primary: true },
+          { id: 'on', label: 'Check automatically' },
         ],
       });
       settings.set('updateChecks', r.id === 'on' ? 'on' : 'off');
@@ -406,7 +415,7 @@
   // ---- opening ------------------------------------------------------------------------
 
   /** Open a document in a new tab. */
-  async function open(name: string, path: string | null, data: ArrayBuffer, opts: { restored?: boolean } = {}) {
+  async function open(name: string, path: string | null, data: ArrayBuffer, opts: { restored?: boolean; background?: boolean } = {}) {
     loading = true;
     error = '';
     const t = createTab();
@@ -441,8 +450,9 @@
           t.zoom = z.zoom;
         } else t.fitPageOnShow = z.fit === 'page';
       }
+      // Only a foreground (or first) open resets the tool; files opening behind the user's back must not.
+      if (!opts.background || !tabs.length) tools.select('select');
       tabs = [...tabs, t];
-      tools.select('select');
       await activate(t);
     } catch (e) {
       t.destroy();
@@ -475,7 +485,7 @@
     }
   }
 
-  async function openFile(path: string, quiet = false) {
+  async function openFile(path: string, quiet = false, background = false) {
     // One tab per file: two would overwrite each other's saves and recovery copies.
     const already = findByPath(tabs, path);
     if (already) return activate(already);
@@ -492,10 +502,10 @@
             { id: 'restore', label: 'Restore', primary: true },
           ],
         });
-        if (r.id === 'restore') return await open(name, path, await recovery.read(key), { restored: true });
+        if (r.id === 'restore') return await open(name, path, await recovery.read(key), { restored: true, background });
         if (r.id === 'discard') await recovery.clear(key);
       }
-      await open(name, path, await readPdf(path));
+      await open(name, path, await readPdf(path), { background });
     } catch (e) {
       // Most likely moved or deleted: don't keep offering it.
       setRecent(removeRecent(recent, path));
@@ -506,7 +516,9 @@
   /** Files are opened one at a time, however they were asked for. */
   const openPath = serial(openFile);
   /** Reopening last session's tabs: a file that has gone missing is skipped silently. */
-  const reopenPath = serial((path: string) => openFile(path, true));
+  const reopenPath = serial((path: string) => openFile(path, true, true));
+  /** Dropped files and Explorer requests: opened, but the user's tool stays as it is. */
+  const openPathBackground = serial((path: string) => openFile(path, false, true));
 
   // ---- last session's tabs --------------------------------------------------------------------
 
@@ -588,8 +600,11 @@
     t.saving = true;
     try {
       await t.history.idle();
+      if (!(await confirmSignedSave(t))) return false;
+      // Position taken before serializing: edits made during the save keep the tab dirty.
+      const mark = t.history.mark();
       await writeFile(t.filePath, await t.engine.save());
-      afterSave(t);
+      afterSave(t, mark);
       flash('Saved');
       return true;
     } catch (e) {
@@ -605,7 +620,9 @@
     if (t === active) commitTyping();
     try {
       await t.history.idle();
+      if (!(await confirmSignedSave(t))) return false;
       const oldKey = t.recoveryKey;
+      const mark = t.history.mark();
       const path = await savePdfAs(await t.engine.save(), t.fileName, t.filePath);
       if (path === null) return false;
       await recovery.clear(oldKey);
@@ -613,7 +630,7 @@
         t.filePath = path;
         t.fileName = nameOf(path);
       }
-      afterSave(t);
+      afterSave(t, mark);
       return true;
     } catch (e) {
       report(e);
@@ -621,10 +638,24 @@
     }
   }
 
-  function afterSave(t: Tab) {
-    t.history.markSaved();
+  function afterSave(t: Tab, mark: SaveMark<EditOp>) {
+    t.history.markSaved(mark);
     t.restoredDirty = false;
-    recovery.clear(t.recoveryKey);
+    // Edits made while saving keep the recovery copy: it's the only record of them.
+    if (!t.dirty) recovery.clear(t.recoveryKey);
+  }
+
+  const signedSaveWarned = new WeakSet<Tab>();
+  /**
+   * Annotations, form fills and page changes go into a signed PDF as a rewrite, which
+   * invalidates its signatures just like a content edit. Content edits already asked (see
+   * confirmSignedEdit); everything else is warned about here, once per document.
+   */
+  async function confirmSignedSave(t: Tab): Promise<boolean> {
+    if (!t.doc.signatures || t.doc.contentEditWarned || signedSaveWarned.has(t) || !t.dirty) return true;
+    const ok = await t.doc.confirmSignedEdit();
+    if (ok) signedSaveWarned.add(t);
+    return ok;
   }
 
   /** Ask what to do with a document's unsaved changes before it goes away. */
@@ -647,6 +678,13 @@
   async function autosave() {
     if (!isTauri) return;
     for (const t of tabs) {
+      if (closing.has(t)) continue; // closing decides its own recovery file
+      if (!t.dirty && t.autosavedAt > 0) {
+        // Saved or undone back to clean since the last autosave: that copy is stale.
+        t.autosavedAt = 0;
+        await recovery.clear(t.recoveryKey).catch(() => {});
+        continue;
+      }
       if (!t.dirty || t.changeCount === t.autosavedAt) continue;
       const count = t.changeCount;
       try {
@@ -685,7 +723,7 @@
         all[key] = value;
         // Keep the 300 most recent.
         const keep = Object.entries(all).sort((a, b) => b[1].t - a[1].t).slice(0, 300);
-        localStorage.setItem(POS_KEY, JSON.stringify(Object.fromEntries(keep)));
+        store(POS_KEY, JSON.stringify(Object.fromEntries(keep)));
       }, 400),
     );
   }
@@ -933,7 +971,7 @@
           if (first === null) return;
         } else {
           // Further parts go next to the first, numbered.
-          await writeFile(first!.replace(/[^\/]*$/, '') + name, data);
+          await writeFile(first!.replace(/[^\\/]*$/, '') + name, data);
         }
       }
       flash(`Saved ${parts.length} files`);
@@ -1551,6 +1589,14 @@
     return t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
   }
 
+  /** Controls that use Space, Enter, Delete or letters themselves: the viewer's shortcuts keep out. */
+  function onControl(t: EventTarget | null) {
+    return (
+      t instanceof Element &&
+      !!t.closest('button, a[href], summary, dialog, [role=tab], [role=menuitem], [role=option], [role=radio], [role=dialog]')
+    );
+  }
+
   const TOOL_KEYS = Object.fromEntries(
     CATEGORIES.flatMap((c) => c.variants.filter((v) => v.key && !v.comingIn).map((v) => [v.key!.toLowerCase(), v.id])),
   );
@@ -1568,10 +1614,14 @@
     if (!(e.ctrlKey || e.metaKey)) {
       if (typing || e.altKey) return;
       if (e.key === 'Escape') {
+        // An overlay (menu, popup) already used this Escape to close itself.
+        if (e.defaultPrevented) return;
         doc.selection = null;
         doc.selectedAnnot = null;
         doc.selectedGroup = null;
         if (tools.active !== 'select') tools.select('select');
+      } else if (onControl(e.target)) {
+        return;
       } else if ((e.key === 'Delete' || e.key === 'Backspace') && (doc.selectedAnnot || doc.selectedGroup)) {
         e.preventDefault();
         deleteSelectedAnnot();
@@ -1585,6 +1635,8 @@
     }
     if (e.altKey) return;
     const k = e.key.toLowerCase();
+    // Zoom and rotate shortcuts must not swallow keystrokes meant for a text field.
+    if (typing && /^[0-3=+\-\[\]]$/.test(k)) return;
     let id: string | undefined;
     if (k === 'k') id = 'palette';
     else if (k === ',') id = 'preferences';
@@ -1631,7 +1683,7 @@
     const timer = setInterval(autosave, 30_000);
     const offDrop = onFileDrop({
       over: (v) => (dragging = v),
-      drop: (path) => openPath(path),
+      drop: (path) => openPathBackground(path),
       images: async (paths, at) => {
         if (!hasDoc) return;
         const point = (await viewer?.pagePointAt(at.x, at.y)) ?? null;
@@ -1647,7 +1699,7 @@
       if (isMainWindow) await reopenSession();
       else await openMovedTab(new URLSearchParams(location.search)).catch(report);
     });
-    const offOpen = started.then(() => onOpenRequests(openPath, !isMainWindow));
+    const offOpen = started.then(() => onOpenRequests(openPathBackground, !isMainWindow));
     let updateTimer: ReturnType<typeof setTimeout> | undefined;
     started.then(() => {
       if (isTauri && isMainWindow) updateTimer = setTimeout(() => void startupUpdateCheck(), 5000);

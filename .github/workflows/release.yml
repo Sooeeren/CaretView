@@ -1,4 +1,4 @@
-﻿# Builds the signed Windows and Linux packages and publishes them as a GitHub release.
+# Builds the signed Windows and Linux packages and publishes them as a GitHub release.
 #
 # Runs when a version tag is pushed (git tag v0.2.0 && git push origin v0.2.0), or by hand
 # from the Actions tab. The tag must match the version in package.json, tauri.conf.json and

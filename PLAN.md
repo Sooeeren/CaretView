@@ -459,3 +459,8 @@ Found in the 10 Dec review and left for later:
 - **Freeing worker memory when history entries are discarded.** The worker's trash and snapshots are not released when old undo entries fall off the history; needs a `History.onDiscard` hook.
 - **A Unicode font for FreeText and form appearances.** Non-Latin text in text boxes and form fields needs an embedded font.
 - **Incremental save for signed PDFs.** So a save can keep an existing digital signature valid (§3.5).
+- **Clipped text can spill after an Edit Text change.** PDFium's GenerateContent drops the clip path of every text object on a page when any object on that page is edited, and there is no API to set a clip per object. Needs content-stream patching.
+- **Named destinations that point at deleted pages stay dangling.** The current PDFium API can't enumerate them, so page deletion can't clean them up.
+- **Deleting an annotation does not remove its /IRT replies.** Replies are left behind, pointing at nothing.
+- **Edit Text collapses a fake-bold pair into one non-bold object.** Bold drawn by overprinting the text twice comes back as a single regular-weight object.
+- **A TJ kerning gap may become a real space when the line is edited.** Large negative adjustments inside a `TJ` array are read as word gaps.

@@ -100,7 +100,7 @@ copy of important files before saving over them.
 
 ### Make it yours
 
-- **Themes** (Paper and Ink) and an **accent colour** of your choice.
+- **Themes** (Paper, Ink, Sepia and Slate, or match Windows) and an **accent colour** of your choice.
 - A **setup assistant** on first start, and **Preferences** for your name on comments, the default
   zoom, pen presets and memory use.
 - A **command palette** (`Ctrl+K`) with every command in the app.
@@ -125,16 +125,28 @@ can be built and tested there.
 
 | | |
 | --- | --- |
-| `Ctrl+O` / `Ctrl+S` / `Ctrl+P` | Open, save, print |
-| `Ctrl+F` | Find in the document |
+| `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` | Open, save, save as |
+| `Ctrl+P` | Print |
+| `Ctrl+F` / `F3` / `Shift+F3` | Find, next match, previous match |
 | `Ctrl+K` | Command palette |
+| `Ctrl+,` | Preferences |
 | `Ctrl+Z` / `Ctrl+Y` | Undo, redo |
-| `Ctrl+=` / `Ctrl+−` / `Ctrl+0` | Zoom in, zoom out, fit width |
+| `Ctrl+C` / `Ctrl+Shift+C` | Copy selected text, copy with source |
+| `Ctrl+=` / `Ctrl+−` | Zoom in, zoom out |
+| `Ctrl+0` / `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Fit width, actual size, fit page, fit text |
+| `Ctrl+]` / `Ctrl+[` | Rotate right, rotate left |
+| `Ctrl+Shift+O` | Organize pages |
 | `Ctrl+D` | Bookmark the page |
-| `Ctrl+Tab` / `Ctrl+W` | Next tab, close tab |
+| `Alt+←` / `Alt+→` | Back, forward through links |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next tab, previous tab (also `Ctrl+PageDown` / `Ctrl+PageUp`) |
+| `Ctrl+W` | Close tab |
 | `F4` | Show or hide the side panel |
 | `Space` (hold) | Drag the page |
-| `V` `H` `P` `T` `S` `X` | Select, highlight, pen, text box, signature, Edit Text |
+| `Esc` | Deselect and go back to the Select tool |
+| `Delete` | Delete the selected mark |
+| `V` `H` `U` `K` `P` `E` | Select, highlight, underline, strikeout, pen, eraser |
+| `T` `N` `I` `S` | Text box, sticky note, image, signature |
+| `R` `O` `L` `X` | Rectangle, ellipse, line, Edit Text |
 
 Every tool's key is shown on its button in the tool panel.
 

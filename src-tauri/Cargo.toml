@@ -1,8 +1,8 @@
 [package]
 name = "pdf-reader"
 version = "0.2.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "CaretView, a fast offline PDF reader and editor"
+authors = ["Sooeeren"]
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

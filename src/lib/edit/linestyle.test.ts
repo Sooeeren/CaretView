@@ -31,6 +31,7 @@ describe('stepSize', () => {
 describe('sizeInput', () => {
   it('reads a typed size, rounded and clamped', () => {
     expect(sizeInput('13.3', 12)).toBe(13.5);
+    expect(sizeInput('13,3', 12)).toBe(13.5);
     expect(sizeInput('1', 12)).toBe(SIZE_MIN);
     expect(sizeInput('900', 12)).toBe(SIZE_MAX);
   });

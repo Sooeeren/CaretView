@@ -20,7 +20,8 @@ export function stepSize(pt: number, dir: 1 | -1): number | null {
 
 /** A size typed into the field; null if it isn't a number or wouldn't change what's shown. */
 export function sizeInput(text: string, pt: number): number | null {
-  const n = Number.parseFloat(text);
+  // Many locales type a decimal comma ("12,5"); parseFloat would stop at it and read 12.
+  const n = Number.parseFloat(text.trim().replace(',', '.'));
   if (!Number.isFinite(n)) return null;
   const next = clamp(roundSize(n));
   return next === roundSize(pt) ? null : next;

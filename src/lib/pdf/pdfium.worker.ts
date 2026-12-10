@@ -270,22 +270,18 @@ function pageGeometry(page: number) {
   return { box, rotation: (m.FPDFPage_GetRotation(page) & 3) as Rotation };
 }
 
-function extractText(page: number, withBoxes: boolean) {
+/** Text and char boxes of a page's text page `tp` (0 for none). The caller owns `tp`. */
+function extractText(tp: number, withBoxes: boolean) {
   const m = M();
-  const tp = m.FPDFText_LoadPage(page);
   if (!tp) return { text: '', boxes: new Float32Array(0) };
-  try {
-    const n = m.FPDFText_CountChars(tp);
-    return scratch(16, (p) =>
-      assembleText(
-        n,
-        (i) => m.FPDFText_GetUnicode(tp, i),
-        withBoxes ? (i) => (m.FPDFText_GetLooseCharBox(tp, i, p) ? [...f32(p, 4)] : null) : null,
-      ),
-    );
-  } finally {
-    m.FPDFText_ClosePage(tp);
-  }
+  const n = m.FPDFText_CountChars(tp);
+  return scratch(16, (p) =>
+    assembleText(
+      n,
+      (i) => m.FPDFText_GetUnicode(tp, i),
+      withBoxes ? (i) => (m.FPDFText_GetLooseCharBox(tp, i, p) ? [...f32(p, 4)] : null) : null,
+    ),
+  );
 }
 
 function destPoint(dest: number): { page: number; y?: number } {
@@ -358,10 +354,11 @@ function pageLinks(page: number, textPage: number): LinkInfo[] {
 function pageData(index: number): PageData {
   return withPage(index, (page) => {
     const geometry = pageGeometry(page);
-    const { text, boxes } = extractText(page, true);
-    textCache.set(index, text);
+    // One text page serves both the text and the web links.
     const tp = M().FPDFText_LoadPage(page);
     try {
+      const { text, boxes } = extractText(tp, true);
+      textCache.set(index, text);
       return { geometry, text, boxes, links: pageLinks(page, tp) };
     } finally {
       if (tp) M().FPDFText_ClosePage(tp);
@@ -372,7 +369,14 @@ function pageData(index: number): PageData {
 function pageText(index: number) {
   let t = textCache.get(index);
   if (t === undefined) {
-    t = withPage(index, (page) => extractText(page, false).text);
+    t = withPage(index, (page) => {
+      const tp = M().FPDFText_LoadPage(page);
+      try {
+        return extractText(tp, false).text;
+      } finally {
+        if (tp) M().FPDFText_ClosePage(tp);
+      }
+    });
     textCache.set(index, t);
   }
   return t;

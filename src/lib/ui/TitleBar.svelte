@@ -133,13 +133,16 @@
 {/snippet}
 
 <header class="titlebar" class:native={isTauri} bind:this={bar} data-tauri-drag-region>
-  <svg class="mark" viewBox="0 0 18 18" aria-hidden="true" data-tauri-drag-region>
-    <!-- The app icon in small (src-tauri/icons/source/caretview.svg): page, text, caret dot. -->
-    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M4.6 1.8h6.1l3.4 3.4v10a1 1 0 0 1-1 1H4.6a1 1 0 0 1-1-1V2.8a1 1 0 0 1 1-1z M10.7 1.8v3.4h3.4" stroke="var(--fg-strong)" stroke-width="1.6" />
-      <path d="M6.2 8.4h5.2M6.2 11h5.2M6.2 13.6h2.6" stroke="var(--muted)" stroke-width="1.3" />
+  <svg class="mark" viewBox="48 48 168 168" aria-hidden="true" data-tauri-drag-region>
+    <!-- The app icon without its tile (src-tauri/icons/source/caretview.svg), in theme colours:
+         the cut-outs use the title bar's own background, so they work in every theme. -->
+    <g fill="none" stroke-linejoin="round">
+      <polygon points="108,62 158,91 158,149 108,178 58,149 58,91" stroke="var(--muted)" stroke-width="18" />
+      <polygon points="148,78 198,107 198,165 148,194 98,165 98,107" stroke="var(--chrome)" stroke-width="30" />
+      <polygon points="148,78 198,107 198,165 148,194 98,165 98,107" stroke="var(--fg-strong)" stroke-width="18" />
     </g>
-    <circle cx="11" cy="13.6" r="1.6" fill="var(--accent)" />
+    <circle cx="192" cy="102" r="23" fill="var(--chrome)" />
+    <circle cx="192" cy="102" r="15" fill="#e13b3b" />
   </svg>
   <nav class="menus">
     {#each menus as menu, i (menu.label)}

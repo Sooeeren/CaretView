@@ -1,4 +1,4 @@
-# Builds the signed Windows and Linux packages and publishes them as a GitHub release.
+﻿# Builds the signed Windows and Linux packages and publishes them as a GitHub release.
 #
 # Runs when a version tag is pushed (git tag v0.2.0 && git push origin v0.2.0), or by hand
 # from the Actions tab. The tag must match the version in package.json, tauri.conf.json and
@@ -15,7 +15,7 @@
 #   Linux:   an AppImage (any distro), a .deb (Debian, Ubuntu), an .rpm (Fedora, RHEL,
 #            openSUSE) and a .pkg.tar.zst (Arch, Manjaro), repacked from the .deb.
 # The .sig files the updater needs are written into latest.json, so they aren't uploaded as
-# separate downloads.
+# separate downloads: the build deletes them again.
 name: Release
 
 on:
@@ -152,10 +152,19 @@ jobs:
           releaseBody: ${{ needs.prepare.outputs.body }}
           releaseDraft: false
           prerelease: false
-          # The signatures go into latest.json; as downloads they only confuse people.
-          uploadUpdaterSignatures: false
           # Updates install with the setup .exe, which also adds Open with CaretView.
           updaterJsonPreferNsis: true
+
+      # The signatures are already inside latest.json; as downloads they only confuse people.
+      # (tauri-action v0 always uploads them.)
+      - name: Remove the .sig downloads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          gh release view "$TAG" --json assets -q '.assets[].name | select(endswith(".sig"))' |
+            while read -r name; do gh release delete-asset "$TAG" "$name" -y; done
 
   # Tauri has no Arch bundle, so the .deb's files are repacked with makepkg on Arch itself.
   arch:

@@ -91,6 +91,14 @@ Before committing, run `npm run check` and `npm test`. If you changed Rust code,
 
 If Rust reports a missing linker, the default toolchain is `gnullvm`: use MSVC instead, for example `$env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-msvc'; npm run tauri dev`, or `cargo +stable-x86_64-pc-windows-msvc build`.
 
+## Releases
+
+Write the notes in `docs/releases/vX.Y.Z.md` (the update popup shows them as "What's new"), bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then push a tag like `v0.4.0`. `.github/workflows/release.yml` builds, signs and publishes the installers and `latest.json`.
+
+Update files are signed with the repository secret `TAURI_SIGNING_PRIVATE_KEY` (no password), so a release can be tagged from any machine. The app checks them against the public key in `src-tauri/tauri.conf.json`. A local `npm run tauri build` without the key needs `-- --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
+
+README screenshots: run `npm run dev`, then `node scripts/screenshots.mjs`.
+
 ## Architecture rules
 
 - **Never call PDFium on the main thread.** All PDF work goes through `PdfEngine` (`src/lib/pdf/engine.ts`) to the worker.

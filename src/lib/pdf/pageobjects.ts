@@ -61,7 +61,7 @@ function objectTexts(m: WrappedPdfiumModule, page: number): Map<number, string> 
     let last = 0;
     let held = '';
     for (let i = 0; i < n; i++) {
-      const ch = String.fromCodePoint(m.FPDFText_GetUnicode(tp, i));
+      const ch = safeChar(m.FPDFText_GetUnicode(tp, i));
       if (m.FPDFText_IsGenerated(tp, i) === 1) {
         held += ch;
         continue;
@@ -631,4 +631,9 @@ export function docSafety(m: WrappedPdfiumModule, doc: number): { signatures: nu
     signatures: count > 0 ? count : 0,
     canModify: (m.FPDF_GetDocPermissions(doc) & 4) !== 0,
   };
+}
+
+/** PDFium can return values that are not code points (negative, surrogates, > 0x10FFFF); fromCodePoint would throw. */
+export function safeChar(cp: number): string {
+  return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '�';
 }

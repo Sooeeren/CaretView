@@ -21,10 +21,6 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
-    env:
-      # Signs the update files; installed copies only accept updates signed with this key.
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
     steps:
       - uses: actions/checkout@v5
         with:
@@ -35,14 +31,23 @@ jobs:
       - name: Release notes and update signing
         id: notes
         shell: bash
+        env:
+          # Only whether the key exists, never the key: it is passed to the build step alone,
+          # so `npm ci` (and its install scripts) and the tests can't read it.
+          HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
         run: |
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+          if [ "$HAS_SIGNING_KEY" != true ]; then
             echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: building without update files, so installed copies won't be offered this version"
             echo 'args=--config {"bundle":{"createUpdaterArtifacts":false}}' >> "$GITHUB_OUTPUT"
           fi
           version="$(node -p "require('./package.json').version")"
+          conf_version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -n 1)"
+          if [ "$conf_version" != "$version" ] || [ "$cargo_version" != "$version" ]; then
+            echo "::error::Versions differ: package.json $version, tauri.conf.json $conf_version, Cargo.toml $cargo_version"; exit 1
+          fi
           if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME doesn't match package.json version $version"; exit 1
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match the app version $version"; exit 1
           fi
           file="docs/releases/v$version.md"
           if [ ! -f "$file" ]; then
@@ -71,6 +76,9 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Signs the update files; installed copies only accept updates signed with this key.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: CaretView v__VERSION__

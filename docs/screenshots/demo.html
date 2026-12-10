@@ -1,0 +1,243 @@
+<!doctype html>
+<!-- The demo document in the README screenshots, printed to PDF by scripts/screenshots.mjs.
+     data-mark phrases are where the script draws highlights (and the title it rewords). -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>The Quiet Mechanics of Tides</title>
+    <style>
+      @page {
+        size: A4;
+        margin: 0;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font: 10.5pt/1.55 Georgia, 'Times New Roman', serif;
+        color: #1c2128;
+      }
+      .sheet {
+        width: 210mm;
+        height: 297mm;
+        padding: 24mm 22mm 20mm;
+        page-break-after: always;
+        position: relative;
+        overflow: hidden;
+      }
+      h1,
+      h2,
+      .kicker,
+      .sub,
+      table,
+      figcaption,
+      .folio {
+        font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+      }
+      .kicker {
+        font-size: 8pt;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #b33a2f;
+        font-weight: 600;
+        margin: 0 0 3mm;
+      }
+      h1 {
+        font-size: 25pt;
+        line-height: 1.15;
+        margin: 0 0 2mm;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+      .sub {
+        color: #5d6672;
+        font-size: 10pt;
+        margin: 0 0 8mm;
+      }
+      h2 {
+        font-size: 13pt;
+        margin: 7mm 0 2mm;
+        font-weight: 650;
+      }
+      p {
+        margin: 0 0 3mm;
+        text-align: justify;
+        hyphens: auto;
+      }
+      figure {
+        margin: 6mm 0 5mm;
+      }
+      figure svg {
+        display: block;
+        width: 100%;
+        height: auto;
+        border-radius: 2mm;
+      }
+      figcaption {
+        font-size: 8pt;
+        color: #6b7480;
+        margin-top: 2mm;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 8.8pt;
+        margin: 3mm 0 5mm;
+      }
+      th {
+        text-align: left;
+        font-weight: 600;
+        color: #4b5561;
+        border-bottom: 1.2pt solid #1c2128;
+        padding: 1.6mm 2mm;
+      }
+      td {
+        border-bottom: 0.6pt solid #d5dae1;
+        padding: 1.6mm 2mm;
+      }
+      td.n {
+        font-variant-numeric: tabular-nums;
+      }
+      blockquote {
+        margin: 5mm 0;
+        padding: 3mm 0 3mm 6mm;
+        border-left: 2pt solid #b33a2f;
+        font-style: italic;
+        color: #3b4450;
+      }
+      .folio {
+        position: absolute;
+        bottom: 10mm;
+        left: 22mm;
+        right: 22mm;
+        display: flex;
+        justify-content: space-between;
+        font-size: 7.5pt;
+        color: #8a929c;
+      }
+    </style>
+  </head>
+  <body>
+    <section class="sheet">
+      <p class="kicker">Coastal science · Chapter 4</p>
+      <h1><span data-mark="title">The Quiet Mechanics of Tides</span></h1>
+      <p class="sub">Why the sea rises and falls twice a day, and why no two coasts agree on when</p>
+
+      <p>
+        Twice a day the sea climbs the shore and twice a day it leaves again. The rhythm feels
+        like weather, but it is astronomy: <span data-mark="pull">the Moon's pull is a little stronger on the near side of the Earth than on the far side</span>, and that
+        small difference stretches the oceans into two gentle bulges that the planet turns beneath.
+      </p>
+      <p>
+        The Sun does the same, at about half the strength. When the two line up, at new and full
+        moon, their bulges add into the large <em>spring</em> tides; when they pull at right
+        angles, a week later, they partly cancel into the modest <em>neap</em> tides.
+      </p>
+
+      <h2>A wave the size of an ocean</h2>
+      <p>
+        It is tempting to picture the bulges as hills of water standing still while the Earth
+        spins. Real oceans are too shallow and too broken by continents for that. Instead
+        <span data-mark="wave">each basin rocks like water in a bathtub</span>, and the tide
+        travels around it as a wave hundreds of kilometres long, turning about points where the
+        water barely moves at all.
+      </p>
+
+      <figure>
+        <svg viewBox="0 0 600 170" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#5a7fa8" />
+              <stop offset="1" stop-color="#1f3654" />
+            </linearGradient>
+            <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#eef2f6" />
+              <stop offset="1" stop-color="#dbe4ee" />
+            </linearGradient>
+          </defs>
+          <rect width="600" height="170" fill="url(#sky)" />
+          <path d="M0 92 C 50 52, 100 52, 150 92 S 250 132, 300 92 S 400 52, 450 92 S 550 132, 600 92 V170 H0Z" fill="url(#sea)" />
+          <path d="M0 92 C 50 52, 100 52, 150 92 S 250 132, 300 92 S 400 52, 450 92 S 550 132, 600 92" fill="none" stroke="#e8eef5" stroke-width="2" />
+          <g stroke="#b33a2f" stroke-width="1.5" stroke-dasharray="4 4">
+            <line x1="75" y1="20" x2="75" y2="62" />
+            <line x1="375" y1="20" x2="375" y2="62" />
+          </g>
+          <g font-family="Segoe UI, Arial" font-size="12" fill="#1c2128">
+            <text x="82" y="30">high water</text>
+            <text x="382" y="30">high water</text>
+            <text x="230" y="150" fill="#e8eef5">low water</text>
+          </g>
+          <circle cx="560" cy="34" r="12" fill="#f6f1e1" stroke="#c9c2a8" />
+        </svg>
+        <figcaption>Figure 4.1. A semidiurnal tide: two highs and two lows in a little over a day.</figcaption>
+      </figure>
+
+      <h2>Reading a tide table</h2>
+      <p>
+        Harbours publish their tides a year ahead, because the forces behind them are known to
+        the minute. The figures below come from three ports on the same coast, read on the same
+        spring morning.
+      </p>
+      <table>
+        <thead>
+          <tr><th>Port</th><th>High water</th><th>Low water</th><th>Range</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>North Harbour</td><td class="n">06:12</td><td class="n">12:31</td><td class="n">4.8 m</td></tr>
+          <tr><td>Saltmarsh Quay</td><td class="n">06:47</td><td class="n">13:05</td><td class="n">6.2 m</td></tr>
+          <tr><td>Estuary Light</td><td class="n">07:20</td><td class="n">13:44</td><td class="n">7.9 m</td></tr>
+        </tbody>
+      </table>
+      <div class="folio"><span>The Quiet Mechanics of Tides</span><span>1</span></div>
+    </section>
+
+    <section class="sheet">
+      <h2>Why some coasts barely notice</h2>
+      <p>
+        In the middle of an ocean the tide rises by well under a metre. Near the points about
+        which a basin rocks it can vanish almost entirely, which is why parts of the Mediterranean
+        and the Baltic hardly see the sea move at all.
+      </p>
+      <p>
+        Funnel the same wave into a narrowing bay, though, and <span data-mark="range">the water has nowhere to go but up</span>. The Bay of Fundy, shaped so that its natural
+        rocking period nearly matches the tide's, swings by more than fifteen metres between high
+        and low water.
+      </p>
+      <blockquote>The sea keeps time better than any clock on the shore; it is the shore that changes the tune.</blockquote>
+      <h2>Living by the timetable</h2>
+      <p>
+        Mudflats, salt marshes and rock pools exist only because the water leaves on schedule.
+        Birds time their feeding to the falling tide, and the shellfish they hunt time their
+        feeding to the rising one. A few hours make the difference between a shore that is
+        land and one that is sea.
+      </p>
+      <p>
+        People learned the rhythm long before they could explain it. Harbours were built where
+        ships could float at low water, and fishing villages kept their own almanacs, passed down
+        and corrected over generations.
+      </p>
+      <div class="folio"><span>The Quiet Mechanics of Tides</span><span>2</span></div>
+    </section>
+
+    <section class="sheet">
+      <h2>Questions for the field</h2>
+      <p>
+        Choose a stretch of coast near you and find its tide table. Note the time of high water
+        on two days a week apart, and the height of each. Which of the two is the spring tide,
+        and where was the Moon on that day?
+      </p>
+      <p>
+        Watch the same rock at the same hour on three mornings. How far up does the water reach,
+        and how does that compare with the table?
+      </p>
+      <h2>Further reading</h2>
+      <p>
+        Chapter 5 follows the tide inland, up rivers where it arrives as a single breaking wave,
+        and chapter 6 turns to the storms that can lift the sea far above any height a table
+        predicts.
+      </p>
+      <div class="folio"><span>The Quiet Mechanics of Tides</span><span>3</span></div>
+    </section>
+  </body>
+</html>

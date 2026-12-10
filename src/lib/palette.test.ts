@@ -30,4 +30,11 @@ describe('searchCommands', () => {
   it('returns nothing when nothing matches', () => {
     expect(ids('xyz')).toEqual([]);
   });
+
+  it('ignores accents on both sides', () => {
+    const accented = [{ id: 'cafe', label: 'Café mode', group: 'View' }, { id: 'plain', label: 'Naive', group: 'View' }];
+    expect(searchCommands(accented, 'cafe').map((c) => c.id)).toEqual(['cafe']);
+    expect(searchCommands(accented, 'café').map((c) => c.id)).toEqual(['cafe']);
+    expect(searchCommands(accented, 'naïve').map((c) => c.id)).toEqual(['plain']);
+  });
 });

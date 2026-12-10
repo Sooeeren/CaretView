@@ -1,22 +1,11 @@
-<div align="center">
-
-<img src="src-tauri/icons/128x128@2x.png" width="112" alt="CaretView logo">
-
 # CaretView
+
+<img src="src-tauri/icons/128x128@2x.png" width="112" align="right" alt="CaretView logo">
 
 **The PDF reader that stays smooth, with a full editor underneath.**
 
 Read, mark up, sign, fill in, organize and even reword your PDFs.<br>
 Fast, quiet, and private: nothing leaves your computer.
-
-<a href="https://github.com/Sooeeren/CaretView/releases/latest"><b>⬇&nbsp; Download for Windows</b></a>
-
-<a href="https://github.com/Sooeeren/CaretView/releases/latest"><img src="https://img.shields.io/github/v/release/Sooeeren/CaretView?label=release&color=e13b3b" alt="Latest release"></a>
-<a href="https://github.com/Sooeeren/CaretView/releases"><img src="https://img.shields.io/github/downloads/Sooeeren/CaretView/total?color=131a22" alt="Downloads"></a>
-<a href="LICENSE"><img src="https://img.shields.io/github/license/Sooeeren/CaretView?color=6c7888" alt="MIT license"></a>
-<img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-6c7888" alt="Windows 10 and 11">
-
-</div>
 
 <br>
 
@@ -28,6 +17,12 @@ Fast, quiet, and private: nothing leaves your computer.
   <a href="#install">Install</a> ·
   <a href="#keyboard-shortcuts">Shortcuts</a> ·
   <a href="#contributing">Contributing</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Sooeeren/CaretView/releases/latest"><img src="https://img.shields.io/github/v/release/Sooeeren/CaretView?label=release&color=e13b3b" alt="Latest release"></a>
+  <a href="https://github.com/Sooeeren/CaretView/releases"><img src="https://img.shields.io/github/downloads/Sooeeren/CaretView/total?color=131a22" alt="Downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Sooeeren/CaretView?color=6c7888" alt="MIT license"></a>
 </p>
 
 ## Why CaretView

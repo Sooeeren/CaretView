@@ -930,9 +930,24 @@
     return contiguous ? (a === b ? `page ${a}` : `pages ${a}-${b}`) : `${list.length} pages`;
   };
 
+  /** Pages copied out of a password-protected PDF are written unprotected; say so first. */
+  async function confirmUnprotectedCopy(t: Tab): Promise<boolean> {
+    if (!t.engine.safety.encrypted) return true;
+    const r = await ask({
+      title: 'Password protection is not kept',
+      message: "This PDF is password-protected. The new file won't be: anyone who opens it can read it. Continue?",
+      buttons: [
+        { id: 'cancel', label: 'Cancel' },
+        { id: 'ok', label: 'Continue', primary: true },
+      ],
+    });
+    return r.id === 'ok';
+  }
+
   async function extractPages(list: number[]) {
     const t = active;
     if (!t || !list.length) return;
+    if (!(await confirmUnprotectedCopy(t))) return;
     try {
       await t.history.idle();
       const data = await t.engine.extract(list);
@@ -958,6 +973,7 @@
     });
     const n = Math.floor(Number(r.value));
     if (r.id !== 'ok' || !(n >= 1)) return;
+    if (!(await confirmUnprotectedCopy(t))) return;
     try {
       await t.history.idle();
       const parts: number[][] = [];

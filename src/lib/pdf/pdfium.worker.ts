@@ -31,6 +31,7 @@ import type {
   ToWorker,
 } from './protocol';
 import { widenRight, type Rotation } from './coords';
+import { outsideWinAnsi } from '../edit/fontplan';
 import { createMem, type WasmMem } from './wasmmem';
 import { assembleText, findAll, type FindOptions } from './text';
 import { applyLineOp, applyObjectOp, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
@@ -567,11 +568,21 @@ function extractImage(annot: number, page: number): StampImage | null {
   }
 }
 
+/** Refuse text the built-in fonts can't show, rather than saving an annotation that draws nothing. */
+function rejectUnsavableText(text: string) {
+  const bad = outsideWinAnsi(text);
+  if (bad.length) throw new Error(`These characters can't be saved in this font: ${bad.join(' ')}`);
+}
+
 /** Create an annotation on a loaded page from its description. */
 function writeAnnot(page: number, s: AnnotSpec) {
   const m = M();
+  // PDFium draws a FreeText with a standard font, which only has WinAnsi characters: anything
+  // else would silently produce an empty appearance. Say so before touching the page.
+  if (s.subtype === 'freetext') rejectUnsavableText(s.contents);
   const annot = m.FPDFPage_CreateAnnot(page, CREATE_CODES[s.subtype]);
   if (!annot) throw new Error("Couldn't create the annotation");
+  let closed = false;
   try {
     const date = pdfDate();
     for (const [k, v] of [
@@ -663,8 +674,15 @@ function writeAnnot(page: number, s: AnnotSpec) {
     }
     if (s.multiply) m.EPDFAnnot_GenerateAppearanceWithBlend(annot, BLEND_MULTIPLY);
     else m.EPDFAnnot_GenerateAppearance(annot);
-  } finally {
+  } catch (e) {
+    // Don't leave a half-built annotation (no picture, no geometry) behind in the file.
+    const index = m.FPDFPage_GetAnnotIndex(page, annot);
     m.FPDFPage_CloseAnnot(annot);
+    closed = true;
+    if (index >= 0) m.FPDFPage_RemoveAnnot(page, index);
+    throw e;
+  } finally {
+    if (!closed) m.FPDFPage_CloseAnnot(annot);
   }
 }
 
@@ -779,7 +797,8 @@ function readAnnot(annot: number, pageIndex: number): AnnotInfo | null {
     contents,
     author,
     modified: str('M'),
-    editable: !!spec && recreatable,
+    // A FreeText whose text the built-in fonts can't show would lose its appearance if rebuilt.
+    editable: !!spec && recreatable && !(subtype === 'freetext' && outsideWinAnsi(contents).length),
     spec,
   };
 }
@@ -808,34 +827,53 @@ function findAnnot(page: number, id: string): number {
   const annot = id.startsWith('obj:')
     ? m.EPDFPage_GetAnnotByObjectNumber(page, Number(id.slice(4)))
     : withWide(id, (p) => m.EPDFPage_GetAnnotByName(page, p));
-  if (!annot) throw new Error('That annotation no longer exists');
+  // History treats this code as "this step can't run any more" and drops it, instead of
+  // leaving an undo entry that fails every time.
+  if (!annot) throw Object.assign(new Error('That annotation no longer exists'), { code: UNDO_GONE });
   return annot;
 }
 
-/** Remove an annotation; returns its full description (with the stamp image) for undo. */
-function removeAnnot(pageIndex: number, page: number, id: string): AnnotSpec {
+/** What undo needs to recreate an annotation, plus its object number; touches nothing. */
+function describeAnnot(pageIndex: number, page: number, id: string): { spec: AnnotSpec; objnum: number } {
   const m = M();
   const annot = findAnnot(page, id);
-  let spec: AnnotSpec;
   try {
     const info = readAnnot(annot, pageIndex);
     if (!info?.editable || !info.spec) throw new Error("This annotation can't be removed yet");
-    spec = info.spec;
+    let spec = info.spec;
     if (spec.subtype === 'stamp') {
       const image = imageCache.get(id) ?? extractImage(annot, page);
       if (!image) throw new Error("This stamp's picture can't be read, so it can't be removed");
       spec = { ...spec, image };
     }
-  } catch (e) {
+    return { spec, objnum: m.EPDFAnnot_GetObjectNumber(annot) };
+  } finally {
     m.FPDFPage_CloseAnnot(annot);
-    throw e;
   }
-  const index = m.FPDFPage_GetAnnotIndex(page, annot);
+}
+
+/** Remove an annotation and its pop-up window (which would otherwise stay behind, orphaned). */
+function deleteAnnotByNumber(page: number, objnum: number) {
+  const m = M();
+  const annot = m.EPDFPage_GetAnnotByObjectNumber(page, objnum);
+  if (!annot) throw new Error("Couldn't remove the annotation");
+  const popup = m.FPDFAnnot_GetLinkedAnnot(annot, 'Popup');
+  const indices = [m.FPDFPage_GetAnnotIndex(page, annot)];
+  if (popup) indices.push(m.FPDFPage_GetAnnotIndex(page, popup));
+  if (popup) m.FPDFPage_CloseAnnot(popup);
   m.FPDFPage_CloseAnnot(annot);
-  if (!m.FPDFPage_RemoveAnnot(page, index)) throw new Error("Couldn't remove the annotation");
+  // Highest index first, so removing one doesn't shift the other.
+  const [first, ...rest] = indices.filter((i) => i >= 0).sort((a, b) => b - a);
+  if (first === undefined || !m.FPDFPage_RemoveAnnot(page, first)) throw new Error("Couldn't remove the annotation");
+  for (const i of rest) m.FPDFPage_RemoveAnnot(page, i);
+}
+
+/** Remove an annotation; returns its full description (with the stamp image) for undo. */
+function removeAnnot(pageIndex: number, page: number, id: string): AnnotSpec {
+  const { spec, objnum } = describeAnnot(pageIndex, page, id);
+  deleteAnnotByNumber(page, objnum);
   // Annotations without /NM get one when recreated, so the inverse must name it.
-  if (spec.id.startsWith('obj:')) spec = { ...spec, id: crypto.randomUUID() };
-  return spec;
+  return spec.id.startsWith('obj:') ? { ...spec, id: crypto.randomUUID() } : spec;
 }
 
 /** Apply new properties to an annotation; returns the old description for undo. */
@@ -857,10 +895,15 @@ function replaceAnnot(pageIndex: number, page: number, id: string, next: AnnotSp
   } finally {
     m.FPDFPage_CloseAnnot(annot);
   }
-  const removed = removeAnnot(pageIndex, page, id);
-  writeAnnot(page, { ...next, id: removed.id, image: next.image ?? removed.image });
+  // Write the new one first: if that fails (a bad image, text that can't be saved) the
+  // original is still there, untouched.
+  const { spec: removed, objnum } = describeAnnot(pageIndex, page, id);
+  const newId = removed.id.startsWith('obj:') ? crypto.randomUUID() : removed.id;
+  writeAnnot(page, { ...next, id: newId, image: next.image ?? removed.image });
+  deleteAnnotByNumber(page, objnum);
   // Keep the picture out of history entries: moves never need it.
-  return removed.subtype === 'stamp' ? { ...removed, image: undefined } : removed;
+  const before = { ...removed, id: newId };
+  return before.subtype === 'stamp' ? { ...before, image: undefined } : before;
 }
 
 // ---- forms ------------------------------------------------------------------------------------------
@@ -983,6 +1026,13 @@ function setField(name: string, value: FieldValue): { old: FieldValue; pages: nu
       : (first.kind === 'list' || first.kind === 'combo') && (first.selected.length || !first.value)
         ? first.selected
         : first.value;
+  // The generated appearance uses a WinAnsi font: other characters would draw as nothing.
+  // Characters the field already holds are let through, so undo can put an old value back.
+  if (typeof value === 'string' && (first.kind === 'text' || first.kind === 'combo')) {
+    const had = new Set(first.value);
+    const bad = outsideWinAnsi(value).filter((c) => !had.has(c));
+    if (bad.length) throw new Error(`These characters can't be saved in this font: ${bad.join(' ')}`);
+  }
   const text = (annot: number, s: string) => {
     if (!withWide(s, (p) => m.EPDFAnnot_SetFormFieldValue(form, annot, p))) throw new Error("Couldn't fill in that field");
   };

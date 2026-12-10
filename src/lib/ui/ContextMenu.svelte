@@ -16,10 +16,24 @@
   const top = $derived(ctx.y + h + 8 > innerHeight ? Math.max(8, ctx.y - h) : ctx.y);
   const flipSub = $derived(left + w * 2 + 16 > innerWidth);
 
+  // Where focus was before the menu opened, so closing can hand it back (keyboard users
+  // would otherwise restart from the top of the page after every menu).
+  let opener: HTMLElement | null = null;
+
   $effect(() => {
     if (ctx.open) {
       subPath = [];
+      opener = document.activeElement as HTMLElement | null;
       tick().then(() => menu?.focus());
+    } else if (opener) {
+      const back = opener;
+      opener = null;
+      // Only when focus has nowhere better to be: a command that opened a dialog or moved
+      // focus itself keeps it.
+      tick().then(() => {
+        const a = document.activeElement;
+        if (back.isConnected && (!a || a === document.body)) back.focus();
+      });
     }
   });
 
@@ -35,7 +49,13 @@
   function onKey(e: KeyboardEvent) {
     if (!ctx.open) return;
     const here = document.activeElement as HTMLElement | null;
-    if (e.key === 'Escape') return e.preventDefault(), closeContextMenu();
+    // Escape and Tab belong to the menu alone: without stopping them, the same Escape would
+    // also reset the active tool, and Tab would move focus behind an open menu.
+    if (e.key === 'Escape' || e.key === 'Tab') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return closeContextMenu();
+    }
     const list = here?.closest<HTMLElement>('.cm-list') ?? menu;
     if (!list) return;
     const all = items(list);
@@ -59,11 +79,14 @@
   onMount(() => {
     const away = (e: PointerEvent) => ctx.open && !menu?.contains(e.target as Node) && closeContextMenu();
     const close = () => closeContextMenu();
+    // Capture phase, so the menu sees Escape before the page's own shortcut handler does.
+    window.addEventListener('keydown', onKey, true);
     window.addEventListener('pointerdown', away, true);
     window.addEventListener('blur', close);
     window.addEventListener('resize', close);
     window.addEventListener('wheel', close, { passive: true });
     return () => {
+      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('pointerdown', away, true);
       window.removeEventListener('blur', close);
       window.removeEventListener('resize', close);
@@ -112,8 +135,6 @@
     {/if}
   {/each}
 {/snippet}
-
-<svelte:window onkeydown={onKey} />
 
 {#if ctx.open}
   <div

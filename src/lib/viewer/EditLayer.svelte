@@ -113,8 +113,9 @@
   async function commit(label: string, ops: Parameters<DocState['edit']>[1], select?: string) {
     const gen = doc.painted.get(page) ?? 0;
     pendingSince = gen;
-    await doc.edit(label, ops);
-    if (select) doc.selectedAnnot = { page, id: select };
+    const ok = await doc.edit(label, ops);
+    if (ok && select) doc.selectedAnnot = { page, id: select };
+    return ok;
   }
 
   // ---- live ink canvas ------------------------------------------------------------------------
@@ -443,7 +444,7 @@
     };
     if (ed.id && ed.original) {
       if (ed.original.contents === text && JSON.stringify(ed.original.rect) === JSON.stringify(rect)) return;
-      commit('Edit text', { type: 'setAnnot', page, id: ed.id, annot: spec });
+      keepIfRefused(ed, commit('Edit text', { type: 'setAnnot', page, id: ed.id, annot: spec }));
       return;
     }
     const ops: Parameters<DocState['edit']>[1] = [{ type: 'addAnnot', annot: spec }];
@@ -455,7 +456,12 @@
       ops.push({ type: 'addAnnot', annot: line });
     }
     // Select the new box, so its handles show and it can be moved or resized right away.
-    commit(ed.tip ? 'Callout' : 'Text box', ops, spec.id);
+    keepIfRefused(ed, commit(ed.tip ? 'Callout' : 'Text box', ops, spec.id));
+  }
+
+  /** The worker refuses text it can't draw (the toast says why); give the box back so nothing typed is lost or looks saved. */
+  async function keepIfRefused(ed: TextEditor, done: Promise<boolean>) {
+    if (!(await done) && !editor) await openEditor(ed);
   }
 
   function editorKey(e: KeyboardEvent) {

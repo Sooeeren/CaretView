@@ -112,7 +112,8 @@ describe('outsideWinAnsi', () => {
 
 describe('WIN_ANSI', () => {
   it('has the printable Windows-1252 characters and no control characters', () => {
-    for (const c of ['A', '~', ' ', 'é', 'ÿ', '€', '…', '“', '™', 'Ÿ', ' ']) expect(WIN_ANSI.has(c)).toBe(true);
-    for (const c of ['\t', '\n', '日', '😀', '\u0081']) expect(WIN_ANSI.has(c)).toBe(false);
+    for (const c of ['A', '~', ' ', 'é', 'ÿ', '€', '…', '“', '™', 'Ÿ', '¡']) expect(WIN_ANSI.has(c)).toBe(true);
+    // No-break space and soft hyphen: PDFium would write 0xFF for them (see applySetLineText).
+    for (const c of ['\t', '\n', '日', '😀', '\u0081', ' ', '­']) expect(WIN_ANSI.has(c)).toBe(false);
   });
 });

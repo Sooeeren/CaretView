@@ -65,7 +65,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJBNEREOEM4RkFCQzQ3QUEKUldTcVI3ejZ5TmhOS243TmhZUmwyQ2EwYTkwcVNvMUdqZTJPaFdOV2ZEVkhoUEVObDRsY0dTZnYK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDJGMjAwOTU2QzAxOEE4RTIKUldUaXFCakFWZ2tnTDl2KytSM3NRbDZnZ284UE0rNllyVDhHODRzQnh0bmR0NVBBSEc5VVU0R0kK",
       "endpoints": ["https://github.com/Sooeeren/CaretView/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }

@@ -173,6 +173,9 @@ Releases are built by GitHub Actions: write the notes in `docs/releases/vX.Y.Z.m
 update popup shows them as "What's new"), then push a tag like `v0.2.0`.
 [`.github/workflows/release.yml`](.github/workflows/release.yml) builds, signs and publishes the
 installers and the `latest.json` that installed copies check for updates.
+The signing key is the repository secret `TAURI_SIGNING_PRIVATE_KEY` (no password), so a
+release can be tagged from any machine; the app checks updates against the public key in
+`src-tauri/tauri.conf.json`.
 [PLAN.md](PLAN.md) has the full feature plan and milestones.
 
 ## Contributing

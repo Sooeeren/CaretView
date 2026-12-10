@@ -5,8 +5,7 @@
 # Cargo.toml; docs/releases/vX.Y.Z.md must hold the release notes (they are also the
 # "What's new" in the in-app update popup). With the TAURI_SIGNING_PRIVATE_KEY secret the
 # release also gets the signed latest.json that installed copies update from; without it,
-# only the installers are published (fine for 0.2.0, which nothing can update to, but every
-# later release needs the secret). Windows only for now: the app relies on WebView2 and the
+# only the installers are published and installed copies won't be offered the version. Windows only for now: the app relies on WebView2 and the
 # jump list.
 name: Release
 

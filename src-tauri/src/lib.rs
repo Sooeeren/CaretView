@@ -1,7 +1,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request, Response};
@@ -11,6 +12,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 /// `Response` skips JSON encoding, so large PDFs arrive as an ArrayBuffer quickly.
 #[tauri::command]
 async fn read_file(path: String) -> Result<Response, String> {
+    check_path(&path)?;
     tauri::async_runtime::spawn_blocking(move || std::fs::read(&path))
         .await
         .map_err(|e| e.to_string())?
@@ -31,23 +33,97 @@ fn body_and_header(request: &Request<'_>, header: &str) -> Result<(Vec<u8>, Stri
     Ok((bytes.clone(), percent_decode(value)))
 }
 
-/// Writes all bytes or nothing: a temporary file next to the target, then a rename,
-/// so a crash or full disk can never leave a half-written PDF behind.
-fn write_atomic(path: &PathBuf, bytes: &[u8]) -> std::io::Result<()> {
-    let mut tmp = path.clone().into_os_string();
-    tmp.push(".pdfreader-tmp");
+/// Distinguishes temp files of concurrent writes within one process.
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Windows reports a rename onto a file that antivirus, the search indexer or another
+/// reader has open as access denied (5) or a sharing/lock violation (32, 33). These
+/// usually clear within milliseconds, so they are worth a few retries.
+fn is_transient_rename_error(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::PermissionDenied
+        || matches!(e.raw_os_error(), Some(5 | 32 | 33))
+}
+
+/// Writes all bytes or nothing: a uniquely named temporary file next to the target, flushed
+/// to disk, then a rename, so a crash or full disk can never leave a half-written PDF
+/// behind. The name is unique so two saves (or two app windows) can't trample each other.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
+
+    let result = (|| {
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        // Without this a power cut after the rename could leave an empty file in place of
+        // the user's document.
+        file.sync_all()?;
+        drop(file);
+        let mut attempt = 0;
+        loop {
+            match std::fs::rename(&tmp, path) {
+                Err(e) if attempt < 5 && is_transient_rename_error(&e) => {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(30 * attempt));
+                }
+                other => break other,
+            }
+        }
+    })();
+    if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
-    })
+    }
+    result
+}
+
+/// File types the app saves: PDFs, plus the Markdown and Anki text exports.
+const WRITABLE_EXTENSIONS: [&str; 3] = ["pdf", "md", "txt"];
+
+/// The frontend only passes paths from native dialogs or drag and drop, but the commands are
+/// reachable from any script in the page, so the Rust side refuses what no dialog yields:
+/// Windows device namespaces (`\\.\` and `\\?\`), which reach raw devices and skip path
+/// normalisation.
+fn check_path(path: &str) -> Result<(), String> {
+    let p = path.replace('/', "\\");
+    if p.starts_with(r"\\.\") || p.starts_with(r"\\?\") {
+        return Err("That kind of path isn't supported.".into());
+    }
+    if path.is_empty() || path.contains('\0') {
+        return Err("That isn't a valid file path.".into());
+    }
+    Ok(())
+}
+
+/// Saving is limited to the file types the app produces, so a stray call can't overwrite
+/// an executable or a document of some other kind.
+fn check_writable(path: &str) -> Result<(), String> {
+    check_path(path)?;
+    let ext_ok = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| {
+            WRITABLE_EXTENSIONS
+                .iter()
+                .any(|w| e.eq_ignore_ascii_case(w))
+        });
+    if ext_ok {
+        Ok(())
+    } else {
+        Err("CaretView only saves .pdf, .md and .txt files.".into())
+    }
 }
 
 /// Saves a PDF to a path the user picked (or the file's own path, for Save).
 #[tauri::command]
 async fn write_file(request: Request<'_>) -> Result<(), String> {
     let (bytes, path) = body_and_header(&request, "x-path")?;
-    tauri::async_runtime::spawn_blocking(move || write_atomic(&PathBuf::from(path), &bytes))
+    check_writable(&path)?;
+    tauri::async_runtime::spawn_blocking(move || write_atomic(Path::new(&path), &bytes))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("Couldn't save the file: {e}"))
@@ -98,26 +174,31 @@ struct RecoveryInfo {
 
 /// Is there a recovery copy for this document that is newer than the file itself?
 #[tauri::command]
-fn recovery_info(
+async fn recovery_info(
     app: AppHandle,
     key: String,
     original: Option<String>,
 ) -> Result<Option<RecoveryInfo>, String> {
     let path = recovery_path(&app, &key)?;
-    let Some(saved_ms) = modified_ms(&path) else {
-        return Ok(None);
-    };
-    let original_ms = original.and_then(|p| modified_ms(&PathBuf::from(p)));
-    Ok(Some(RecoveryInfo {
-        saved_ms,
-        original_ms,
-    }))
+    // The original may sit on a slow network drive, so none of this belongs on the IPC thread.
+    tauri::async_runtime::spawn_blocking(move || {
+        let saved_ms = modified_ms(&path)?;
+        let original_ms = original.and_then(|p| modified_ms(&PathBuf::from(p)));
+        Some(RecoveryInfo {
+            saved_ms,
+            original_ms,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn recovery_read(app: AppHandle, key: String) -> Result<Response, String> {
     let path = recovery_path(&app, &key)?;
-    std::fs::read(path)
+    tauri::async_runtime::spawn_blocking(move || std::fs::read(path))
+        .await
+        .map_err(|e| e.to_string())?
         .map(Response::new)
         .map_err(|e| e.to_string())
 }
@@ -271,5 +352,65 @@ mod tests {
             vec![dir.join("a.PDF").to_string_lossy().into_owned()]
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("caretview-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn write_atomic_replaces_the_file_and_leaves_no_temp_files() {
+        let dir = scratch("atomic-ok");
+        let target = dir.join("doc.pdf");
+        std::fs::write(&target, b"old").unwrap();
+        write_atomic(&target, b"new contents").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new contents");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "temp file left behind"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn write_atomic_cleans_up_when_the_rename_fails() {
+        let dir = scratch("atomic-fail");
+        // A non-empty directory can't be replaced by a file, so the rename fails after the write.
+        let target = dir.join("taken.pdf");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("child"), b"x").unwrap();
+        assert!(write_atomic(&target, b"data").is_err());
+        let leftovers = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(leftovers, 0, "temp file left behind");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn write_atomic_fails_cleanly_when_the_folder_is_missing() {
+        let dir = scratch("atomic-nodir");
+        assert!(write_atomic(&dir.join("nope").join("a.pdf"), b"x").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_device_paths_and_odd_extensions() {
+        assert!(check_path(r"\\.\PhysicalDrive0").is_err());
+        assert!(check_path(r"\\?\C:\a.pdf").is_err());
+        assert!(check_path("//?/C:/a.pdf").is_err());
+        assert!(check_path(r"C:\docs\a.pdf").is_ok());
+        assert!(check_path(r"\\server\share\a.pdf").is_ok());
+        assert!(check_writable(r"C:\docs\A.PDF").is_ok());
+        assert!(check_writable(r"C:\docs\notes.md").is_ok());
+        assert!(check_writable(r"C:\docs\cards.txt").is_ok());
+        assert!(check_writable(r"C:\Windows\evil.exe").is_err());
+        assert!(check_writable(r"C:\docs\noext").is_err());
     }
 }

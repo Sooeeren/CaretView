@@ -1,6 +1,8 @@
 // The files opened lately, newest first. Only the desktop app records any: a browser
 // never learns a file's path, so it couldn't open one again.
 
+import { safeSet } from './storage';
+
 export const RECENT_MAX = 8;
 const KEY = 'pdfreader.recent';
 
@@ -19,4 +21,4 @@ export function parseRecent(stored: string | null): string[] {
 }
 
 export const loadRecent = () => (typeof localStorage === 'undefined' ? [] : parseRecent(localStorage.getItem(KEY)));
-export const storeRecent = (list: string[]) => localStorage.setItem(KEY, JSON.stringify(list));
+export const storeRecent = (list: string[]) => void safeSet(KEY, JSON.stringify(list));

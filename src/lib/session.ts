@@ -2,6 +2,8 @@
 // a browser never learns a file's path). Written whenever the tabs change, not only
 // on close, so a crash doesn't lose them.
 
+import { safeSet } from './storage';
+
 export interface Session {
   paths: string[];
   /** The tab that was in front. */
@@ -22,4 +24,4 @@ export function parseSession(stored: string | null): Session {
 }
 
 export const loadSession = () => parseSession(typeof localStorage === 'undefined' ? null : localStorage.getItem(KEY));
-export const storeSession = (s: Session) => localStorage.setItem(KEY, JSON.stringify(s));
+export const storeSession = (s: Session) => void safeSet(KEY, JSON.stringify(s));

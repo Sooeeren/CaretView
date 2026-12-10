@@ -1,6 +1,7 @@
 // Active tool and per-tool settings (colour, width, font…), remembered between sessions.
 
 import { CATEGORIES, findVariant } from './features';
+import { safeSet } from './storage';
 import type { FontSpec, RGB } from './pdf/protocol';
 
 export interface Swatch {
@@ -195,7 +196,7 @@ class ToolState {
   }
 
   private persist() {
-    localStorage.setItem(KEY, JSON.stringify({ variant: this.lastVariant, colors: this.colors, opts: this.opts, presets: this.presets }));
+    safeSet(KEY, JSON.stringify({ variant: this.lastVariant, colors: this.colors, opts: this.opts, presets: this.presets }));
   }
 }
 

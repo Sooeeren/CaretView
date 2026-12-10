@@ -2,6 +2,8 @@
 // reads it before first paint) and pen presets stay with the tools, so the menus and the
 // options bar never disagree with the Preferences dialog.
 
+import { safeSet } from './storage';
+
 export const ZOOM_CHOICES = [
   { id: 'fit_width', label: 'Fit width' },
   { id: 'fit_page', label: 'Fit page' },
@@ -88,7 +90,7 @@ class SettingsState {
 
   set<K extends keyof Settings>(key: K, v: Settings[K]) {
     this.value = { ...this.value, [key]: v };
-    localStorage.setItem(KEY, JSON.stringify(this.value));
+    safeSet(KEY, JSON.stringify(this.value));
   }
 }
 

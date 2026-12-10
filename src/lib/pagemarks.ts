@@ -1,6 +1,8 @@
 // Your own page bookmarks (Ctrl+D), separate from the document's outline. Kept in the
 // app, not in the PDF, so marking a page never makes the file "changed".
 
+import { safeSet } from './storage';
+
 const KEY = 'pdfreader.pagemarks';
 const MAX_DOCS = 300;
 
@@ -49,5 +51,5 @@ export function storeMarks(docKey: string, marks: number[]) {
   else delete all[docKey];
   // Keep the most recently changed documents.
   const keep = Object.entries(all).sort((a, b) => b[1].t - a[1].t).slice(0, MAX_DOCS);
-  localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(keep)));
+  safeSet(KEY, JSON.stringify(Object.fromEntries(keep)));
 }

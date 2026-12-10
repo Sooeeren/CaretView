@@ -9,14 +9,20 @@ import { History } from '../edit/history';
 const SUBSET = new Uint8Array(readFileSync(new URL('./fixtures/subset.pdf', import.meta.url)));
 
 /** A one-page PDF with a Helvetica font /F1 and the given content stream, written by hand. */
-function handPdf(content: string): Uint8Array {
-  const objs = [
+function handPdf(content: string, font = 'Helvetica'): Uint8Array {
+  return pdfOf([
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
-  ];
+    `<< /Type /Font /Subtype /Type1 /BaseFont /${font} /Encoding /WinAnsiEncoding >>`,
+    stream(content),
+  ]);
+}
+
+const stream = (content: string, dict = '') => `<< ${dict} /Length ${content.length} >>\nstream\n${content}\nendstream`;
+
+/** A PDF of these objects (numbered from 1, the first being the catalog), written by hand. */
+function pdfOf(objs: string[]): Uint8Array {
   let out = '%PDF-1.4\n';
   const offsets = objs.map((o, i) => {
     const at = out.length;
@@ -150,6 +156,25 @@ describe('listTextRuns', () => {
       m.FPDF_ClosePage(page);
       re.close();
     }
+  });
+
+  it('reads a kerning gap narrower than half the font’s space as no space', () => {
+    // Courier's space is 0.6 em; PDFium alone would read anything over about 0.12 em as one.
+    const read = (content: string) => {
+      const re = openDoc(m, handPdf(content, 'Courier'));
+      const page = m.FPDF_LoadPage(re.doc, 0);
+      try {
+        return listTextRuns(m, page).map((r) => r.text);
+      } finally {
+        m.FPDF_ClosePage(page);
+        re.close();
+      }
+    };
+    expect(read('BT /F1 20 Tf 72 700 Td [(Hel) -200 (lo)] TJ ET')).toEqual(['Hello']);
+    expect(read('BT /F1 20 Tf 72 700 Td [(Hel) -400 (lo)] TJ ET')).toEqual(['Hel lo']);
+    // The same with the size in the matrix, as many producers write it.
+    expect(read('BT /F1 1 Tf 20 0 0 20 72 700 Tm [(Hel) -200 (lo)] TJ ET')).toEqual(['Hello']);
+    expect(read('BT /F1 1 Tf 20 0 0 20 72 700 Tm [(Hel) -400 (lo)] TJ ET')).toEqual(['Hel lo']);
   });
 
   it('collects the characters printed in each subset font', () => {
@@ -607,6 +632,50 @@ describe('applySetLineText', () => {
     }
   });
 
+  /** Every text object's x and its own text, read one by one (the text page drops overlaps). */
+  function textObjects(doc: number): [number, string][] {
+    const page = m.FPDF_LoadPage(doc, 0);
+    try {
+      const out: [number, string][] = [];
+      for (let i = 0; i < m.FPDFPage_CountObjects(page); i++) {
+        const obj = m.FPDFPage_GetObject(page, i);
+        if (m.FPDFPageObj_GetType(obj) !== 1) continue;
+        const x = scratch(m, 24, (p) => (m.FPDFPageObj_GetMatrix(obj, p), new Float32Array(heap(m).buffer, p, 6)[4]));
+        // Moved clear of the others for the read, so it isn't dropped as an overlap.
+        m.FPDFPageObj_Transform(obj, 1, 0, 0, 1, 0, -2000);
+        const tp = m.FPDFText_LoadPage(page);
+        const n = m.FPDFTextObj_GetText(obj, tp, 0, 0);
+        const text = scratch(m, n * 2, (p) => (m.FPDFTextObj_GetText(obj, tp, p, n), m.pdfium.UTF16ToString(p)));
+        m.FPDFText_ClosePage(tp);
+        m.FPDFPageObj_Transform(obj, 1, 0, 0, 1, 0, 2000);
+        out.push([Math.round(x * 10) / 10, text]);
+      }
+      return out;
+    } finally {
+      m.FPDF_ClosePage(page);
+    }
+  }
+
+  it('keeps bold faked by overprinting: the copy is redrawn, and undo takes both away', () => {
+    // The same text twice, 0.5 pt apart: how many producers fake bold.
+    withDoc([line('Title', 700), line('Title', 700, 'Helvetica', 72.5)], (doc, trash) => {
+      expect(runs(doc).map((r) => r.text)).toEqual(['Title']); // the copy isn't read as text
+      const inv = edit(doc, trash, { type: 'setLineText', page: 0, runIds: [0], expect: ['Title'], text: 'Headline' });
+      expect(textObjects(doc)).toEqual([[72, 'Headline'], [72.5, 'Headline']]);
+      const redo = edit(doc, trash, inv);
+      expect(textObjects(doc)).toEqual([[72, 'Title'], [72.5, 'Title']]);
+      edit(doc, trash, redo);
+      expect(textObjects(doc)).toEqual([[72, 'Headline'], [72.5, 'Headline']]);
+    });
+  });
+
+  it('the same word further along is not a fake-bold copy', () => {
+    withDoc([line('Go', 700), line('Go', 700, 'Helvetica', 120)], (doc, trash) => {
+      edit(doc, trash, { type: 'setLineText', page: 0, runIds: [0, 1], expect: ['Go', 'Go'], text: 'Go Go Go' });
+      expect(texts(doc)).toEqual(['Go Go Go']);
+    });
+  });
+
   it('an edit in the same font leaves the original object untouched', () => {
     withSubset((doc, trash) => {
       const [before] = runs(doc);
@@ -706,6 +775,31 @@ describe('page objects (images and drawings)', () => {
   function expectBounds(actual: PdfRect, expected: PdfRect) {
     for (const k of ['left', 'bottom', 'right', 'top'] as const) expect(actual[k]).toBeCloseTo(expected[k], 3);
   }
+
+  it('flags a form XObject that holds text, and not one that only draws', () => {
+    const inner = 'BT /F1 12 Tf 0 0 Td (Inside) Tj ET';
+    const box = '0 0 50 50 re f';
+    const re = openDoc(
+      m,
+      pdfOf([
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /T 5 0 R /B 6 0 R >> >> /Contents 4 0 R >>',
+        stream('q 1 0 0 1 100 100 cm /T Do Q q 1 0 0 1 300 300 cm /B Do Q'),
+        stream(inner, '/Type /XObject /Subtype /Form /BBox [0 0 200 50] /Resources << /Font << /F1 7 0 R >> >>'),
+        stream(box, '/Type /XObject /Subtype /Form /BBox [0 0 50 50]'),
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      ]),
+    );
+    const page = m.FPDF_LoadPage(re.doc, 0);
+    try {
+      const forms = listObjects(m, page).filter((o) => o.kind === 'form');
+      expect(forms.map((f) => !!f.hasText)).toEqual([true, false]);
+    } finally {
+      m.FPDF_ClosePage(page);
+      re.close();
+    }
+  });
 
   it('lists an image and a rectangle with bounds', () => {
     withDoc((doc) => {

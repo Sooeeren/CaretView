@@ -11,6 +11,7 @@
     pages,
     page,
     zoom,
+    fitWidth = true,
     dark,
     panelOpen,
     ontheme,
@@ -24,6 +25,8 @@
     pages: PageSize[];
     page: number;
     zoom: number;
+    /** False once the user has zoomed by hand: the button then shows the percentage. */
+    fitWidth?: boolean;
     dark: boolean;
     panelOpen: boolean;
     ontheme: () => void;
@@ -85,7 +88,7 @@
     <form class="page" onsubmit={submit}>
       <span>Page</span>
       <input
-        aria-label="Page number"
+        aria-label="Page, of {count}"
         bind:value={input}
         onfocus={(e) => ((editing = true), e.currentTarget.select())}
         onblur={() => (editing = false)}
@@ -93,7 +96,7 @@
       <span title={hasLabels(pages) ? `Page ${page + 1} of ${count}` : undefined}>of {count}</span>
     </form>
     <span class="sep"></span>
-    <button class="text" title="Fit width (Ctrl+0)" onclick={onfit}>Fit width</button>
+    <button class="text" title="Fit width (Ctrl+0)" onclick={onfit}>{fitWidth ? 'Fit width' : `${Math.round(zoom * 100)}%`}</button>
     <div class="zoom">
       <button title="Zoom out (Ctrl+−)" aria-label="Zoom out" onclick={() => onzoom(1 / 1.2)}><Icon name="minus" size={13} /></button>
       <input
@@ -185,14 +188,13 @@
     height: 22px;
     text-align: center;
     padding: 0 2px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: var(--bg);
     color: var(--fg-strong);
     font-variant-numeric: tabular-nums;
   }
   .page input:focus {
-    outline: none;
     border-color: var(--accent);
   }
   .zoom {

@@ -1,6 +1,7 @@
 // Messages between the main thread and the PDFium worker, plus the plain data
 // types they carry. Everything here must survive structured cloning.
 
+import type { PageRef } from './pagerefs';
 import type { PageGeometry } from './coords';
 
 export interface PageSize {
@@ -99,6 +100,8 @@ export interface PageObjectInfo {
   kind: 'image' | 'path' | 'shading' | 'form';
   /** Page user space, like TextRun.bounds. */
   bounds: PdfRect;
+  /** A form XObject with text in it: that text can't be edited (yet), so the UI says so. */
+  hasText?: boolean;
 }
 
 export type FontFamily = 'helvetica' | 'times' | 'courier';
@@ -154,6 +157,10 @@ export interface AnnotSpec {
   multiply?: boolean;
   /** stamp: the picture. Required to create one; never sent back with annotation lists. */
   image?: StampImage;
+  /** Set on a deleted annotation, for undo: its pop-up window's rectangle. */
+  popup?: PdfRect;
+  /** Set on a deleted annotation, for undo: the replies (/IRT) deleted with it. */
+  replies?: AnnotSpec[];
 }
 
 export interface AnnotInfo {
@@ -228,7 +235,8 @@ export type EditOp =
   | { type: 'reorderPages'; order: number[] }
   | { type: 'deletePages'; pages: number[] }
   /** Put back pages kept by deletePages (`trash` ids), each at its old index. */
-  | { type: 'restorePages'; items: { trash: number; at: number }[] }
+  /** refs: bookmarks, named destinations and links to re-aim at the restored pages. */
+  | { type: 'restorePages'; items: { trash: number; at: number }[]; refs?: PageRef[] }
   | { type: 'duplicatePages'; pages: number[] }
   /** Undo of deletePages in a document with a form: go back to the whole saved document. */
   | { type: 'restoreSnapshot'; id: number; deleted: number[] }
@@ -255,6 +263,8 @@ export type EditOp =
       page: number;
       /** Index of the new text object the edit inserted, deleted on undo; -1 if none (empty text). */
       remove: number;
+      /** A fake-bold copy of it sits at remove + 1 and goes too. */
+      copy?: boolean;
       /** Worker-side id of the untouched original objects the edit took off the page. */
       trash: number;
       /** Those objects' original indices, ascending; each goes back exactly there. */
@@ -300,10 +310,28 @@ export const PAGE_OPS = new Set<EditOp['type']>([
   'setPageBoxes',
 ]);
 
+/**
+ * How the next save will be written. A signed document is saved as an incremental update,
+ * which leaves the signed bytes untouched, unless its document handle was replaced since it
+ * was opened (undoing a page delete in a form PDF reloads a snapshot). The change kinds say
+ * what has been done since opening, so the app can tell whether a signature still allows it.
+ */
+export type SaveMode = {
+  incremental: boolean;
+  /** Pages added, removed, moved, rotated or cropped, or page content edited. */
+  pages: boolean;
+  annots: boolean;
+  forms: boolean;
+  /** Strictest DocMDP permission of a certification signature, or 0. */
+  mdp: 0 | 1 | 2 | 3;
+};
+
 export type ToWorker =
   | { type: 'open'; reqId: number; data: ArrayBuffer }
   | { type: 'unlock'; reqId: number; password: string }
   | { type: 'close' }
+  /** Free what undo no longer needs (see edit/resources.ts). No reply. */
+  | { type: 'release'; pages: number[]; snapshots: number[]; objects: number[]; images: string[] }
   | {
       type: 'render';
       reqId: number;
@@ -331,6 +359,7 @@ export type ToWorker =
   | { type: 'search'; reqId: number; query: string; caseSensitive: boolean; wholeWord: boolean; limit: number }
   | { type: 'apply'; reqId: number; op: EditOp }
   | { type: 'save'; reqId: number }
+  | { type: 'saveMode'; reqId: number }
   /** Load another PDF to insert pages from; replies with a source id. */
   | { type: 'loadSource'; reqId: number; data: ArrayBuffer }
   /** Copy pages into a new PDF and return its bytes (extract, split). */
@@ -341,7 +370,8 @@ export type ToWorker =
   | { type: 'pageImage'; reqId: number; page: number; scale: number; annots: boolean; format: 'image/png' | 'image/jpeg'; quality?: number };
 
 export type FromWorker =
-  | { type: 'opened'; reqId: number; pages: PageSize[]; signatures: number; canModify: boolean }
+  /** encrypted: the source is password-protected; extract/split output is NOT (PDFium drops the encryption). */
+  | { type: 'opened'; reqId: number; pages: PageSize[]; signatures: number; canModify: boolean; encrypted: boolean }
   | { type: 'rendered'; reqId: number; page: number; bitmap: ImageBitmap }
   | { type: 'pageData'; reqId: number; data: PageData }
   | { type: 'annots'; reqId: number; annots: AnnotInfo[] }
@@ -360,6 +390,7 @@ export type FromWorker =
   | { type: 'source'; reqId: number; id: number; pages: number }
   | { type: 'rects'; reqId: number; rects: (PdfRect | null)[] }
   | { type: 'saved'; reqId: number; data: ArrayBuffer }
+  | ({ type: 'saveMode'; reqId: number } & SaveMode)
   | { type: 'image'; reqId: number; blob: Blob; width: number; height: number }
   /** code: 'password' = a password is needed; 'undoGone' = the undo step can't be applied any more. */
   | { type: 'error'; reqId: number; message: string; code?: 'password' | 'undoGone' };

@@ -18,12 +18,16 @@
 
   const activeCategory = $derived(handOverride ? 'hand' : tools.category);
 
-  function tip(id: string) {
+  // A category with one tool is named after the tool ("Edit Text", not "Content").
+  function name(id: string) {
     const c = byId[id];
-    const keys = c.variants.filter((v) => v.key && !v.comingIn).map((v) => v.key);
-    // A category with one tool is named after the tool ("Edit Text", not "Content").
-    const name = c.variants.length === 1 && c.id !== 'hand' ? c.variants[0].label : c.label;
-    return keys.length ? `${name} (${keys.join(', ')})` : c.id === 'hand' ? 'Hand (hold Space)' : name;
+    return c.variants.length === 1 && c.id !== 'hand' ? c.variants[0].label : c.label;
+  }
+  const keysOf = (id: string) => byId[id].variants.filter((v) => v.key && !v.comingIn).map((v) => v.key!);
+
+  function tip(id: string) {
+    const keys = keysOf(id);
+    return keys.length ? `${name(id)} (${keys.join(', ')})` : id === 'hand' ? 'Hand (hold Space)' : name(id);
   }
 </script>
 
@@ -35,6 +39,8 @@
         class:active={activeCategory === id}
         aria-pressed={activeCategory === id}
         title={tip(id)}
+        aria-label={name(id)}
+        aria-keyshortcuts={keysOf(id).join(' ') || undefined}
         onclick={() => {
           if (id === activeCategory && !handOverride) {
             if (!joined) ontogglepanel();

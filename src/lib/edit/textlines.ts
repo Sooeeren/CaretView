@@ -25,6 +25,7 @@ const ANGLE_TOLERANCE = 0.01; // radians
 const BASELINE_TOLERANCE = 0.2; // of font size, perpendicular to the baseline
 const SPLIT_GAP_EM = 0.6; // this much empty space or more starts a new line
 const SPACE_GAP_EM = 0.15; // a gap this wide reads as a space
+const DUPLICATE_EM = 0.1; // same text this close to another run is a fake-bold or shadow copy
 // Chinese and Japanese put no spaces between words, so a gap between two such characters is
 // layout, not a space. Inventing one would also add a character the subset font lacks,
 // which forces a standard-font fallback that can't draw the line at all. Korean uses spaces.
@@ -124,9 +125,22 @@ function finish(o: Open): TextLine {
   const bounds = { ...first.bounds };
   let text = first.text;
   let prevFar = project(first.bounds, ux, uy)[1];
+  // Fake bold and drop shadows draw the same text twice, a hair apart. Showing both would read
+  // "TitleTitle"; the copy still belongs to the line (its id stays in runIds, so an edit
+  // removes it) but adds no text.
+  const shown: TextRun[] = [first];
   for (let i = 1; i < runs.length; i++) {
     const r = runs[i];
     const [near, far] = project(r.bounds, ux, uy);
+    if (shown.some((s) => s.text === r.text && Math.hypot(s.baseline.x - r.baseline.x, s.baseline.y - r.baseline.y) <= DUPLICATE_EM * first.fontSize)) {
+      prevFar = Math.max(prevFar, far);
+      bounds.left = Math.min(bounds.left, r.bounds.left);
+      bounds.bottom = Math.min(bounds.bottom, r.bounds.bottom);
+      bounds.right = Math.max(bounds.right, r.bounds.right);
+      bounds.top = Math.max(bounds.top, r.bounds.top);
+      continue;
+    }
+    shown.push(r);
     const gap = (near - prevFar) / first.fontSize;
     // Spaces are often not drawn at all, only left as a gap between objects.
     const cjk = NO_SPACE_SCRIPT.test(text.slice(-1)) && NO_SPACE_SCRIPT.test(r.text.charAt(0));

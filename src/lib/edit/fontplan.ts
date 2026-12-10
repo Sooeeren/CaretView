@@ -38,7 +38,9 @@ const WIN_ANSI_HIGH = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜
 export const WIN_ANSI: ReadonlySet<string> = new Set([
   ...Array.from({ length: 0x7f - 0x20 }, (_, i) => String.fromCharCode(0x20 + i)),
   ...Array.from(WIN_ANSI_HIGH),
-  ...Array.from({ length: 0x100 - 0xa0 }, (_, i) => String.fromCharCode(0xa0 + i)),
+  // 0xA0 (no-break space) and 0xAD (soft hyphen) are left out on purpose: PDFium can't encode
+  // them in a standard font and writes 0xFF instead. applySetLineText turns them into ' ' and '-'.
+  ...Array.from({ length: 0x100 - 0xa1 }, (_, i) => String.fromCharCode(0xa1 + i)).filter((c) => c !== '­'),
 ]);
 
 /** The standard font closest in style to `f` (used wherever a fallback font is needed). */

@@ -31,8 +31,15 @@ import type {
   ToWorker,
 } from './protocol';
 import { widenRight, type Rotation } from './coords';
+import { outsideWinAnsi } from '../edit/fontplan';
 import { createMem, type WasmMem } from './wasmmem';
-import { findAll, type FindOptions } from './text';
+import { docMdp, saveIncremental } from './save';
+import { addPopup, linkReply, popupRect, replyIndices } from './annotlinks';
+import { clearRefs, collectRefs, restoreRefs, type PageRef } from './pagerefs';
+import { missingChars, parseTtf, type Ttf } from './ttf';
+import { createGlyphSource, setUnicodeAppearance, type GlyphSource } from './unicodetext';
+import plexUrl from './fonts/IBMPlexSans-Regular.ttf?url';
+import { assembleText, findAll, type FindOptions } from './text';
 import { applyLineOp, applyObjectOp, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
 
 const FPDF_ANNOT = 0x01;
@@ -81,6 +88,19 @@ const ready = (async () => {
   mem = createMem(lib);
 })();
 
+/**
+ * IBM Plex Sans (bundled, OFL) for text boxes whose text the standard fonts can't show.
+ * Loaded up front because edits run synchronously; it's ready long before anyone types.
+ */
+let plex: Ttf | null = null;
+fetch(plexUrl)
+  .then((r) => r.arrayBuffer())
+  .then((b) => (plex = parseTtf(new Uint8Array(b))))
+  .catch(() => {});
+let glyphs: GlyphSource | null = null;
+/** Plex's outlines, read through PDFium; set up on first use and kept for the worker's life. */
+const plexGlyphs = (): GlyphSource => (glyphs ??= createGlyphSource(M(), plex!));
+
 function post(msg: FromWorker, transfer: Transferable[] = []) {
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
 }
@@ -100,6 +120,13 @@ const u32 = (ptr: number, n: number) => new Uint32Array(heap().buffer, ptr, n);
 // The helpers below delegate to this.
 const malloc = (n: number) => mem.malloc(n);
 const free = (p: number) => mem.free(p);
+
+/** A bitmap, or a clear error when PDFium can't allocate it (huge zoom, low memory). */
+function createBitmap(w: number, h: number, alpha: 0 | 1): number {
+  const bmp = M().FPDFBitmap_Create(w, h, alpha);
+  if (!bmp) throw new Error('Not enough memory to draw this page at this size');
+  return bmp;
+}
 
 /** Run fn with a zeroed scratch buffer of `bytes` bytes. */
 const scratch = <T>(bytes: number, fn: (ptr: number) => T): T => mem.scratch(bytes, fn);
@@ -159,12 +186,22 @@ function closeDoc() {
   queue.length = 0;
 }
 
+// Incremental saves are relative to the bytes the document was opened from, which keeps a
+// signature's signed range intact. Swapping in a snapshot replaces the document, so after
+// that only a full rewrite is possible. `changed` records what kind of edits were applied
+// since opening (undo counts too: it changes the file as much as the edit did).
+let fromOriginal = false;
+const changed = { pages: false, annots: false, forms: false };
+
 function load(bytes: Uint8Array, password: string): PageSize[] {
   const m = M();
   closeExtras();
   closeForm();
   if (doc) m.FPDF_CloseDocument(doc);
   if (docPtr) free(docPtr);
+  // Reset before allocating: if malloc throws, nothing may keep pointing at freed memory.
+  doc = 0;
+  docPtr = 0;
   docPtr = malloc(bytes.length);
   heap().set(bytes, docPtr);
   doc = m.FPDF_LoadMemDocument(docPtr, bytes.length, password);
@@ -189,6 +226,8 @@ function load(bytes: Uint8Array, password: string): PageSize[] {
   }
   pendingBytes = null;
   textCache.clear();
+  fromOriginal = true;
+  changed.pages = changed.annots = changed.forms = false;
   openForm();
   return layout();
 }
@@ -199,7 +238,7 @@ function render(job: Extract<ToWorker, { type: 'render' }>): ImageBitmap {
   const m = M();
   const { width: w, height: h, region } = job;
   return withPage(job.page, (page) => {
-    const bmp = m.FPDFBitmap_Create(w, h, 1);
+    const bmp = createBitmap(w, h, 1);
     try {
       m.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
       const flags = FPDF_ANNOT | FPDF_LCD_TEXT | FPDF_REVERSE_BYTE_ORDER;
@@ -229,7 +268,7 @@ function pageImage(job: Extract<ToWorker, { type: 'pageImage' }>) {
   return withPage(job.page, (page) => {
     const w = Math.max(1, Math.round(m.FPDF_GetPageWidthF(page) * job.scale));
     const h = Math.max(1, Math.round(m.FPDF_GetPageHeightF(page) * job.scale));
-    const bmp = m.FPDFBitmap_Create(w, h, 1);
+    const bmp = createBitmap(w, h, 1);
     try {
       m.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
       const flags = (job.annots ? FPDF_ANNOT : 0) | FPDF_PRINTING | FPDF_REVERSE_BYTE_ORDER;
@@ -259,29 +298,18 @@ function pageGeometry(page: number) {
   return { box, rotation: (m.FPDFPage_GetRotation(page) & 3) as Rotation };
 }
 
-function extractText(page: number, withBoxes: boolean) {
+/** Text and char boxes of a page's text page `tp` (0 for none). The caller owns `tp`. */
+function extractText(tp: number, withBoxes: boolean) {
   const m = M();
-  const tp = m.FPDFText_LoadPage(page);
   if (!tp) return { text: '', boxes: new Float32Array(0) };
-  try {
-    const n = m.FPDFText_CountChars(tp);
-    const boxes = new Float32Array(withBoxes ? n * 4 : 0);
-    let text = '';
-    scratch(16, (p) => {
-      for (let i = 0; i < n; i++) {
-        const u = m.FPDFText_GetUnicode(tp, i);
-        // Keep exactly one UTF-16 unit per char so indices line up with boxes.
-        text += u > 0xffff ? '�' : String.fromCharCode(u);
-        if (withBoxes && m.FPDFText_GetLooseCharBox(tp, i, p)) {
-          const [l, t, r, b] = f32(p, 4); // FS_RECTF: left, top, right, bottom
-          boxes.set([l, Math.min(b, t), r, Math.max(b, t)], i * 4);
-        }
-      }
-    });
-    return { text, boxes };
-  } finally {
-    m.FPDFText_ClosePage(tp);
-  }
+  const n = m.FPDFText_CountChars(tp);
+  return scratch(16, (p) =>
+    assembleText(
+      n,
+      (i) => m.FPDFText_GetUnicode(tp, i),
+      withBoxes ? (i) => (m.FPDFText_GetLooseCharBox(tp, i, p) ? [...f32(p, 4)] : null) : null,
+    ),
+  );
 }
 
 function destPoint(dest: number): { page: number; y?: number } {
@@ -321,6 +349,7 @@ function pageLinks(page: number, textPage: number): LinkInfo[] {
       const dest = m.FPDFLink_GetDest(doc, link);
       const target: Partial<LinkInfo> = dest ? destPoint(dest) : m.FPDFLink_GetAction(link) ? actionTarget(m.FPDFLink_GetAction(link)) : {};
       if (target.page === undefined && !target.uri) continue;
+      if (target.page !== undefined && target.page < 0) continue; // aimed at a deleted page
       links.push({ rects: [{ left: Math.min(l, r), bottom: Math.min(b, t), right: Math.max(l, r), top: Math.max(b, t) }], ...target });
     }
   });
@@ -354,10 +383,11 @@ function pageLinks(page: number, textPage: number): LinkInfo[] {
 function pageData(index: number): PageData {
   return withPage(index, (page) => {
     const geometry = pageGeometry(page);
-    const { text, boxes } = extractText(page, true);
-    textCache.set(index, text);
+    // One text page serves both the text and the web links.
     const tp = M().FPDFText_LoadPage(page);
     try {
+      const { text, boxes } = extractText(tp, true);
+      textCache.set(index, text);
       return { geometry, text, boxes, links: pageLinks(page, tp) };
     } finally {
       if (tp) M().FPDFText_ClosePage(tp);
@@ -368,7 +398,14 @@ function pageData(index: number): PageData {
 function pageText(index: number) {
   let t = textCache.get(index);
   if (t === undefined) {
-    t = withPage(index, (page) => extractText(page, false).text);
+    t = withPage(index, (page) => {
+      const tp = M().FPDFText_LoadPage(page);
+      try {
+        return extractText(tp, false).text;
+      } finally {
+        if (tp) M().FPDFText_ClosePage(tp);
+      }
+    });
     textCache.set(index, t);
   }
   return t;
@@ -499,7 +536,7 @@ function appendImage(page: number, annot: number, img: StampImage, r: PdfRect) {
     u32(pages, 1)[0] = page;
     if (img.kind === 'rgba') {
       const { width: w, height: h } = img;
-      const bmp = m.FPDFBitmap_Create(w, h, 1);
+      const bmp = createBitmap(w, h, 1);
       try {
         // PDFium bitmaps are BGRA.
         const ptr = m.FPDFBitmap_GetBuffer(bmp);
@@ -574,11 +611,37 @@ function extractImage(annot: number, page: number): StampImage | null {
   }
 }
 
+/** Line breaks and tabs aren't drawn, so they never need a font. */
+const LAYOUT_CHARS = /[\r\n\t]/g;
+
+/** Text a standard font can't show is drawn in Plex; true when that's needed. */
+const needsPlex = (text: string) => outsideWinAnsi(text.replace(LAYOUT_CHARS, '')).length > 0;
+
+/** Characters no font we have can show (none when the text fits a standard font). */
+function unsavableChars(text: string): string[] {
+  if (!needsPlex(text)) return [];
+  if (!plex) return outsideWinAnsi(text.replace(LAYOUT_CHARS, ''));
+  return missingChars(plex, text);
+}
+
+/** Refuse text no font we have can show, rather than saving an annotation that draws nothing. */
+function rejectUnsavableText(text: string) {
+  const bad = unsavableChars(text);
+  if (bad.length) throw new Error(`These characters can't be saved in this font: ${bad.join(' ')}`);
+}
+
 /** Create an annotation on a loaded page from its description. */
 function writeAnnot(page: number, s: AnnotSpec) {
   const m = M();
-  const annot = m.FPDFPage_CreateAnnot(page, CREATE_CODES[s.subtype]);
+  // PDFium draws a FreeText with a standard font, which only has WinAnsi characters; other
+  // text is drawn in Plex (unicodetext.ts). Refuse what neither can show before touching the page.
+  if (s.subtype === 'freetext') rejectUnsavableText(s.contents);
+  // EPDFPage_CreateAnnot makes the annotation an indirect object. FPDFPage_CreateAnnot writes it
+  // straight into /Annots, and linking a pop-up or a reply to such a dictionary makes PDFium
+  // clone it, leaving a duplicate behind.
+  const annot = m.EPDFPage_CreateAnnot(page, CREATE_CODES[s.subtype]);
   if (!annot) throw new Error("Couldn't create the annotation");
+  let closed = false;
   try {
     const date = pdfDate();
     for (const [k, v] of [
@@ -668,10 +731,32 @@ function writeAnnot(page: number, s: AnnotSpec) {
         if (s.subtype !== 'text') m.FPDFAnnot_SetBorder(annot, 0, 0, width);
         setRect(annot, s.rect!);
     }
-    if (s.multiply) m.EPDFAnnot_GenerateAppearanceWithBlend(annot, BLEND_MULTIPLY);
+    if (s.subtype === 'freetext' && plex && needsPlex(s.contents)) {
+      // /DA keeps naming the standard font, for readers that rebuild the appearance.
+      const f = s.font ?? { family: 'helvetica', size: 12 };
+      setUnicodeAppearance(m, annot, plexGlyphs(), {
+        rect: s.rect!,
+        text: s.contents,
+        size: f.size,
+        color: s.color,
+        opacity: s.opacity,
+        fill: s.fill,
+        width: s.width ?? 0,
+        align: s.align ?? 0,
+        bold: f.bold,
+        italic: f.italic,
+      });
+    } else if (s.multiply) m.EPDFAnnot_GenerateAppearanceWithBlend(annot, BLEND_MULTIPLY);
     else m.EPDFAnnot_GenerateAppearance(annot);
-  } finally {
+  } catch (e) {
+    // Don't leave a half-built annotation (no picture, no geometry) behind in the file.
+    const index = m.FPDFPage_GetAnnotIndex(page, annot);
     m.FPDFPage_CloseAnnot(annot);
+    closed = true;
+    if (index >= 0) m.EPDFPage_RemoveAnnot(page, index);
+    throw e;
+  } finally {
+    if (!closed) m.FPDFPage_CloseAnnot(annot);
   }
 }
 
@@ -786,7 +871,8 @@ function readAnnot(annot: number, pageIndex: number): AnnotInfo | null {
     contents,
     author,
     modified: str('M'),
-    editable: !!spec && recreatable,
+    // A FreeText whose text no font we have can show would lose its appearance if rebuilt.
+    editable: !!spec && recreatable && !(subtype === 'freetext' && unsavableChars(contents).length),
     spec,
   };
 }
@@ -815,37 +901,125 @@ function findAnnot(page: number, id: string): number {
   const annot = id.startsWith('obj:')
     ? m.EPDFPage_GetAnnotByObjectNumber(page, Number(id.slice(4)))
     : withWide(id, (p) => m.EPDFPage_GetAnnotByName(page, p));
-  if (!annot) throw new Error('That annotation no longer exists');
+  // History treats this code as "this step can't run any more" and drops it, instead of
+  // leaving an undo entry that fails every time.
+  if (!annot) throw Object.assign(new Error('That annotation no longer exists'), { code: UNDO_GONE });
   return annot;
 }
 
-/** Remove an annotation; returns its full description (with the stamp image) for undo. */
-function removeAnnot(pageIndex: number, page: number, id: string): AnnotSpec {
+/** What undo needs to recreate an annotation, plus its object number; touches nothing. */
+function describeAnnot(pageIndex: number, page: number, id: string): { spec: AnnotSpec; objnum: number } {
   const m = M();
   const annot = findAnnot(page, id);
-  let spec: AnnotSpec;
   try {
     const info = readAnnot(annot, pageIndex);
     if (!info?.editable || !info.spec) throw new Error("This annotation can't be removed yet");
-    spec = info.spec;
+    let spec = info.spec;
     if (spec.subtype === 'stamp') {
       const image = imageCache.get(id) ?? extractImage(annot, page);
       if (!image) throw new Error("This stamp's picture can't be read, so it can't be removed");
       spec = { ...spec, image };
     }
-  } catch (e) {
+    return { spec, objnum: m.EPDFAnnot_GetObjectNumber(annot) };
+  } finally {
     m.FPDFPage_CloseAnnot(annot);
-    throw e;
   }
-  const index = m.FPDFPage_GetAnnotIndex(page, annot);
+}
+
+/** Remove an annotation and its pop-up window (which would otherwise stay behind, orphaned). */
+function deleteAnnotByNumber(page: number, objnum: number) {
+  const m = M();
+  const annot = m.EPDFPage_GetAnnotByObjectNumber(page, objnum);
+  if (!annot) throw new Error("Couldn't remove the annotation");
+  const popup = m.FPDFAnnot_GetLinkedAnnot(annot, 'Popup');
+  const indices = [m.FPDFPage_GetAnnotIndex(page, annot)];
+  if (popup) indices.push(m.FPDFPage_GetAnnotIndex(page, popup));
+  if (popup) m.FPDFPage_CloseAnnot(popup);
   m.FPDFPage_CloseAnnot(annot);
-  if (!m.FPDFPage_RemoveAnnot(page, index)) throw new Error("Couldn't remove the annotation");
+  // Highest index first, so removing one doesn't shift the other. EPDFPage_RemoveAnnot also
+  // drops the dictionary of one made this session, which a save would otherwise still write
+  // (with its text) though nothing points at it; one from the file is left as it was.
+  const [first, ...rest] = indices.filter((i) => i >= 0).sort((a, b) => b - a);
+  if (first === undefined || !m.EPDFPage_RemoveAnnot(page, first)) throw new Error("Couldn't remove the annotation");
+  for (const i of rest) m.EPDFPage_RemoveAnnot(page, i);
+}
+
+/** Remove an annotation; returns its full description (with the stamp image) for undo. */
+function removeAnnot(pageIndex: number, page: number, id: string): AnnotSpec {
+  const { spec, objnum } = describeAnnot(pageIndex, page, id);
+  // Replies go with it, or their text stays in the file pointing at nothing. Each comes back
+  // on undo with its own pop-up and replies. One we can't describe stays, as before.
+  const replies: AnnotSpec[] = [];
+  for (const replyId of replyIds(pageIndex, page, id)) {
+    try {
+      replies.push(removeAnnot(pageIndex, page, replyId));
+    } catch {
+      /* left in place */
+    }
+  }
+  const annot = findAnnot(page, id);
+  let popup: PdfRect | undefined;
+  try {
+    popup = popupRect(M(), annot);
+  } finally {
+    M().FPDFPage_CloseAnnot(annot);
+  }
+  deleteAnnotByNumber(page, objnum);
   // Annotations without /NM get one when recreated, so the inverse must name it.
-  if (spec.id.startsWith('obj:')) spec = { ...spec, id: crypto.randomUUID() };
-  return spec;
+  const named = spec.id.startsWith('obj:') ? { ...spec, id: crypto.randomUUID() } : spec;
+  return { ...named, ...(popup && { popup }), ...(replies.length && { replies }) };
+}
+
+/** The ids of the annotations that reply to annotation `id`. */
+function replyIds(pageIndex: number, page: number, id: string): string[] {
+  const m = M();
+  const annot = findAnnot(page, id);
+  try {
+    return replyIndices(m, page, annot).flatMap((i) => {
+      const a = m.FPDFPage_GetAnnot(page, i);
+      try {
+        const info = readAnnot(a, pageIndex);
+        return info ? [info.id] : [];
+      } finally {
+        m.FPDFPage_CloseAnnot(a);
+      }
+    });
+  } finally {
+    m.FPDFPage_CloseAnnot(annot);
+  }
+}
+
+/** Recreate a deleted annotation with its pop-up and replies, linked as they were. */
+function restoreAnnot(page: number, s: AnnotSpec) {
+  const m = M();
+  writeAnnot(page, s);
+  if (!s.popup && !s.replies?.length) return;
+  const parent = findAnnot(page, s.id);
+  try {
+    if (s.popup) addPopup(m, page, parent, s.popup);
+    for (const r of s.replies ?? []) {
+      restoreAnnot(page, r);
+      const child = findAnnot(page, r.id);
+      linkReply(m, child, parent);
+      m.FPDFPage_CloseAnnot(child);
+    }
+  } finally {
+    m.FPDFPage_CloseAnnot(parent);
+  }
 }
 
 /** Apply new properties to an annotation; returns the old description for undo. */
+/** A text box moved without any other change, its size included. */
+function movedTextBox(old: AnnotSpec, next: AnnotSpec): boolean {
+  if (old.subtype !== 'freetext' || next.subtype !== 'freetext' || !old.rect || !next.rect) return false;
+  const size = (r: PdfRect) => [Math.round((r.right - r.left) * 100), Math.round((r.top - r.bottom) * 100)];
+  const [ow, oh] = size(old.rect);
+  const [nw, nh] = size(next.rect);
+  if (ow !== nw || oh !== nh) return false;
+  const rest = (s: AnnotSpec) => JSON.stringify({ ...s, rect: undefined, id: undefined, image: undefined });
+  return rest(old) === rest(next);
+}
+
 function replaceAnnot(pageIndex: number, page: number, id: string, next: AnnotSpec): AnnotSpec {
   const m = M();
   const annot = findAnnot(page, id);
@@ -853,8 +1027,9 @@ function replaceAnnot(pageIndex: number, page: number, id: string, next: AnnotSp
   try {
     old = readAnnot(annot, pageIndex)?.spec;
     if (!old) throw new Error("This annotation can't be changed yet");
-    if (old.subtype === 'stamp' && next.subtype === 'stamp' && !next.image) {
-      // Moving or resizing a picture: its appearance stretches to the new rect.
+    if ((old.subtype === 'stamp' && next.subtype === 'stamp' && !next.image) || movedTextBox(old, next)) {
+      // Moving or resizing a picture, or moving a text box: the appearance is mapped onto the
+      // new rect, so there's nothing to redraw (and no old copy left behind in the file).
       setRect(annot, next.rect!);
       if (next.contents !== old.contents) withWide(next.contents, (p) => m.FPDFAnnot_SetStringValue(annot, 'Contents', p));
       if (next.opacity !== old.opacity) m.EPDFAnnot_SetOpacity(annot, Math.round(next.opacity * 255));
@@ -864,10 +1039,41 @@ function replaceAnnot(pageIndex: number, page: number, id: string, next: AnnotSp
   } finally {
     m.FPDFPage_CloseAnnot(annot);
   }
-  const removed = removeAnnot(pageIndex, page, id);
-  writeAnnot(page, { ...next, id: removed.id, image: next.image ?? removed.image });
+  // Write the new one first: if that fails (a bad image, text that can't be saved) the
+  // original is still there, untouched.
+  const { spec: removed, objnum } = describeAnnot(pageIndex, page, id);
+  const newId = removed.id.startsWith('obj:') ? crypto.randomUUID() : removed.id;
+  // The pop-up and the replies belong to the annotation, not to this version of it: move them
+  // over before the old one goes. (Reply indices stay valid: the new one is appended last.)
+  const oldAnnot = findAnnot(page, id);
+  let popup: PdfRect | undefined;
+  let replies: number[] = [];
+  try {
+    popup = popupRect(m, oldAnnot);
+    replies = replyIndices(m, page, oldAnnot);
+  } finally {
+    m.FPDFPage_CloseAnnot(oldAnnot);
+  }
+  writeAnnot(page, { ...next, id: newId, image: next.image ?? removed.image });
+  if (popup || replies.length) {
+    // The new one is last on the page. Not by name: it shares its /NM with the old one,
+    // which is still there until the end of this function.
+    const fresh = m.FPDFPage_GetAnnot(page, m.FPDFPage_GetAnnotCount(page) - 1);
+    try {
+      if (popup) addPopup(m, page, fresh, popup);
+      for (const i of replies) {
+        const r = m.FPDFPage_GetAnnot(page, i);
+        linkReply(m, r, fresh);
+        m.FPDFPage_CloseAnnot(r);
+      }
+    } finally {
+      m.FPDFPage_CloseAnnot(fresh);
+    }
+  }
+  deleteAnnotByNumber(page, objnum);
   // Keep the picture out of history entries: moves never need it.
-  return removed.subtype === 'stamp' ? { ...removed, image: undefined } : removed;
+  const before = { ...removed, id: newId };
+  return before.subtype === 'stamp' ? { ...before, image: undefined } : before;
 }
 
 // ---- forms ------------------------------------------------------------------------------------------
@@ -990,6 +1196,13 @@ function setField(name: string, value: FieldValue): { old: FieldValue; pages: nu
       : (first.kind === 'list' || first.kind === 'combo') && (first.selected.length || !first.value)
         ? first.selected
         : first.value;
+  // The generated appearance uses a WinAnsi font: other characters would draw as nothing.
+  // Characters the field already holds are let through, so undo can put an old value back.
+  if (typeof value === 'string' && (first.kind === 'text' || first.kind === 'combo')) {
+    const had = new Set(first.value);
+    const bad = outsideWinAnsi(value).filter((c) => !had.has(c));
+    if (bad.length) throw new Error(`These characters can't be saved in this font: ${bad.join(' ')}`);
+  }
   const text = (annot: number, s: string) => {
     if (!withWide(s, (p) => m.EPDFAnnot_SetFormFieldValue(form, annot, p))) throw new Error("Couldn't fill in that field");
   };
@@ -1030,6 +1243,7 @@ function flatten(): ArrayBuffer {
     const count = m.FPDF_GetPageCount(copy);
     for (let i = 0; i < count; i++) {
       const page = m.FPDF_LoadPage(copy, i);
+      if (!page) throw new Error(`Couldn't flatten page ${i + 1}`);
       const result = m.FPDFPage_Flatten(page, 1); // 1: as it would print; returns 0 on failure
       m.FPDF_ClosePage(page);
       if (result === 0) throw new Error(`Couldn't flatten page ${i + 1}`);
@@ -1043,9 +1257,13 @@ function flatten(): ArrayBuffer {
 
 // ---- pages ------------------------------------------------------------------------------------------
 
-/** Deleted pages live on here so undo can put them back, annotations and all. */
-let trash = 0;
-let trashCount = 0;
+/**
+ * Deleted pages live on here so undo can put them back, annotations and all: one small
+ * document per page, so one can be freed (when its undo step is gone) without shifting the
+ * others, as deleting a page from a shared document would.
+ */
+const trashDocs = new Map<number, number>();
+let nextTrash = 1;
 /** Text objects taken off pages by line edits, kept for undo (see pageobjects.ts). */
 const objectTrash: ObjectTrash = new Map();
 const sources = new Map<number, { doc: number; ptr: number }>();
@@ -1074,23 +1292,80 @@ function importPages(dest: number, src: number, indices: number[], at: number) {
   if (!ok) throw new Error("Couldn't copy the pages");
 }
 
-/** Copy a page into the trash document; returns its index there. */
+/** Copy a page into its own trash document; returns its id. */
 function toTrash(index: number): number {
-  if (!trash) trash = M().FPDF_CreateNewDocument();
-  importPages(trash, doc, [index], trashCount);
-  return trashCount++;
+  const t = M().FPDF_CreateNewDocument();
+  try {
+    importPages(t, doc, [index], 0);
+  } catch (e) {
+    M().FPDF_CloseDocument(t);
+    throw e;
+  }
+  trashDocs.set(nextTrash, t);
+  return nextTrash++;
 }
 
-function deletePages(pages: number[]) {
+/** Copy a trashed page back into the document at `at`. */
+function fromTrash(id: number, at: number) {
+  const t = trashDocs.get(id);
+  if (!t) throw Object.assign(new Error("That page can't be brought back any more"), { code: UNDO_GONE });
+  importPages(doc, t, [0], at);
+}
+
+function dropTrash(id: number) {
+  const t = trashDocs.get(id);
+  if (t) M().FPDF_CloseDocument(t);
+  trashDocs.delete(id);
+}
+
+/** What undo no longer needs: History let go of every step that named it. */
+function release(r: Extract<ToWorker, { type: 'release' }>) {
+  const m = M();
+  for (const id of r.pages) dropTrash(id);
+  for (const id of r.snapshots) snapshots.delete(id);
+  for (const id of r.objects) {
+    for (const obj of objectTrash.get(id) ?? []) m.FPDFPageObj_Destroy(obj);
+    objectTrash.delete(id);
+  }
+  for (const id of r.images) imageCache.delete(id);
+}
+
+/**
+ * Bookmarks aimed at a page that was just deleted keep pointing at the removed page object
+ * (their page index reads -1). Clear those targets, so they read as plain headings instead of
+ * dead links. Named destinations can't be listed or fixed with the available PDFium calls.
+ */
+function clearDeadBookmarkTargets() {
+  const m = M();
+  let budget = 20000; // guards against cyclic bookmark trees
+  const walk = (parent: number, depth: number) => {
+    for (let bm = m.FPDFBookmark_GetFirstChild(doc, parent); bm && budget-- > 0; bm = m.FPDFBookmark_GetNextSibling(doc, bm)) {
+      let dest = m.FPDFBookmark_GetDest(doc, bm);
+      if (!dest) {
+        const action = m.FPDFBookmark_GetAction(bm);
+        if (action && m.FPDFAction_GetType(action) === 1) dest = m.FPDFAction_GetDest(doc, action);
+      }
+      if (dest && m.FPDFDest_GetDestPageIndex(doc, dest) < 0) m.EPDFBookmark_ClearTarget(bm);
+      if (depth < 32) walk(bm, depth + 1);
+    }
+  };
+  walk(0, 0);
+}
+
+function deletePages(pages: number[]): { items: { trash: number; at: number }[]; refs: PageRef[] } {
   const n = M().FPDF_GetPageCount(doc);
   const list = [...new Set(pages)].filter((p) => p >= 0 && p < n).sort((a, b) => b - a);
   if (list.length >= n) throw new Error('A document needs at least one page');
+  // What points at these pages, so undo can aim it at them again (see pagerefs.ts).
+  const refs = collectRefs(M(), doc, new Set(list));
   const items = list.map((p) => {
     const t = toTrash(p);
     M().FPDFPage_Delete(doc, p);
     return { trash: t, at: p };
   });
-  return items.sort((a, b) => a.at - b.at);
+  clearDeadBookmarkTargets();
+  clearRefs(M(), doc, refs);
+  return { items: items.sort((a, b) => a.at - b.at), refs };
 }
 
 function cropBox(page: number): PdfRect | null {
@@ -1147,7 +1422,7 @@ function contentBox(index: number): PdfRect | null {
     const scale = 0.5;
     const w = Math.max(1, Math.round(m.FPDF_GetPageWidthF(page) * scale));
     const h = Math.max(1, Math.round(m.FPDF_GetPageHeightF(page) * scale));
-    const bmp = m.FPDFBitmap_Create(w, h, 1);
+    const bmp = createBitmap(w, h, 1);
     try {
       m.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
       m.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, FPDF_ANNOT);
@@ -1195,6 +1470,11 @@ function contentBox(index: number): PdfRect | null {
       m.FPDFBitmap_Destroy(bmp);
     }
   });
+}
+
+/** Signed documents still backed by their original bytes are saved as an update. */
+function incrementalSave(): boolean {
+  return fromOriginal && M().FPDF_GetSignatureCount(doc) > 0;
 }
 
 function saveDoc(d: number): ArrayBuffer {
@@ -1268,6 +1548,7 @@ function restoreSnapshot(id: number) {
   free(docPtr);
   doc = next;
   docPtr = ptr;
+  fromOriginal = false;
   openForm();
   snapshots.delete(id);
 }
@@ -1280,9 +1561,8 @@ function closeExtras() {
     free(s.ptr);
   }
   sources.clear();
-  if (trash) m.FPDF_CloseDocument(trash);
-  trash = 0;
-  trashCount = 0;
+  for (const t of trashDocs.values()) m.FPDF_CloseDocument(t);
+  trashDocs.clear();
   // Before the document closes: the objects still point at its fonts.
   emptyObjectTrash(m, objectTrash);
   imageCache.clear();
@@ -1290,10 +1570,23 @@ function closeExtras() {
 
 // ---- edits --------------------------------------------------------------------------------------------
 
+/**
+ * Check page numbers before an operation changes anything: a stale index (the page was
+ * deleted since the request was made) would otherwise throw halfway and leave some pages
+ * changed and others not, with no inverse to undo it.
+ */
+function checkPages(pages: number[], count = M().FPDF_GetPageCount(doc)) {
+  for (const p of pages)
+    if (!Number.isInteger(p) || p < 0 || p >= count) throw new Error("That page isn't in the document any more");
+}
+
 type Applied = { inverse: EditOp; pages: number[]; layout?: PageSize[]; content?: boolean };
 
 function apply(op: EditOp): Applied {
   const m = M();
+  if (op.type === 'setField') changed.forms = true;
+  else if (op.type === 'addAnnot' || op.type === 'removeAnnot' || op.type === 'setAnnot' || op.type === 'updateAnnot') changed.annots = true;
+  else changed.pages = true;
   // After page operations every page may have moved: report the new layout.
   const all = () => {
     textCache.clear();
@@ -1306,7 +1599,7 @@ function apply(op: EditOp): Applied {
       const a = op.annot;
       // Recreating an annotation that had no /NM: give it one so it can be found again.
       const id = a.id.startsWith('obj:') ? crypto.randomUUID() : a.id;
-      withPage(a.page, (page) => writeAnnot(page, { ...a, id }));
+      withPage(a.page, (page) => restoreAnnot(page, { ...a, id }));
       return { inverse: { type: 'removeAnnot', page: a.page, id }, pages: [a.page] };
     }
     case 'removeAnnot': {
@@ -1358,9 +1651,12 @@ function apply(op: EditOp): Applied {
       return { inverse: { type: 'setField', name: op.name, value: old }, pages };
     }
     case 'rotatePages':
+      checkPages(op.pages);
       for (const p of op.pages) withPage(p, (page) => m.FPDFPage_SetRotation(page, (m.FPDFPage_GetRotation(page) + op.quarterTurns) % 4));
       return { inverse: { type: 'rotatePages', pages: op.pages, quarterTurns: (4 - op.quarterTurns) as 1 | 2 | 3 }, ...all() };
     case 'reorderPages': {
+      checkPages(op.order);
+      if (new Set(op.order).size !== op.order.length) throw new Error("The new page order isn't valid");
       // Move pages one at a time into place; `cur` tracks which original page is where.
       const cur = op.order.map((_, i) => i);
       op.order.forEach((target, i) => {
@@ -1379,10 +1675,10 @@ function apply(op: EditOp): Applied {
     }
     case 'deletePages': {
       const snapshot = form ? takeSnapshot() : 0;
-      const items = deletePages(op.pages);
+      const { items, refs } = deletePages(op.pages);
       const inverse: EditOp = snapshot
         ? { type: 'restoreSnapshot', id: snapshot, deleted: items.map((i) => i.at) }
-        : { type: 'restorePages', items };
+        : { type: 'restorePages', items, refs };
       return { inverse, ...all() };
     }
     case 'restoreSnapshot':
@@ -1390,7 +1686,8 @@ function apply(op: EditOp): Applied {
       return { inverse: { type: 'deletePages', pages: op.deleted }, ...all() };
     case 'restorePages': {
       const items = [...op.items].sort((a, b) => a.at - b.at);
-      for (const it of items) importPages(doc, trash, [it.trash], it.at);
+      for (const it of items) fromTrash(it.trash, it.at);
+      if (op.refs?.length) restoreRefs(m, doc, op.refs);
       return { inverse: { type: 'deletePages', pages: items.map((i) => i.at) }, ...all() };
     }
     case 'duplicatePages': {
@@ -1400,11 +1697,16 @@ function apply(op: EditOp): Applied {
       // Copy via the trash document: importing a document into itself isn't reliable.
       for (let k = list.length - 1; k >= 0; k--) {
         const t = toTrash(list[k]);
-        importPages(doc, trash, [t], list[k] + 1);
+        try {
+          fromTrash(t, list[k] + 1);
+        } finally {
+          dropTrash(t); // only a stepping stone here: nothing undoes from it
+        }
       }
       return { inverse: { type: 'deletePages', pages: list.map((p, k) => p + k + 1) }, ...all() };
     }
     case 'insertBlankPages':
+      if (!Number.isInteger(op.at) || op.at < 0 || op.at > m.FPDF_GetPageCount(doc)) throw new Error("That place in the document doesn't exist any more");
       for (let i = 0; i < op.count; i++) {
         const page = m.FPDFPage_New(doc, op.at + i, op.width, op.height);
         if (!page) throw new Error("Couldn't add a page");
@@ -1418,10 +1720,13 @@ function apply(op: EditOp): Applied {
     case 'insertPages': {
       const src = sources.get(op.source);
       if (!src) throw new Error('That document is no longer open');
+      checkPages(op.pages, m.FPDF_GetPageCount(src.doc));
+      if (!Number.isInteger(op.at) || op.at < 0 || op.at > m.FPDF_GetPageCount(doc)) throw new Error("That place in the document doesn't exist any more");
       importPages(doc, src.doc, op.pages, op.at);
       return { inverse: { type: 'deletePages', pages: op.pages.map((_, i) => op.at + i) }, ...all() };
     }
     case 'cropPages': {
+      checkPages(op.pages);
       const old = op.pages.map((p, i) =>
         withPage(p, (page) => {
           const before = cropBox(page);
@@ -1433,6 +1738,7 @@ function apply(op: EditOp): Applied {
       return { inverse: { type: 'cropPages', pages: op.pages, boxes: old }, ...all() };
     }
     case 'widenPages': {
+      checkPages(op.pages);
       // Both boxes grow, because readers clip the crop box to the media box.
       const old = op.pages.map((p) =>
         withPage(p, (page) => {
@@ -1468,6 +1774,8 @@ function apply(op: EditOp): Applied {
       return { inverse, pages: [op.page], content: true };
     }
     case 'setPageBoxes': {
+      checkPages(op.pages);
+      if (op.media.length < op.pages.length) throw new Error("The page sizes don't match the pages");
       const old = op.pages.map((p, i) =>
         withPage(p, (page) => {
           const before = { media: mediaBox(page), crop: cropBox(page) };
@@ -1514,7 +1822,9 @@ function enqueue(task: Task) {
     for (let i = 1; i < queue.length; i++) if (queue[i].priority < queue[best].priority) best = i;
     const task = queue.splice(best, 1)[0];
     try {
+      // Without a document the task would otherwise vanish and its request never settle.
       if (doc) task.run();
+      else fail(task.reqId, new Error('No document is open'));
     } catch (e) {
       fail(task.reqId, e);
     }
@@ -1561,7 +1871,23 @@ function search(reqId: number, query: string, opts: FindOptions, limit: number) 
 
 self.onmessage = async (ev: MessageEvent<ToWorker>) => {
   const msg = ev.data;
-  await ready;
+  const reqId = 'reqId' in msg ? msg.reqId : undefined;
+  try {
+    await ready;
+  } catch (e) {
+    // PDFium failed to start: say so, instead of leaving the request waiting forever.
+    if (reqId !== undefined) fail(reqId, new Error(`The PDF engine couldn't start: ${(e as Error)?.message ?? e}`));
+    return;
+  }
+  try {
+    handle(msg);
+  } catch (e) {
+    // Anything the per-message handlers didn't catch (e.g. a stale document handle).
+    if (reqId !== undefined) fail(reqId, e);
+  }
+};
+
+function handle(msg: ToWorker) {
   const now = (reqId: number, fn: () => void) => {
     try {
       fn();
@@ -1574,16 +1900,20 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
   switch (msg.type) {
     case 'open':
       queue.length = 0;
-      now(msg.reqId, () => post({ type: 'opened', reqId: msg.reqId, pages: load(new Uint8Array(msg.data), ''), ...docSafety(M(), doc) }));
+      now(msg.reqId, () => post({ type: 'opened', reqId: msg.reqId, pages: load(new Uint8Array(msg.data), ''), ...docSafety(M(), doc), encrypted: M().EPDF_IsEncrypted(doc) }));
       break;
     case 'unlock':
       now(msg.reqId, () => {
         if (!pendingBytes) throw new Error('No document is waiting for a password');
-        post({ type: 'opened', reqId: msg.reqId, pages: load(pendingBytes, msg.password), ...docSafety(M(), doc) });
+        post({ type: 'opened', reqId: msg.reqId, pages: load(pendingBytes, msg.password), ...docSafety(M(), doc), encrypted: M().EPDF_IsEncrypted(doc) });
       });
       break;
     case 'close':
       closeDoc();
+      break;
+    case 'release':
+      // Edits run as their message arrives, so every step this frees has already run.
+      if (doc) release(msg);
       break;
     case 'render':
       enqueue({
@@ -1668,9 +1998,12 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
       break;
     case 'save':
       now(msg.reqId, () => {
-        const data = saveDoc(doc);
+        const data = incrementalSave() ? (saveIncremental(M(), doc).buffer as ArrayBuffer) : saveDoc(doc);
         post({ type: 'saved', reqId: msg.reqId, data }, [data]);
       });
+      break;
+    case 'saveMode':
+      now(msg.reqId, () => post({ type: 'saveMode', reqId: msg.reqId, incremental: incrementalSave(), ...changed, mdp: docMdp(M(), doc) }));
       break;
     case 'extract':
       now(msg.reqId, () => {
@@ -1699,4 +2032,4 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
       now(msg.reqId, () => post({ type: 'rects', reqId: msg.reqId, rects: msg.pages.map(contentBox) }));
       break;
   }
-};
+}

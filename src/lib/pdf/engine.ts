@@ -1,7 +1,7 @@
 // Main-thread handle to the PDFium worker: promise-based, with cancellable requests,
 // streamed search results and a change signal after edits.
 
-import type { AnnotInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageObjectInfo, PageSize, PdfRect, SearchMatch, TextRun, ToWorker } from './protocol';
+import type { AnnotInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageObjectInfo, PageSize, PdfRect, SaveMode, SearchMatch, TextRun, ToWorker } from './protocol';
 import type { FindOptions } from './text';
 import { UndoGoneError } from '../edit/history';
 import PdfiumWorker from './pdfium.worker?worker';
@@ -43,15 +43,23 @@ export class PdfEngine {
         return;
       }
       if (msg.type === 'searchProgress') {
-        p.onProgress?.(msg);
+        try {
+          p.onProgress?.(msg);
+        } catch (e) {
+          console.error('search progress handler failed', e);
+        }
         if (!msg.done) return;
       }
       this.pending.delete(msg.reqId);
       switch (msg.type) {
         case 'opened':
-          this.safety = { signatures: msg.signatures, canModify: msg.canModify };
+          this.safety = { signatures: msg.signatures, canModify: msg.canModify, encrypted: msg.encrypted };
           return p.resolve(msg.pages);
         case 'rendered': return p.resolve(msg.bitmap);
+        case 'saveMode': {
+          const { type: _t, reqId: _r, ...mode } = msg;
+          return p.resolve(mode);
+        }
         case 'pageData': return p.resolve(msg.data);
         case 'annots': return p.resolve(msg.annots);
         case 'textRuns': return p.resolve({ runs: msg.runs, knownChars: new Map(Object.entries(msg.knownChars).map(([k, v]) => [k, new Set(v)])) });
@@ -60,8 +68,17 @@ export class PdfEngine {
         case 'fields': return p.resolve(msg.fields);
         case 'searchProgress': return p.resolve(undefined);
         case 'applied':
-          for (const fn of this.changeListeners) fn(msg.pages, msg.layout, msg.content);
-          return p.resolve(msg.inverse);
+          // Settle first: a throwing listener must not leave the edit's promise hanging
+          // (the edit is already done), and must not stop the other listeners.
+          p.resolve(msg.inverse);
+          for (const fn of this.changeListeners) {
+            try {
+              fn(msg.pages, msg.layout, msg.content);
+            } catch (e) {
+              console.error('change listener failed', e);
+            }
+          }
+          return;
         case 'saved': return p.resolve(msg.data);
         case 'source': return p.resolve({ id: msg.id, pages: msg.pages });
         case 'rects': return p.resolve(msg.rects);
@@ -71,6 +88,18 @@ export class PdfEngine {
           return p.reject(msg.code === 'undoGone' ? new UndoGoneError(msg.message) : new Error(msg.message));
       }
     };
+    // A crashed or unloadable worker never answers: fail every waiting request instead.
+    this.worker.onerror = (ev) => {
+      ev.preventDefault?.();
+      this.rejectAll(new Error(`The PDF engine stopped working${ev.message ? `: ${ev.message}` : ''}`));
+    };
+    this.worker.onmessageerror = () => this.rejectAll(new Error('The PDF engine sent a message that could not be read'));
+  }
+
+  private rejectAll(err: Error) {
+    const all = [...this.pending.values()];
+    this.pending.clear();
+    for (const p of all) p.reject(err);
   }
 
   private request<T>(build: (reqId: number) => ToWorker, transfer: Transferable[] = [], onProgress?: Pending['onProgress']) {
@@ -80,8 +109,11 @@ export class PdfEngine {
     return { reqId, promise };
   }
 
-  /** What the open document says about being changed; read from the last open or unlock. */
-  safety = { signatures: 0, canModify: true };
+  /**
+   * What the open document says about being changed; read from the last open or unlock.
+   * `encrypted`: pages copied out with extract() (extract and split) lose the password.
+   */
+  safety = { signatures: 0, canModify: true, encrypted: false };
 
   /** Rejects with PasswordError if the document needs a password; then call unlock(). */
   open(data: ArrayBuffer): Promise<PageSize[]> {
@@ -147,6 +179,11 @@ export class PdfEngine {
     return this.request<EditOp>((reqId) => ({ type: 'apply', reqId, op })).promise;
   }
 
+  /** Let the worker free what undo no longer needs. Queued after any edit already sent. */
+  release(r: { pages: number[]; snapshots: number[]; objects: number[]; images: string[] }): void {
+    this.worker.postMessage({ type: 'release', ...r } satisfies ToWorker);
+  }
+
   onChange(fn: ChangeListener): () => void {
     this.changeListeners.add(fn);
     return () => this.changeListeners.delete(fn);
@@ -154,6 +191,11 @@ export class PdfEngine {
 
   save(): Promise<ArrayBuffer> {
     return this.request<ArrayBuffer>((reqId) => ({ type: 'save', reqId })).promise;
+  }
+
+  /** How the next save() will be written, and what has changed since the document opened. */
+  saveMode(): Promise<SaveMode> {
+    return this.request<SaveMode>((reqId) => ({ type: 'saveMode', reqId })).promise;
   }
 
   /** Copy pages into a new PDF (for extracting and splitting). */
@@ -198,5 +240,6 @@ export class PdfEngine {
 
   destroy() {
     this.worker.terminate();
+    this.rejectAll(new Error('The PDF engine was shut down'));
   }
 }

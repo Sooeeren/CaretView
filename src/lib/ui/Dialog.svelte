@@ -28,7 +28,8 @@
     if (spec && !dialog.open) {
       value = spec.input?.value ?? '';
       dialog.showModal();
-      tick().then(() => (input ?? dialog.querySelector<HTMLButtonElement>('button.primary'))?.focus());
+      // A destructive primary button is not pre-focused: a stray Enter must not confirm it.
+      tick().then(() => (input ?? dialog.querySelector<HTMLButtonElement>('button.primary:not(.danger)') ?? dialog.querySelector<HTMLButtonElement>('button:not(.danger)'))?.focus());
     } else if (!spec && dialog.open) dialog.close();
   });
 
@@ -39,6 +40,8 @@
 
 <dialog
   bind:this={dialog}
+  aria-labelledby="dlg-title"
+  aria-describedby={spec?.message ? 'dlg-message' : undefined}
   oncancel={(e) => (e.preventDefault(), done('cancel'))}
   onclick={(e) => e.target === dialog && done('cancel')}
 >
@@ -51,16 +54,16 @@
         if (primary) done(primary.id);
       }}
     >
-      <h2>{spec.title}</h2>
-      {#if spec.message}<p>{spec.message}</p>{/if}
+      <h2 id="dlg-title">{spec.title}</h2>
+      {#if spec.message}<p id="dlg-message">{spec.message}</p>{/if}
       {#if spec.detail}<p class="detail">{spec.detail}</p>{/if}
       {#if spec.password}
-        <input bind:this={input} bind:value type="password" placeholder="Password" autocomplete="off" />
+        <input bind:this={input} bind:value type="password" placeholder="Password" aria-label="Password" autocomplete="off" />
       {/if}
       {#if spec.input}
         <input bind:this={input} bind:value type={spec.input.type ?? 'text'} aria-label={spec.input.label ?? spec.title} min="1" />
       {/if}
-      {#if spec.error}<p class="error">{spec.error}</p>{/if}
+      {#if spec.error}<p class="error" role="alert">{spec.error}</p>{/if}
       <div class="buttons">
         {#each spec.buttons as b (b.id)}
           <button type={b.primary ? 'submit' : 'button'} class:primary={b.primary} class:danger={b.danger} onclick={() => !b.primary && done(b.id)}>
@@ -112,12 +115,11 @@
     width: 100%;
     margin-bottom: 10px;
     padding: 7px 9px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: var(--panel);
   }
   input:focus {
-    outline: none;
     border-color: var(--accent);
   }
   .buttons {

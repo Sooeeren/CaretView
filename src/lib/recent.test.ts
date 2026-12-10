@@ -26,4 +26,10 @@ describe('recent files', () => {
     expect(parseRecent('{"a":1}')).toEqual([]);
     expect(parseRecent('["a.pdf",3]')).toEqual(['a.pdf']);
   });
+
+  it('treats C:/a.pdf and C:\\a.pdf as one file, and drops empty entries and repeats', () => {
+    expect(addRecent(['C:\\a.pdf', 'C:\\b.pdf'], 'c:/A.pdf')).toEqual(['c:/A.pdf', 'C:\\b.pdf']);
+    expect(removeRecent(['C:\\a.pdf'], 'C:/a.pdf')).toEqual([]);
+    expect(parseRecent('["", "  ", "C:\\\\a.pdf", "c:/A.PDF", "b.pdf"]')).toEqual(['C:\\a.pdf', 'b.pdf']);
+  });
 });

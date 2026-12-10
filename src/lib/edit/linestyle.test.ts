@@ -10,6 +10,10 @@ describe('roundSize', () => {
 });
 
 describe('stepSize', () => {
+  it('returns null for a size that is not a number', () => {
+    expect(stepSize(NaN, 1)).toBeNull();
+    expect(stepSize(Infinity, -1)).toBeNull();
+  });
   it('steps one point from the shown size', () => {
     expect(stepSize(11.04, 1)).toBe(12);
     expect(stepSize(11.3, -1)).toBe(10.5);
@@ -27,6 +31,7 @@ describe('stepSize', () => {
 describe('sizeInput', () => {
   it('reads a typed size, rounded and clamped', () => {
     expect(sizeInput('13.3', 12)).toBe(13.5);
+    expect(sizeInput('13,3', 12)).toBe(13.5);
     expect(sizeInput('1', 12)).toBe(SIZE_MIN);
     expect(sizeInput('900', 12)).toBe(SIZE_MAX);
   });

@@ -6,6 +6,7 @@ import { createMem, type WasmMem } from './wasmmem';
 import { outsideWinAnsi, planFont, standardFontFor, type StandardFont } from '../edit/fontplan';
 
 const OBJ_TEXT = 1;
+const OBJ_FORM = 5;
 const RENDER_INVISIBLE = 3;
 
 // Font descriptor flags from the PDF spec (table "Font flags").
@@ -54,28 +55,56 @@ function readFont(m: WrappedPdfiumModule, font: number): FontInfo {
 function objectTexts(m: WrappedPdfiumModule, page: number): Map<number, string> {
   const out = new Map<number, string>();
   const tp = m.FPDFText_LoadPage(page);
+  const mem = createMem(m);
   try {
     const n = m.FPDFText_CountChars(tp);
     // Generated characters are held back until the next real one: inside an object they are
     // word spaces drawn as a gap (`[(Hello) -1000 (world)] TJ`) and belong to its text.
     let last = 0;
+    let lastIndex = -1;
     let held = '';
     for (let i = 0; i < n; i++) {
-      const ch = String.fromCodePoint(m.FPDFText_GetUnicode(tp, i));
+      const ch = safeChar(m.FPDFText_GetUnicode(tp, i));
       if (m.FPDFText_IsGenerated(tp, i) === 1) {
         held += ch;
         continue;
       }
       const obj = m.FPDFText_GetTextObject(tp, i);
       if (!obj) continue;
-      out.set(obj, (out.get(obj) ?? '') + (obj === last ? held : '') + ch);
+      const inside = obj === last && !(held.trim() === '' && held && kerningGap(m, mem, tp, obj, lastIndex, i));
+      out.set(obj, (out.get(obj) ?? '') + (inside ? held : '') + ch);
       last = obj;
+      lastIndex = i;
       held = '';
     }
   } finally {
     m.FPDFText_ClosePage(tp);
   }
   return out;
+}
+
+/**
+ * Whether the gap between characters `a` and `b` of one text object is kerning rather than a
+ * word space. PDFium reports a space for any gap over about 0.12 to 0.15 em, whatever the
+ * font, so a tightly kerned `[(Hel) -150 (lo)] TJ` reads "Hel lo", and an edit would write
+ * that space for real. A word gap is at least half the font's own space; less is kerning.
+ * Only for horizontal text, where the gap is plain to measure; otherwise PDFium decides.
+ */
+function kerningGap(m: WrappedPdfiumModule, mem: WasmMem, tp: number, obj: number, a: number, b: number): boolean {
+  if (a < 0 || Math.abs(m.FPDFText_GetCharAngle(tp, b)) > 0.01) return false;
+  return mem.scratch(24, (p) => {
+    if (!m.FPDFText_GetLooseCharBox(tp, a, p)) return false;
+    const right = mem.f32(p, 4)[2];
+    if (!m.FPDFText_GetLooseCharBox(tp, b, p)) return false;
+    const gap = mem.f32(p, 4)[0] - right;
+    // The space's width at the object's size, scaled by its matrix as the boxes are.
+    const size = rawSize(m, mem, obj);
+    if (!(size > 0) || !m.FPDFFont_GetGlyphWidth(m.FPDFTextObj_GetFont(obj), 32, size, p)) return false;
+    const space = mem.f32(p, 1)[0];
+    const mx = getMatrix(m, mem, obj);
+    const spacePage = space * Math.hypot(mx[0], mx[1]);
+    return spacePage > 0 && gap < 0.5 * spacePage;
+  });
 }
 
 /** All visible, non-empty text objects on the page, in content order. */
@@ -250,6 +279,74 @@ function untrash(m: WrappedPdfiumModule, page: number, t: { id: number; at: numb
   trash.delete(t.id);
 }
 
+// ---- what an edited line must carry over ---------------------------------------------------
+//
+// place() makes a fresh object, so anything attached to the original has to be copied by hand.
+
+const MARK_BUF = 512;
+const OBJ_BOOLEAN = 1;
+const OBJ_NUMBER = 2;
+const OBJ_STRING = 3;
+const OBJ_NAME = 4;
+
+/** A UTF-16 string PDFium writes through `(buf, len, outLen*)`; null if it can't be read. */
+function wideOut(m: WrappedPdfiumModule, mem: WasmMem, call: (buf: number, len: number, out: number) => boolean): string | null {
+  return mem.scratch(MARK_BUF + 8, (p) => {
+    if (!call(p + 8, MARK_BUF, p)) return null;
+    const n = mem.u32(p, 1)[0];
+    return n > 2 && n <= MARK_BUF ? m.pdfium.UTF16ToString(p + 8) : n === 2 ? '' : null;
+  });
+}
+
+const markName = (m: WrappedPdfiumModule, mem: WasmMem, mark: number): string | null =>
+  wideOut(m, mem, (b, l, o) => m.FPDFPageObjMark_GetName(mark, b, l, o));
+
+/** Why this object can't be re-created without losing something, or null if it can. */
+function cannotRecreate(m: WrappedPdfiumModule, mem: WasmMem, obj: number): string | null {
+  for (let i = 0, n = m.FPDFPageObj_CountMarks(obj); i < n; i++) {
+    // A layer is referred to by its object in the file. A copy written inline would not be
+    // switched on or off with the layer, so text on a hidden layer could show up.
+    if (markName(m, mem, m.FPDFPageObj_GetMark(obj, i)) === 'OC') {
+      return "This text belongs to a layer (optional content), and editing it would take it off that layer. It can't be edited here.";
+    }
+  }
+  // Clip paths are not handled: this PDFium build reports no clip for text objects (GetClipPath
+  // finds none) and drops it from every text object when the page is regenerated, edited or
+  // not, so there is nothing to detect or copy here.
+  return null;
+}
+
+/** Copy the marked-content marks (and their simple parameters) of `from` onto `to`. */
+function copyMarks(m: WrappedPdfiumModule, mem: WasmMem, doc: number, from: number, to: number) {
+  for (let i = 0, n = m.FPDFPageObj_CountMarks(from); i < n; i++) {
+    const src = m.FPDFPageObj_GetMark(from, i);
+    const name = markName(m, mem, src);
+    if (!name) continue;
+    const dst = m.FPDFPageObj_AddMark(to, name);
+    if (!dst) continue;
+    for (let k = 0, np = m.FPDFPageObjMark_CountParams(src); k < np; k++) {
+      const key = wideOut(m, mem, (b, l, o) => m.FPDFPageObjMark_GetParamKey(src, k, b, l, o));
+      // ActualText is read back as the object's text, so the old wording would override the edit.
+      if (!key || key === 'ActualText') continue;
+      const type = m.FPDFPageObjMark_GetParamValueType(src, key);
+      if (type === OBJ_NUMBER || type === OBJ_BOOLEAN) {
+        const v = mem.scratch(4, (p) => (m.FPDFPageObjMark_GetParamIntValue(src, key, p) ? new Int32Array(mem.u32(p, 1).buffer, p, 1)[0] : null));
+        if (v !== null) m.FPDFPageObjMark_SetIntParam(doc, to, dst, key, v);
+      } else if (type === OBJ_STRING || type === OBJ_NAME) {
+        const v = wideOut(m, mem, (b, l, o) => m.FPDFPageObjMark_GetParamStringValue(src, key, b, l, o));
+        if (v !== null) m.FPDFPageObjMark_SetStringParam(doc, to, dst, key, v);
+      }
+    }
+  }
+}
+
+const boundsWidth = (m: WrappedPdfiumModule, mem: WasmMem, obj: number): number =>
+  mem.scratch(16, (p) => {
+    if (!m.FPDFPageObj_GetBounds(obj, p, p + 4, p + 8, p + 12)) return 0;
+    const [l, , r] = mem.f32(p, 4);
+    return r - l;
+  });
+
 /**
  * Set the text of a line made of the text objects `op.runIds`. Throws, changing nothing, when
  * the page no longer matches `op.expect` or the font can't show the text. `known` is the set of
@@ -272,11 +369,18 @@ export function applySetLineText(
   const texts = objectTexts(m, page);
   if (objs.some((o, k) => o === null || (texts.get(o) ?? '') !== op.expect[k])) throw new Error(STALE);
   const first = objs[0]!;
+  for (const o of objs) {
+    const why = cannotRecreate(m, mem, o!);
+    if (why) throw new Error(why);
+  }
+  // No-break space and soft hyphen can't be encoded in a standard font (PDFium writes 0xFF,
+  // drawn as a y with a diaeresis), and pasted web or Word text is full of them.
+  const text = op.text.replace(/ /g, ' ').replace(/­/g, '-');
 
   const fontPtr = m.FPDFTextObj_GetFont(first);
   const font = readFont(m, fontPtr);
   const knownChars = known ?? new Set(knownCharsOf(listTextRuns(m, page))[font.name] ?? '');
-  const plan = planFont(font, op.text, knownChars);
+  const plan = planFont(font, text, knownChars);
   if (plan.kind === 'unsupported') throw unsupported(plan.chars);
 
   const matrix = getMatrix(m, mem, first);
@@ -292,18 +396,29 @@ export function applySetLineText(
   const color: RGBA | null = style?.color ? [...style.color, fill?.[3] ?? 255] : fill;
 
   const base = { type: 'restoreLine' as const, page: op.page, runTexts: op.expect, runIds: ids, ...(style ? { style } : {}) };
-  const t = trashObjects(m, page, ids, trash);
-  if (op.text === '') {
+  // PDFium can read neither character spacing (Tc) nor word spacing (Tw) and has no setter, so
+  // a re-created object loses them and shrinks. Measure the original now to put the width back.
+  const oldWidth = boundsWidth(m, mem, first);
+  const oldText = op.expect[0];
+  const axisAligned = Math.abs(matrix[1]) < 1e-3 && Math.abs(matrix[2]) < 1e-3;
+  // Bold faked by drawing the text twice, a hair apart: the copy goes with the line and the
+  // edit draws it again. PDFium's text reading drops such a copy, so it's never in the line.
+  const bold = fakeBoldCopies(m, mem, page, first, new Set(ids), raw * scale);
+  const boldShift = bold.shift;
+  const removed = [...ids, ...bold.ids];
+  const t = trashObjects(m, page, removed, trash);
+  if (text === '') {
     m.FPDFPage_GenerateContent(page);
     return { inverse: { ...base, remove: -1, trash: t.id, at: t.at, expect: '' } };
   }
 
-  const at = shifted(ids[0], ids);
+  const at = shifted(ids[0], removed);
   /** A new object in `fontHandle` with the first run's look, inserted where it was; null if refused. */
   const place = (fontHandle: number, size: number, mx: number[]): number | null => {
     const obj = m.FPDFPageObj_CreateTextObj(doc, fontHandle, size);
     if (!obj) return null;
-    setText(m, mem, obj, op.text);
+    setText(m, mem, obj, text);
+    copyMarks(m, mem, doc, first, obj);
     setMatrix(m, mem, obj, mx);
     if (color) m.FPDFPageObj_SetFillColor(obj, ...color);
     if (stroke) m.FPDFPageObj_SetStrokeColor(obj, ...stroke);
@@ -313,6 +428,32 @@ export function applySetLineText(
     return null;
   };
 
+  /**
+   * Stretch the new object sideways by what the lost spacing used to add. The extra width per
+   * character is read off the first run (its width against the same text in the new object),
+   * then applied to the new text; for unchanged text that restores the width exactly. Glyphs
+   * get a little wider than the original (spacing can't be set), but the layout holds.
+   */
+  const keepSpacing = (obj: number) => {
+    const n0 = [...oldText].length;
+    if (!axisAligned || n0 < 2 || !(oldWidth > 0)) return;
+    const mx = getMatrix(m, mem, obj);
+    const newWidth = boundsWidth(m, mem, obj);
+    let probe = newWidth;
+    if (oldText !== text) {
+      setText(m, mem, obj, oldText);
+      probe = boundsWidth(m, mem, obj);
+      setText(m, mem, obj, text);
+      setMatrix(m, mem, obj, mx);
+    }
+    const lost = oldWidth * k - probe;
+    // Under 1% is measurement noise, not spacing.
+    if (!(probe > 0) || !(newWidth > 0) || Math.abs(lost) < 0.01 * probe) return;
+    const f = (newWidth + (lost / (n0 - 1)) * ([...text].length - 1)) / newWidth;
+    if (!(f > 0.4 && f < 3)) return;
+    setMatrix(m, mem, obj, [mx[0] * f, mx[1] * f, mx[2], mx[3], mx[4], mx[5]]);
+  };
+
   let fallback: StandardFont | null = plan.kind === 'standard' ? plan.font : null;
   let obj: number | null = null;
   if (plan.kind === 'keep') {
@@ -320,16 +461,16 @@ export function applySetLineText(
     obj = place(fontPtr, raw * k, matrix);
     // SetText succeeds even when the font lacks a glyph; only reading the text back shows it.
     const back = obj !== null ? readText(m, page, obj) : '';
-    if (obj !== null && back !== op.text) {
+    if (obj !== null && back !== text) {
       m.FPDFPage_RemoveObject(page, obj);
       m.FPDFPageObj_Destroy(obj);
       obj = null;
-      if (outsideWinAnsi(op.text).length) {
+      if (outsideWinAnsi(text).length) {
         untrash(m, page, t, trash);
         // Name what the font lost, not every non-Latin character: a font can print a character
         // PDFium can't encode back (seen with 日 in a Chrome CID subset) while the rest work.
-        const lost = lostChars(op.text, back);
-        throw unsupported(lost.length ? lost : outsideWinAnsi(op.text));
+        const lost = lostChars(text, back);
+        throw unsupported(lost.length ? lost : outsideWinAnsi(text));
       }
       fallback = standardFontFor(font);
     } else if (obj === null) {
@@ -348,10 +489,73 @@ export function applySetLineText(
       untrash(m, page, t, trash);
       throw new Error(FAILED);
     }
+    // The standard-font path had no read-back check: PDFium writes a wrong code (0xFF) for
+    // characters it can't encode and still reports success.
+    const back = readText(m, page, obj);
+    if (back !== text) {
+      m.FPDFPage_RemoveObject(page, obj);
+      m.FPDFPageObj_Destroy(obj);
+      untrash(m, page, t, trash);
+      const lost = lostChars(text, back);
+      throw unsupported(lost.length ? lost : outsideWinAnsi(text).length ? outsideWinAnsi(text) : ['?']);
+    }
+  } else if (plan.kind === 'keep') {
+    keepSpacing(obj);
+  }
+
+  let copy = false;
+  if (boldShift) {
+    // The copy goes right after the line, where undo looks for it (restoreLine.copy).
+    const c = m.FPDFPageObj_CreateTextObj(doc, m.FPDFTextObj_GetFont(obj), rawSize(m, mem, obj) || 1);
+    if (c) {
+      setText(m, mem, c, text);
+      copyMarks(m, mem, doc, obj, c);
+      const mx = getMatrix(m, mem, obj);
+      setMatrix(m, mem, c, [mx[0], mx[1], mx[2], mx[3], mx[4] + boldShift[0], mx[5] + boldShift[1]]);
+      if (color) m.FPDFPageObj_SetFillColor(c, ...color);
+      if (stroke) m.FPDFPageObj_SetStrokeColor(c, ...stroke);
+      if (mode > 0) m.FPDFTextObj_SetTextRenderMode(c, mode);
+      copy = m.FPDFPage_InsertObjectAtIndex(page, c, at + 1);
+      if (!copy) m.FPDFPageObj_Destroy(c);
+    }
   }
 
   m.FPDFPage_GenerateContent(page);
-  return { inverse: { ...base, remove: at, trash: t.id, at: t.at, expect: readText(m, page, obj) } };
+  return { inverse: { ...base, remove: at, ...(copy ? { copy: true } : {}), trash: t.id, at: t.at, expect: readText(m, page, obj) } };
+}
+
+/**
+ * Fake-bold copies of `first`: other text objects (not in `skip`) in the same font, size and
+ * shape, drawn the same width with their origin within a tenth of the font size. Their text
+ * can't be compared, as PDFium's text reading leaves the overlapping copy out. `shift` is
+ * where the first copy sits relative to `first`.
+ */
+function fakeBoldCopies(m: WrappedPdfiumModule, mem: WasmMem, page: number, first: number, skip: Set<number>, size: number): { ids: number[]; shift: [number, number] | null } {
+  const a = getMatrix(m, mem, first);
+  const font = m.FPDFTextObj_GetFont(first);
+  const fontName = readFont(m, font).name;
+  const raw = rawSize(m, mem, first);
+  const width = boundsWidth(m, mem, first);
+  const ids: number[] = [];
+  let shift: [number, number] | null = null;
+  for (let i = 0, n = m.FPDFPage_CountObjects(page); i < n; i++) {
+    if (skip.has(i)) continue;
+    const obj = m.FPDFPage_GetObject(page, i);
+    if (m.FPDFPageObj_GetType(obj) !== OBJ_TEXT) continue;
+    const f = m.FPDFTextObj_GetFont(obj);
+    // Usually the very same font; a copy may also load it again under another resource name.
+    if (f !== font && readFont(m, f).name !== fontName) continue;
+    if (Math.abs(rawSize(m, mem, obj) - raw) > 1e-3 * raw) continue;
+    const b = getMatrix(m, mem, obj);
+    if ([0, 1, 2, 3].some((k) => Math.abs(b[k] - a[k]) > 1e-3)) continue;
+    const dx = b[4] - a[4];
+    const dy = b[5] - a[5];
+    if (!(dx || dy) || Math.hypot(dx, dy) > 0.1 * size) continue;
+    if (Math.abs(boundsWidth(m, mem, obj) - width) > 0.01 * width + 0.01) continue;
+    ids.push(i);
+    shift ??= [dx, dy];
+  }
+  return { ids, shift };
 }
 
 /** Undo a setLineText: deletes the edited line and puts the untouched originals back where they were. */
@@ -360,15 +564,28 @@ export function applyRestoreLine(m: WrappedPdfiumModule, page: number, op: Resto
   if (!objs || objs.length !== op.at.length) throw Object.assign(new Error("This edit can't be undone any more"), { code: UNDO_GONE });
   const obj = op.remove >= 0 ? textObjectAt(m, page, op.remove) : null;
   if (op.remove >= 0 && (obj === null || readText(m, page, obj) !== op.expect)) throw new Error(STALE);
+  // A fake-bold copy, right after the line. Text reading drops it as an overlap, so it's
+  // recognised by shape: the same width in the same font.
+  const copy = obj !== null && op.copy ? textObjectAt(m, page, op.remove + 1) : null;
+  const mem = createMem(m);
+  if (op.copy && (copy === null || m.FPDFTextObj_GetFont(copy) !== m.FPDFTextObj_GetFont(obj!) || Math.abs(boundsWidth(m, mem, copy) - boundsWidth(m, mem, obj!)) > 0.01))
+    throw new Error(STALE);
 
-  if (obj !== null && !m.FPDFPage_RemoveObject(page, obj)) throw new Error(FAILED);
+  // The copy first: it sits after the line, so taking it off leaves the line's index alone.
+  if (copy !== null && !m.FPDFPage_RemoveObject(page, copy)) throw new Error(FAILED);
+  if (obj !== null && !m.FPDFPage_RemoveObject(page, obj)) {
+    if (copy !== null) m.FPDFPage_InsertObjectAtIndex(page, copy, op.remove + 1);
+    throw new Error(FAILED);
+  }
   try {
     insertAll(m, page, op.at, objs);
   } catch (e) {
     if (obj !== null) m.FPDFPage_InsertObjectAtIndex(page, obj, op.remove);
+    if (copy !== null) m.FPDFPage_InsertObjectAtIndex(page, copy, op.remove + 1);
     throw e;
   }
   if (obj !== null) m.FPDFPageObj_Destroy(obj);
+  if (copy !== null) m.FPDFPageObj_Destroy(copy);
   trash.delete(op.trash);
   m.FPDFPage_GenerateContent(page);
   return {
@@ -427,9 +644,21 @@ export function listObjects(m: WrappedPdfiumModule, page: number): PageObjectInf
     const kind = KINDS[m.FPDFPageObj_GetType(obj)];
     if (!kind) continue;
     const bounds = boundsOf(m, mem, obj);
-    if (bounds) out.push({ id, kind, bounds });
+    if (!bounds) continue;
+    out.push(kind === 'form' && formHasText(m, obj) ? { id, kind, bounds, hasText: true } : { id, kind, bounds });
   }
   return out;
+}
+
+/** Whether a form XObject draws any text, nested forms included (a few levels deep). */
+function formHasText(m: WrappedPdfiumModule, form: number, depth = 0): boolean {
+  if (depth > 8) return false;
+  for (let i = 0, n = m.FPDFFormObj_CountObjects(form); i < n; i++) {
+    const obj = m.FPDFFormObj_GetObject(form, i);
+    const type = m.FPDFPageObj_GetType(obj);
+    if (type === OBJ_TEXT || (type === OBJ_FORM && formHasText(m, obj, depth + 1))) return true;
+  }
+  return false;
 }
 
 /**
@@ -512,4 +741,9 @@ export function docSafety(m: WrappedPdfiumModule, doc: number): { signatures: nu
     signatures: count > 0 ? count : 0,
     canModify: (m.FPDF_GetDocPermissions(doc) & 4) !== 0,
   };
+}
+
+/** PDFium can return values that are not code points (negative, surrogates, > 0x10FFFF); fromCodePoint would throw. */
+export function safeChar(cp: number): string {
+  return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '�';
 }

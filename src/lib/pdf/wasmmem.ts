@@ -16,7 +16,12 @@ export interface WasmMem {
 export function createMem(m: WrappedPdfiumModule): WasmMem {
   // The heap view is looked up on every access: WASM memory growth replaces it.
   const heap = () => (m.pdfium as unknown as { HEAPU8: Uint8Array }).HEAPU8;
-  const malloc = (n: number): number => m.pdfium.wasmExports.malloc(n);
+  const malloc = (n: number): number => {
+    const p = m.pdfium.wasmExports.malloc(n);
+    // A null pointer would otherwise be written to at address 0, corrupting WASM memory.
+    if (!p && n > 0) throw new Error('Not enough memory to do that (the PDF engine ran out of space)');
+    return p;
+  };
   const free = (p: number): void => {
     m.pdfium.wasmExports.free(p);
   };

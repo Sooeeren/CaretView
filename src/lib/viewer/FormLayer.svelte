@@ -21,12 +21,15 @@
     return `left:${r.x}px;top:${r.y}px;width:${r.width}px;height:${r.height}px;font-size:${size}px`;
   };
 
+  /** Resolves false when the edit was refused (the page toast says why). */
   function set(f: FieldInfo, value: FieldValue) {
-    doc.edit(`Fill in ${f.name}`, { type: 'setField', name: f.name, value });
+    return doc.edit(`Fill in ${f.name}`, { type: 'setField', name: f.name, value });
   }
 
-  function commitText(f: FieldInfo, input: HTMLInputElement | HTMLTextAreaElement) {
-    if (input.value !== f.value) set(f, input.value);
+  /** A refused value (say, characters the font can't draw) must not stay on screen as if it were saved. */
+  async function commitText(f: FieldInfo, input: HTMLInputElement | HTMLTextAreaElement) {
+    if (input.value === f.value) return;
+    if (!(await set(f, input.value)) && document.activeElement !== input) input.value = f.value;
   }
 
   /** Commits on blur, and also if the page scrolls out of existence while being typed in. */
@@ -58,8 +61,10 @@
     return { update: show };
   }
 
-  function choose(f: FieldInfo, select: HTMLSelectElement) {
-    set(f, [...select.selectedOptions].map((o) => o.index));
+  async function choose(f: FieldInfo, select: HTMLSelectElement) {
+    if (await set(f, [...select.selectedOptions].map((o) => o.index))) return;
+    select.selectedIndex = -1;
+    for (const i of f.selected) if (select.options[i]) select.options[i].selected = true;
   }
 
   function toggle(f: FieldInfo) {
@@ -183,7 +188,6 @@
     color: transparent;
     font-family: Helvetica, Arial, sans-serif;
     pointer-events: auto;
-    outline: none;
     resize: none;
   }
   .field:hover:not(:disabled, [readonly]) {

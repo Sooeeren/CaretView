@@ -145,7 +145,7 @@
   select {
     flex: 1;
     padding: 4px 8px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: var(--bg);
     color: var(--fg);

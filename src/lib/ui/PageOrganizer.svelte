@@ -159,9 +159,19 @@
 
   // ---- edits ---------------------------------------------------------------------------------------
 
+  // Page numbers in an operation are only valid for the document as it is now. While one
+  // edit is still running, a second one (key repeat, double-click, a quick second drag)
+  // would act on stale indices, so it is dropped.
+  let busy = false;
   async function run(label: string, op: EditOp, select?: number[]) {
-    await doc.edit(label, op);
-    if (select) selected = new Set(select);
+    if (busy) return;
+    busy = true;
+    try {
+      await doc.edit(label, op);
+      if (select) selected = new Set(select);
+    } finally {
+      busy = false;
+    }
   }
 
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -234,7 +244,14 @@
   function onKey(e: KeyboardEvent) {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
     if (e.key === 'Escape') return (e.preventDefault(), e.stopPropagation(), onclose());
-    if (e.key === 'Delete') return (e.preventDefault(), e.stopPropagation(), remove());
+    if (e.key === 'Delete') return (e.preventDefault(), e.stopPropagation(), e.repeat || remove());
+    // Rotate what is selected here, not the page the viewer is on behind this panel.
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === ']' || e.key === '[')) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) rotate(e.key === ']' ? 1 : 3);
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       e.stopPropagation();

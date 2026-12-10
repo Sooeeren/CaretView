@@ -113,8 +113,9 @@
   async function commit(label: string, ops: Parameters<DocState['edit']>[1], select?: string) {
     const gen = doc.painted.get(page) ?? 0;
     pendingSince = gen;
-    await doc.edit(label, ops);
-    if (select) doc.selectedAnnot = { page, id: select };
+    const ok = await doc.edit(label, ops);
+    if (ok && select) doc.selectedAnnot = { page, id: select };
+    return ok;
   }
 
   // ---- live ink canvas ------------------------------------------------------------------------
@@ -144,8 +145,11 @@
     void height;
     void ratio;
     if (!canvas) return;
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
+    // Assigning width/height reallocates the bitmap even when unchanged.
+    const w = Math.round(width * ratio);
+    const h = Math.round(height * ratio);
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
     redraw();
   });
 
@@ -440,7 +444,7 @@
     };
     if (ed.id && ed.original) {
       if (ed.original.contents === text && JSON.stringify(ed.original.rect) === JSON.stringify(rect)) return;
-      commit('Edit text', { type: 'setAnnot', page, id: ed.id, annot: spec });
+      keepIfRefused(ed, commit('Edit text', { type: 'setAnnot', page, id: ed.id, annot: spec }));
       return;
     }
     const ops: Parameters<DocState['edit']>[1] = [{ type: 'addAnnot', annot: spec }];
@@ -452,7 +456,12 @@
       ops.push({ type: 'addAnnot', annot: line });
     }
     // Select the new box, so its handles show and it can be moved or resized right away.
-    commit(ed.tip ? 'Callout' : 'Text box', ops, spec.id);
+    keepIfRefused(ed, commit(ed.tip ? 'Callout' : 'Text box', ops, spec.id));
+  }
+
+  /** The worker refuses text it can't draw (the toast says why); give the box back so nothing typed is lost or looks saved. */
+  async function keepIfRefused(ed: TextEditor, done: Promise<boolean>) {
+    if (!(await done) && !editor) await openEditor(ed);
   }
 
   function editorKey(e: KeyboardEvent) {
@@ -704,6 +713,8 @@
       return;
     }
     if (!selection.length || !geo || !e.key.startsWith('Arrow')) return;
+    // Arrows belong to focused controls (sliders, tabs, buttons, menus).
+    if (e.target instanceof HTMLElement && e.target.closest('button, a, summary, [role=slider], [role=tab], [role=tablist], [role=menu], [role=listbox], [role=radiogroup]')) return;
     e.preventDefault();
     const step = (e.shiftKey ? 10 : 1) / scale;
     const dv = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key] ?? [0, 0];
@@ -712,9 +723,20 @@
     const d = toPage({ x: dv[0], y: dv[1] });
     const dx = d.x - o.x;
     const dy = d.y - o.y;
-    const ops = selection.map((a) => ({ type: 'setAnnot' as const, page, id: a.id, annot: translateSpec(a.spec!, dx, dy) }));
-    doc.edit('Move', ops, `nudge:${selection.map((a) => a.id).join()}`);
+    // Key repeat fires faster than edits apply, so `selection` still holds the old specs.
+    // Keep the specs from the start of the run and the total offset, and build every op
+    // from those, so N presses move N steps.
+    const key = selection.map((a) => a.id).join();
+    if (!nudge || nudge.key !== key || nudge.inflight === 0)
+      nudge = { key, base: selection.map((a) => a.spec!), dx: 0, dy: 0, inflight: 0 };
+    const run = nudge;
+    run.dx += dx;
+    run.dy += dy;
+    const ops = selection.map((a, i) => ({ type: 'setAnnot' as const, page, id: a.id, annot: translateSpec(run.base[i], run.dx, run.dy) }));
+    run.inflight++;
+    doc.edit('Move', ops, `nudge:${key}`).finally(() => run.inflight--);
   }
+  let nudge: { key: string; base: AnnotSpec[]; dx: number; dy: number; inflight: number } | null = null;
 
   // Lasso group actions.
   function groupColor(rgb: RGB) {
@@ -1181,7 +1203,6 @@
     background: transparent;
     line-height: 1.2;
     resize: none;
-    outline: none;
     overflow: hidden;
     field-sizing: content;
     pointer-events: auto;

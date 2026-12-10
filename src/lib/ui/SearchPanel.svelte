@@ -23,12 +23,15 @@
     doc,
     onreveal,
     focusToken = 0,
+    page = 0,
     others = [],
     onrevealin,
   }: {
     doc: DocState;
     onreveal: (index: number) => void;
     focusToken?: number;
+    /** The page in view: the first hit shown is the first one at or after it. */
+    page?: number;
     others?: OtherTab[];
     /** Show a match in another tab (switching to it). */
     onrevealin?: (tabId: number, index: number) => void;
@@ -69,9 +72,33 @@
     timer = setTimeout(() => run(query), 180);
   }
 
+  // Typing a query jumps to the first hit (the counter says "1 of N", so the view
+  // should agree). Hits stream in, so wait for one at or after the current page unless
+  // the search has finished without one. Not on mount: reopening the panel keeps its place.
+  let autoRevealed = untrack(() => doc.search.matches.length > 0);
+  $effect(() => {
+    const m = doc.search.matches;
+    const running = doc.search.running;
+    if (!m.length) {
+      autoRevealed = false;
+      return;
+    }
+    if (autoRevealed) return;
+    let i = m.findIndex((x) => x.page >= untrack(() => page));
+    if (i < 0) {
+      if (running) return;
+      i = 0;
+    }
+    autoRevealed = true;
+    doc.search.current = i;
+    untrack(() => onreveal(i));
+    tick().then(() => list?.querySelector('.hit.current')?.scrollIntoView({ block: 'nearest' }));
+  });
+
   export function step(dir: 1 | -1) {
     const n = doc.search.matches.length;
     if (!n) return;
+    autoRevealed = true;
     doc.search.current = (doc.search.current + dir + n) % n;
     onreveal(doc.search.current);
     tick().then(() => list?.querySelector('.hit.current')?.scrollIntoView({ block: 'nearest' }));
@@ -134,7 +161,7 @@
     >
   </div>
   <div class="bar">
-    <span class="status">{status}</span>
+    <span class="status" role="status" aria-live="polite">{status}</span>
     {#if others.length}
       <label class="all" title="Also search the other open tabs">
         <input type="checkbox" bind:checked={allTabs} onchange={toggleAllTabs} /> All tabs
@@ -183,7 +210,7 @@
     display: flex;
     align-items: center;
     margin: 8px 8px 4px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: var(--bg);
   }
@@ -202,7 +229,6 @@
     border: 0;
     background: none;
     padding: 6px 2px;
-    outline: none;
   }
   .opt {
     border: 0;

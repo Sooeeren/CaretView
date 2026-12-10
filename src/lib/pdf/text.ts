@@ -41,7 +41,44 @@ export function caretAt(t: TextLayer, x: number, y: number): number {
   }
   if (best < 0) return -1;
   const b = box(t, best);
-  return x > (b.left + b.right) / 2 ? best + 1 : best;
+  if (x <= (b.left + b.right) / 2) return best;
+  // Never put the caret between the two halves of a surrogate pair.
+  return isHighSurrogate(t.text.charCodeAt(best)) ? best + 2 : best + 1;
+}
+
+const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff;
+
+/**
+ * Build the text layer from PDFium's per-character data. PDFium counts a character
+ * beyond U+FFFF as one char, but a JS string holds it as two UTF-16 units, and every
+ * index the app uses is a string index. So such a character keeps its real glyph and
+ * box on the high surrogate, and its low surrogate gets a zero-size box (which the hit
+ * testing above ignores), so `boxes[i]` always belongs to `text[i]`.
+ * `boxAt` returns [left, top, right, bottom] (PDFium's order) or null for no box.
+ */
+export function assembleText(
+  count: number,
+  unicodeAt: (i: number) => number,
+  boxAt: ((i: number) => readonly number[] | null) | null,
+): TextLayer {
+  let text = '';
+  const boxes: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const u = unicodeAt(i);
+    // Out-of-range values (corrupt fonts) would make fromCodePoint throw.
+    const ch = u >= 0 && u <= 0x10ffff ? String.fromCodePoint(u) : '�';
+    text += ch;
+    let rect = [0, 0, 0, 0];
+    if (boxAt) {
+      const b = boxAt(i);
+      if (b) rect = [b[0], Math.min(b[3], b[1]), b[2], Math.max(b[3], b[1])];
+    }
+    if (boxAt) {
+      boxes.push(...rect);
+      if (ch.length === 2) boxes.push(0, 0, 0, 0);
+    }
+  }
+  return { text, boxes: new Float32Array(boxes) };
 }
 
 /** Index of the char under a point, or -1 (no snapping to nearby text). */
@@ -137,11 +174,25 @@ export interface FindOptions {
 
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 
+/**
+ * Lower-case without ever changing the length: some letters (like 'İ') lower-case to more
+ * UTF-16 units, which would shift every later offset away from the original text.
+ * Such letters are left as they are (so they only match themselves).
+ */
+export function foldCase(s: string): string {
+  let out = '';
+  for (const ch of s) {
+    const l = ch.toLowerCase();
+    out += l.length === ch.length ? l : ch;
+  }
+  return out;
+}
+
 /** Start offsets of every match of `query` in `text`, at most `limit` of them. */
 export function findAll(text: string, query: string, opts: FindOptions, limit = Infinity): number[] {
   if (!query) return [];
-  const hay = opts.caseSensitive ? text : text.toLowerCase();
-  const needle = opts.caseSensitive ? query : query.toLowerCase();
+  const hay = opts.caseSensitive ? text : foldCase(text);
+  const needle = opts.caseSensitive ? query : foldCase(query);
   const out: number[] = [];
   for (let i = hay.indexOf(needle); i >= 0 && out.length < limit; i = hay.indexOf(needle, i + 1)) {
     if (opts.wholeWord && (WORD_CHAR.test(text[i - 1] ?? '') || WORD_CHAR.test(text[i + needle.length] ?? ''))) continue;

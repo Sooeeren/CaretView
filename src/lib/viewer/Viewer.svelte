@@ -10,7 +10,7 @@
   // - Zooming just stretches existing bitmaps with CSS until sharp ones arrive.
   // - Past the per-bitmap size cap, sharp 512 px tiles of the visible area are drawn
   //   over a capped base bitmap, so text stays crisp at high zoom.
-  import { flushSync, onMount, tick } from 'svelte';
+  import { flushSync, onMount, tick, untrack } from 'svelte';
   import { CancelledError, type PdfEngine } from '../pdf/engine';
   import { BitmapCache, type CacheEntry } from '../pdf/cache';
   import { pageRectToView, pageToView, viewToPage } from '../pdf/coords';
@@ -20,6 +20,7 @@
   import PageOverlay, { type OverlayActions } from './PageOverlay.svelte';
   import EditLayer, { type EditActions } from './EditLayer.svelte';
   import ContentLayer from './ContentLayer.svelte';
+  import A11yText from './A11yText.svelte';
   import FormLayer from './FormLayer.svelte';
   import LinkPreview from './LinkPreview.svelte';
   import type { LinkInfo } from '../pdf/protocol';
@@ -65,6 +66,7 @@
 
   // ---- hand tool ----------------------------------------------------------------------
   let panning = $state(false);
+  let endPan: (() => void) | null = null; // lets destroy drop a drag that is still running
   function startPan(e: PointerEvent) {
     if (!hand || e.button !== 0) return;
     e.preventDefault();
@@ -83,7 +85,9 @@
       scroller.removeEventListener('pointermove', move);
       scroller.removeEventListener('pointerup', end);
       scroller.removeEventListener('pointercancel', end);
+      endPan = null;
     };
+    endPan = end;
     scroller.addEventListener('pointermove', move);
     scroller.addEventListener('pointerup', end);
     scroller.addEventListener('pointercancel', end);
@@ -107,15 +111,27 @@
       maxW = Math.max(maxW, pw);
     }
     const total = pages.length ? y - GAP + PAD : 0;
-    const spacerW = Math.max(viewW, maxW + PAD * 2);
+    // At fit width the page is sized to the view; use exactly the view width so
+    // sub-pixel rounding can't add a horizontal scrollbar.
+    const spacerW = fitWidth ? viewW : Math.max(viewW, maxW + PAD * 2);
     return { w, h, tops, total, spacerW };
   });
 
   // Fit to width until the user zooms manually (also refits on window resize).
+  // The page at the top of the view stays at the top (same offset into it), so opening
+  // a panel or pressing "Fit width" doesn't throw the reader to another page.
   $effect(() => {
     if (!fitWidth || !viewW || !pages.length) return;
     const maxPts = Math.max(...pages.map((p) => p.width));
-    zoom = clampZoom((viewW - PAD * 2) / maxPts);
+    const next = clampZoom((viewW - PAD * 2) / maxPts);
+    if (Math.abs(next - untrack(() => zoom)) < 1e-6) return;
+    const top = scroller?.scrollTop ?? 0;
+    const anchor = top > 0 ? untrack(() => ({ p: pageAt(top), frac: (top - layout.tops[pageAt(top)]) / layout.h[pageAt(top)] })) : null;
+    zoom = next;
+    if (!anchor) return;
+    tick().then(() => {
+      if (fitWidth) scroller.scrollTop = layout.tops[anchor.p] + anchor.frac * layout.h[anchor.p];
+    });
   });
 
   const MB = 1024 * 1024;
@@ -146,6 +162,7 @@
     fullH: number;
   }
   let tiles = $state.raw<Map<number, Tile[]>>(new Map());
+  let tilesKey = '';
 
   // New document: drop everything and start at the top. Pages reorganized (moved,
   // deleted, rotated…): drop the bitmaps but stay where we are.
@@ -162,6 +179,7 @@
     tileCache.clear();
     editPending.clear();
     tiles = new Map();
+    tilesKey = '';
     if (newDoc) fitWidth = true;
     tick().then(() => {
       if (scroller && newDoc) scroller.scrollTop = 0;
@@ -223,8 +241,9 @@
 
   function blit(canvas: HTMLCanvasElement, bitmap: ImageBitmap) {
     if (drawn.get(canvas) === bitmap) return;
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
+    // Assigning width/height reallocates the backing store even for the same value.
+    if (canvas.width !== bitmap.width) canvas.width = bitmap.width;
+    if (canvas.height !== bitmap.height) canvas.height = bitmap.height;
     canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
     drawn.set(canvas, bitmap);
   }
@@ -426,7 +445,12 @@
       // Text, links and annotations for pages on screen.
       for (let i = a; i <= b; i++) doc.ensurePage(i);
       const t = computeTiles(a, b, top, h);
-      tiles = t;
+      // A new Map every frame would re-run every tile block; only swap on a real change.
+      const key = [...t.values()].flat().map((x) => x.key).join('|');
+      if (key !== tilesKey) {
+        tilesKey = key;
+        tiles = t;
+      }
       for (const list of t.values()) for (const tile of list) requestTile(tile, dist(tile.page) - 1e6);
     }
 
@@ -462,6 +486,8 @@
 
   // ---- zoom and navigation (also used by the app) ---------------------------------------
 
+  let lastZoomAt = -1e9;
+
   export function setZoom(z: number, anchorX = viewW / 2, anchorY = viewH / 2) {
     if (!pages.length) return;
     z = clampZoom(z);
@@ -478,6 +504,7 @@
     });
     scroller.scrollTop = layout.tops[p] + fy * layout.h[p] - anchorY;
     scroller.scrollLeft = fx * layout.spacerW - anchorX;
+    lastZoomAt = performance.now();
     update(true);
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => update(false), IDLE_MS * 2);
@@ -488,7 +515,7 @@
   }
 
   export function fit() {
-    fitWidth = true;
+    fitWidth = true; // the fit effect refits and keeps the current page in place
     tick().then(() => update(false));
   }
 
@@ -670,6 +697,8 @@
       offChange();
       cancelAnimationFrame(frame);
       clearTimeout(idleTimer);
+      clearTimeout(previewTimer);
+      endPan?.();
       cancelAll();
       lo.clear();
       hi.clear();
@@ -680,7 +709,9 @@
   // Re-run the layout pass after resizes or fit-width zoom changes.
   $effect(() => {
     void layout;
-    tick().then(() => update(false));
+    // While zooming continuously only the cheap pass runs; setZoom's idle timer
+    // follows up with the sharp one once the zoom settles.
+    tick().then(() => update(performance.now() - lastZoomAt < IDLE_MS * 2 ? true : false));
   });
 </script>
 
@@ -719,6 +750,7 @@
             style:height="{t.h / devicePixelRatio}px"
           ></canvas>
         {/each}
+        <A11yText {doc} page={i} />
         <PageOverlay {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={overlayActions} />
         <FormLayer {doc} page={i} width={layout.w[i]} {hand} />
         <EditLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={editActions} />

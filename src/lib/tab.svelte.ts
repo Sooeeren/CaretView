@@ -3,6 +3,7 @@
 
 import { DocState } from './doc.svelte';
 import { History, type HistoryState } from './edit/history';
+import { isEmpty, unreferenced } from './edit/resources';
 import { recoveryKey } from './files';
 import { NavHistory } from './navhistory';
 import { PdfEngine } from './pdf/engine';
@@ -14,7 +15,14 @@ export class Tab {
   readonly id = nextId++;
   readonly engine = new PdfEngine();
   readonly doc = new DocState(this.engine);
-  readonly history = new History<EditOp>((op) => this.engine.apply(op));
+  readonly history = new History<EditOp>((op) => this.engine.apply(op), {
+    // Undo steps that fall off the history free the pages, snapshots and objects the worker
+    // kept for them; otherwise a long session holds every deleted page until the tab closes.
+    onDiscard: (dropped, live) => {
+      const r = unreferenced(dropped, live);
+      if (!isEmpty(r)) this.engine.release(r);
+    },
+  });
   hist = $state<HistoryState>(this.history.state);
   fileName = $state('');
   filePath = $state<string | null>(null);
@@ -80,5 +88,17 @@ export class Tab {
   }
 }
 
-/** What the interface reads when no document is open. */
-export const NO_DOC = new DocState({ onChange: () => () => {} } as unknown as PdfEngine);
+/**
+ * What the interface reads when no document is open. One instance is shared by every
+ * "no document" moment, so writes to it (a selection, a focused field) are ignored:
+ * otherwise they would leak into the next time nothing is open, or into a new tab.
+ */
+export const NO_DOC: DocState = new Proxy(new DocState({ onChange: () => () => {} } as unknown as PdfEngine), {
+  set: () => true,
+  deleteProperty: () => true,
+  // Methods and private fields need the real object as `this`, not the proxy.
+  get(target, prop) {
+    const v = Reflect.get(target, prop, target);
+    return typeof v === 'function' ? v.bind(target) : v;
+  },
+});

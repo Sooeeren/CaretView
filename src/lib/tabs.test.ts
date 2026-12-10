@@ -34,4 +34,20 @@ describe('tabs', () => {
     await first;
     expect(seen).toEqual(['start a', 'end a', 'start b', 'end b']);
   });
+
+  it('has no neighbour for a tab that is not in the list', () => {
+    expect(neighbour(list, 'z')).toBeNull();
+    expect(neighbour([], 'a')).toBeNull();
+  });
+
+  it('steps safely with an empty list or a current tab that is gone', () => {
+    expect(step([], 'x', 1)).toBe('x');
+    expect(step(list, 'z', 1)).toBe('a');
+    expect(step(list, 'z', -1)).toBe('c');
+  });
+
+  it('finds an open file whatever its slash direction', () => {
+    const tabs = [{ filePath: 'C:\\Docs\\A.pdf' }];
+    expect(findByPath(tabs, 'c:/docs/a.pdf')).toBe(tabs[0]);
+  });
 });

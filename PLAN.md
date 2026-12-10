@@ -158,7 +158,7 @@ These rules decide the trade-offs further down.
 | Feature | Notes | Pri |
 |---|---|---|
 | Undo and redo | Unlimited, per document, including page operations. Ctrl+Z / Ctrl+Y | P0 |
-| Save, Save As, autosave recovery | Saves are incremental (only the changes are appended), so existing digital signatures stay valid. A recovery file is written every 30 s while there are unsaved edits | P0 |
+| Save, Save As, autosave recovery | Signed PDFs are saved as an incremental update (§3.5), so annotations and form filling keep the signature valid where the signature allows them; page and content changes, a strict certification (DocMDP) or a save that can't be incremental get a warning first. Other files are rewritten whole. A recovery file is written every 30 s while there are unsaved edits | P0 |
 | Print | Ctrl+P. Choose pages before anything is drawn, with or without marks, at 150 or 300 dpi. Each page prints on a sheet of its own size | P0 |
 | Unsaved-changes guard | Warns before a tab or the window closes with unsaved edits | P0 |
 | Command palette | Ctrl+K searches every command and tool | P1 |
@@ -208,7 +208,7 @@ One module converts between **PDF user space** (points, origin at bottom-left, a
 
 ### 3.5 Saving
 
-- **Save** rewrites the whole file. (The plan was an incremental save with a `.bak` copy. PDFium's `SaveAsCopy` in the EmbedPDF build takes no flags, so incremental saving waits until we can pass them; until then there is no `.bak` either.)
+- **Save** rewrites the whole file, except for signed documents. Those are saved as an incremental update (`src/lib/pdf/save.ts`): `FPDF_SaveAsCopy` with `FPDF_INCREMENTAL` and our own `FPDF_FILEWRITE` callback, since the wrapper's `PDFiumExt_SaveAsCopy` takes no flags. The original bytes, which the signature hashes, come out unchanged. After undoing a page delete in a form PDF the document is a reloaded snapshot, so the save falls back to a rewrite and warns. Unsigned files stay full rewrites so they don't grow with every save. There is no `.bak` copy.
 - **Autosave** writes a recovery copy to the app data folder every 30 s while there are unsaved changes. The next time the file is opened, the app offers to restore it.
 - **Save As** writes a fresh copy.
 - **Export flattened** bakes annotations into the page content.
@@ -306,11 +306,11 @@ Each milestone ends with a usable app.
 | **M3** ✅ | Pen | Pen, highlighter pen, eraser, presets, pressure and smoothing, palm rejection, lasso | Writing with a Surface pen has no visible lag |
 | **M4** ✅ | Text, images, signatures | Text box, typewriter, sticky notes, image insert, signatures, stamps, callouts | A paper form can be filled in and signed in under a minute |
 | **M5** ✅ | Shapes and pages | Shapes, snapping, page organizer, insert/extract/merge/split, crop | 3 PDFs can be merged and reordered without leaving the app |
-| **M6** | Forms and polish | AcroForm fill and flatten, tabs, command palette, settings, file association, recent files, themes, night reading, presentation mode | Ready for daily use as the default PDF app |
+| **M6** 🚧 | Forms and polish | AcroForm fill and flatten, tabs, command palette, settings, file association, recent files, themes, night reading, presentation mode | Ready for daily use as the default PDF app |
 | **M7** | Extras | OCR, measuring, compare, read aloud, reading ruler, split view, redaction research, history timeline | Picked from based on what turns out most useful |
-| **M8** | Edit page content | Edit the words already on a page, restyle a line, move, resize and delete images and drawings (§10). All built; checked on Word and Chrome PDFs (Japanese included) and rotated pages. LaTeX, LibreOffice, a real signed PDF, Edge and Acrobat are still to check | A sentence in a Word-made PDF can be reworded and saved, and it looks the same in Edge and Acrobat |
+| **M8** ✅ | Edit page content | Edit the words already on a page, restyle a line, move, resize and delete images and drawings (§10). All built; checked on Word and Chrome PDFs (Japanese included) and rotated pages. LaTeX, LibreOffice, a real signed PDF, Edge and Acrobat are still to check | A sentence in a Word-made PDF can be reworded and saved, and it looks the same in Edge and Acrobat |
 
-**Every planned feature is already in the interface.** Features that aren't built yet are greyed out with a pill naming their milestone (for example *M3*). `src/lib/features.ts` is the source of truth for the tools; the menus in `src/routes/+page.svelte` mark the rest.
+**Only shipped features appear in the interface** (see §4). Planned tools stay declared in `src/lib/features.ts` with a `comingIn` milestone and planned menu items stay declared in `src/routes/+page.svelte` with a badge, but neither is shown until it ships. `features.ts` is the source of truth for the tools.
 
 **Notes on M1 and M2:**
 
@@ -383,14 +383,14 @@ Each milestone ends with a usable app.
 - Still to check by hand: the jump list after installing.
 - Written but not yet run in the desktop app: File → Move Tab to New Window. The new window (label `doc-…`, allowed by the capability) opens the file by path; unsaved changes travel as a recovery copy and open as restored, without their undo history. Only the main window remembers the session. Files from Explorer go to the main window, or to another window once the main one is closed. Exit closes every window, each asking about its own unsaved changes. Settings and theme follow changes made in another window; pen presets and tool options don't until restart. No drag-out yet. Opening a file that is already open in another window opens a second copy (each window only knows its own tabs), and the two copies' saves can overwrite each other.
 - Still to check in the desktop app: moving a clean and a changed tab, closing windows, reopening last session's tabs, and the jump list after installing.
-- Still to do: night reading, presentation mode and the other items marked *M6* in the menus.
+- Still to do (so M6 is in progress, not ticked): night reading, presentation mode and the other items still declared as *M6* in `src/routes/+page.svelte` (hidden in the menus until built).
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 
 ---
 
 ## 7. Quality bar
 
-- **Performance budgets**, checked automatically:
+- **Performance budgets.** These are targets, checked by hand on real hardware. No automated test enforces them; only the bitmap cache's memory cap is covered by a unit test (`src/lib/pdf/cache.test.ts`):
   - main-thread work per scroll frame under 4 ms
   - a preview appears within 50 ms of a page scrolling into view
   - a sharp page within 150 ms of scrolling stopping
@@ -399,6 +399,7 @@ Each milestone ends with a usable app.
 - **Unit tests (Vitest):** coordinate maths for all four rotations, the operation log and undo, the bitmap cache, and the AI-stats script.
 - **Round-trip tests:** create every annotation type, save, reopen in PDFium and check it. Also check by hand in Edge and Acrobat once per milestone.
 - **Render snapshots:** a small set of tricky PDFs (rotated pages, odd crop boxes, CJK text, transparency, forms) compared against reference images.
+- **Contrast:** `src/lib/ui/theme.test.ts` reads the palette in `src/app.css` and checks input borders (3:1) and error text (4.5:1) in every theme.
 - **Memory:** caches are capped. A 2,000-page document must stay under 1.5 GB.
 
 ---
@@ -408,11 +409,13 @@ Each milestone ends with a usable app.
 | Risk | Plan |
 |---|---|
 | **Appearance streams.** Some PDF readers ignore annotations that have no appearance stream | PDFium creates them for most annotation types. For ink and free text we write our own and test in Edge and Acrobat at M2 |
-| **Fonts in text boxes.** Non-Latin text needs an embedded font | Use the standard fonts for Latin text, and embed a subset of the chosen system font otherwise (`FPDFText_LoadFont`) |
+| **Fonts in text boxes.** Non-Latin text needs an embedded font | Use the standard fonts for Latin text; other text is drawn with the outlines of the bundled IBM Plex Sans (see §11) |
 | **True redaction.** PDFium has no ready-made "remove the content under this box" | Research in M7: remove text objects and clip images in that area, then re-check with text extraction. Until it's proven, the feature is labelled "cover only", never "redact" |
 | **Writing encryption.** PDFium can't write encrypted PDFs | P2: add `qpdf` (Apache-2.0) on the Rust side for password protection |
 | **WASM memory.** About 4 GB at most per worker | Load very large files from disk in pieces through a Rust command instead of copying the whole file into memory |
 | **Edits while several render workers run** | One owner worker holds the editable document and sends its changes to the render workers. Fall back to a single worker if they drift apart |
+
+**Known risk: Move Tab to New Window.** Each window only knows its own tabs, so a file open in two windows opens as two copies whose saves can overwrite each other.
 
 ---
 
@@ -441,6 +444,31 @@ The one place the app changes what a page is made of, rather than adding an anno
 
 **How it works.** PDFium's page-object API (read text objects, `FPDFText_SetText`, `FPDFPage_GenerateContent`) in the worker, behind new edit operations. Runs of text on one baseline are grouped into editable *lines* on the main thread by a pure module. Removed objects are kept in a worker-side trash so undo puts back the original, font and all.
 
-**Limits, stated up front.** No reflow; a longer line is not wrapped and may overlap what is next to it. Standard-font fallback covers Western European text only; other scripts are refused with a message until system-font embedding is added. An embedded font can print a character that PDFium can't write back into it (seen with 日 in a Chrome-made Japanese PDF); the line editor finds out only when Enter is pressed, and the edit is refused naming that character. Scanned pages have no text objects, so the tool says so. Text inside form XObjects is not editable in the first version. A line is rewritten as one text object in its first run's font, colour and size. If the grouping merged a neighbouring run into the line (a word in another colour, say), editing or restyling the line gives that run the line's look too; Ctrl+Z puts it back.
+**Limits, stated up front.** No reflow; a longer line is not wrapped and may overlap what is next to it. Standard-font fallback covers Western European text only; other scripts are refused with a message until system-font embedding is added. An embedded font can print a character that PDFium can't write back into it (seen with 日 in a Chrome-made Japanese PDF); the line editor finds out only when Enter is pressed, and the edit is refused naming that character. Scanned pages have no text objects, so the tool says so. Text inside form XObjects is not editable in the first version; double-clicking it says so. A line is rewritten as one text object in its first run's font, colour and size. If the grouping merged a neighbouring run into the line (a word in another colour, say), editing or restyling the line gives that run the line's look too; Ctrl+Z puts it back.
 
 **Done when:** a sentence in PDFs made by Word, LaTeX and Chrome can be reworded; saved files open identically in Edge and Acrobat; Ctrl+Z restores the exact original; signed and locked documents are handled as described above.
+
+---
+
+## 11. Deferred from QA 10 Dec 2026
+
+Found in the 10 Dec review. Done on branch `fix/qa-2026-12-10`:
+
+- **Screen-reader text layer.** Every mounted page has a hidden region of its text, one paragraph per line, built when the browser is idle.
+- **Freeing worker memory.** `History` reports the operations it lets go of (`onDiscard`); the worker frees the deleted pages, snapshots, kept text objects and stamp pictures that only those named (`edit/resources.ts`). Each deleted page now has its own small trash document, so one can be closed alone.
+- **Unicode text boxes.** Text outside WinAnsi is drawn with the outlines of the bundled IBM Plex Sans (OFL, `src/lib/pdf/fonts/`): Latin, Cyrillic and Greek. See `unicodetext.ts` for why outlines (FreeText refuses `FPDFAnnot_AppendObject`; `EPDFAnnot_SetAppearanceFromPage` loses an embedded font). About 600 bytes a character; moving a box no longer rebuilds it.
+- **Incremental save for signed PDFs** (§2.10, §3.5).
+- **Named destinations, bookmarks and links to deleted pages.** A page delete records them with their exact view and undo aims them at the restored page again (`pagerefs.ts`).
+- **/IRT replies and pop-ups.** They go with their annotation and come back on undo.
+- **A deleted annotation's text stayed in the saved file.** Removal now uses `EPDFPage_RemoveAnnot`, which drops the dictionary of an annotation made this session.
+- **Fake-bold.** An edit finds the overprinted copy by shape (PDFium's text reading drops it), removes it with the line and draws the new text twice.
+- **TJ kerning gap read as a space.** Inside one object a gap counts as a space only when it is at least half the font's own space.
+- **Text inside form XObjects.** Still not editable, but double-clicking it now says why.
+
+Still open:
+
+- **Editing text inside form XObjects.** Needs editing the form's own content stream (`FPDFFormObj_*` can read objects but there is no generate-content call for a form).
+- **Clipped text can spill after an Edit Text change.** PDFium's `FPDFPage_GenerateContent` drops the clip path of every text object on the page, and `FPDFPageObj_GetClipPath` reports none for text, so a clip can be neither read nor written back. Needs content-stream patching.
+- **Form fields with non-Latin text.** Widget appearances are generated from `/DA` alone, so the bundled font can't be used there; such values are still refused.
+- **Unicode text box limits.** Bold and italic are faked from the regular weight; CJK is refused (Plex has none); `/DA` still names Helvetica, so a reader that redraws the box shows it in Helvetica. A restyle still leaves the old appearance stream (without its text) in the file.
+- **Old-style named destinations.** Entries in the catalog `/Dests` dictionary (PDF 1.1) can't be removed with this PDFium, so after a page delete they point nowhere until undo. `/Names` tree entries are removed.

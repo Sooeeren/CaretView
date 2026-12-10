@@ -15,7 +15,7 @@
   // Right-hand panel with underlined tabs (design A2). It opens and closes with F4,
   // View > Side Panel, the status bar's panel button or its own › button, mirroring
   // the tool panel's ‹ on the left so each panel can be put away where it sits.
-  import type { Snippet } from 'svelte';
+  import { onMount, type Snippet } from 'svelte';
   import Icon from './Icon.svelte';
 
   let {
@@ -25,15 +25,25 @@
     content,
   }: { open?: boolean; tab?: PanelId; hasDocument: boolean; content: Snippet<[PanelId]> } = $props();
 
+  // A fixed 260px panel leaves almost no page in a narrow window, so it folds away when
+  // the window becomes narrow (and starts folded in one). The user can still open it.
+  onMount(() => {
+    const mq = window.matchMedia('(max-width: 700px)');
+    const fold = () => mq.matches && (open = false);
+    fold();
+    mq.addEventListener('change', fold);
+    return () => mq.removeEventListener('change', fold);
+  });
+
   const current = $derived(PANELS.find((p) => p.id === tab)!);
 </script>
 
 {#if open}
   <aside class="panel">
     <header>
-      <div class="tabs" role="tablist">
+      <div class="tabs" role="group" aria-label="Side panel">
         {#each PANELS.filter((p) => !p.railOnly) as p (p.id)}
-          <button role="tab" aria-selected={tab === p.id} class:active={tab === p.id} onclick={() => (tab = p.id)}>
+          <button aria-pressed={tab === p.id} class:active={tab === p.id} onclick={() => (tab = p.id)}>
             {p.label}
           </button>
         {/each}

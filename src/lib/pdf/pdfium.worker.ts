@@ -709,7 +709,7 @@ function writeAnnot(page: number, s: AnnotSpec) {
     const index = m.FPDFPage_GetAnnotIndex(page, annot);
     m.FPDFPage_CloseAnnot(annot);
     closed = true;
-    if (index >= 0) m.FPDFPage_RemoveAnnot(page, index);
+    if (index >= 0) m.EPDFPage_RemoveAnnot(page, index);
     throw e;
   } finally {
     if (!closed) m.FPDFPage_CloseAnnot(annot);
@@ -892,10 +892,12 @@ function deleteAnnotByNumber(page: number, objnum: number) {
   if (popup) indices.push(m.FPDFPage_GetAnnotIndex(page, popup));
   if (popup) m.FPDFPage_CloseAnnot(popup);
   m.FPDFPage_CloseAnnot(annot);
-  // Highest index first, so removing one doesn't shift the other.
+  // Highest index first, so removing one doesn't shift the other. EPDFPage_RemoveAnnot also
+  // drops the dictionary of one made this session, which a save would otherwise still write
+  // (with its text) though nothing points at it; one from the file is left as it was.
   const [first, ...rest] = indices.filter((i) => i >= 0).sort((a, b) => b - a);
-  if (first === undefined || !m.FPDFPage_RemoveAnnot(page, first)) throw new Error("Couldn't remove the annotation");
-  for (const i of rest) m.FPDFPage_RemoveAnnot(page, i);
+  if (first === undefined || !m.EPDFPage_RemoveAnnot(page, first)) throw new Error("Couldn't remove the annotation");
+  for (const i of rest) m.EPDFPage_RemoveAnnot(page, i);
 }
 
 /** Remove an annotation; returns its full description (with the stamp image) for undo. */

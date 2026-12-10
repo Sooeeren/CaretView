@@ -182,7 +182,7 @@ function rebuildLink(m: WrappedPdfiumModule, doc: number, host: number, index: n
   } finally {
     m.FPDFPage_CloseAnnot(old);
   }
-  m.FPDFPage_RemoveAnnot(host, index);
+  m.EPDFPage_RemoveAnnot(host, index);
 }
 
 /** After undo has put the pages back where they were: aim every reference at them again. */

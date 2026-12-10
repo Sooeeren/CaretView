@@ -11,6 +11,8 @@ export const roundSize = (pt: number) => Math.round(pt * 2) / 2;
 
 /** One step up or down from the shown size; null when a limit leaves nothing to change. */
 export function stepSize(pt: number, dir: 1 | -1): number | null {
+  // clamp(NaN) is NaN and NaN === NaN is false, which would read as "a change".
+  if (!Number.isFinite(pt)) return null;
   const shown = roundSize(pt);
   const next = clamp(shown + dir);
   return next === shown ? null : next;

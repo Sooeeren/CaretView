@@ -10,6 +10,10 @@ describe('roundSize', () => {
 });
 
 describe('stepSize', () => {
+  it('returns null for a size that is not a number', () => {
+    expect(stepSize(NaN, 1)).toBeNull();
+    expect(stepSize(Infinity, -1)).toBeNull();
+  });
   it('steps one point from the shown size', () => {
     expect(stepSize(11.04, 1)).toBe(12);
     expect(stepSize(11.3, -1)).toBe(10.5);

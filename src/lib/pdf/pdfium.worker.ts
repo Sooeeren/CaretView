@@ -321,6 +321,7 @@ function pageLinks(page: number, textPage: number): LinkInfo[] {
       const dest = m.FPDFLink_GetDest(doc, link);
       const target: Partial<LinkInfo> = dest ? destPoint(dest) : m.FPDFLink_GetAction(link) ? actionTarget(m.FPDFLink_GetAction(link)) : {};
       if (target.page === undefined && !target.uri) continue;
+      if (target.page !== undefined && target.page < 0) continue; // aimed at a deleted page
       links.push({ rects: [{ left: Math.min(l, r), bottom: Math.min(b, t), right: Math.max(l, r), top: Math.max(b, t) }], ...target });
     }
   });
@@ -1139,6 +1140,28 @@ function toTrash(index: number): number {
   return trashCount++;
 }
 
+/**
+ * Bookmarks aimed at a page that was just deleted keep pointing at the removed page object
+ * (their page index reads -1). Clear those targets, so they read as plain headings instead of
+ * dead links. Named destinations can't be listed or fixed with the available PDFium calls.
+ */
+function clearDeadBookmarkTargets() {
+  const m = M();
+  let budget = 20000; // guards against cyclic bookmark trees
+  const walk = (parent: number, depth: number) => {
+    for (let bm = m.FPDFBookmark_GetFirstChild(doc, parent); bm && budget-- > 0; bm = m.FPDFBookmark_GetNextSibling(doc, bm)) {
+      let dest = m.FPDFBookmark_GetDest(doc, bm);
+      if (!dest) {
+        const action = m.FPDFBookmark_GetAction(bm);
+        if (action && m.FPDFAction_GetType(action) === 1) dest = m.FPDFAction_GetDest(doc, action);
+      }
+      if (dest && m.FPDFDest_GetDestPageIndex(doc, dest) < 0) m.EPDFBookmark_ClearTarget(bm);
+      if (depth < 32) walk(bm, depth + 1);
+    }
+  };
+  walk(0, 0);
+}
+
 function deletePages(pages: number[]) {
   const n = M().FPDF_GetPageCount(doc);
   const list = [...new Set(pages)].filter((p) => p >= 0 && p < n).sort((a, b) => b - a);
@@ -1148,6 +1171,7 @@ function deletePages(pages: number[]) {
     M().FPDFPage_Delete(doc, p);
     return { trash: t, at: p };
   });
+  clearDeadBookmarkTargets();
   return items.sort((a, b) => a.at - b.at);
 }
 

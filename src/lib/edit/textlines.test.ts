@@ -31,6 +31,22 @@ describe('groupRuns', () => {
     expect(lines[0].bounds.right).toBe(205);
   });
 
+  it('shows fake-bold and shadow copies once but keeps every id to edit', () => {
+    const a = run('Title', 72, 700, 50);
+    const b = run('Title', 72.4, 700, 50); // fake bold: same text a hair to the right
+    const c = run('Title', 72, 699.5, 50); // shadow below
+    const [line] = groupRuns([a, b, c]);
+    expect(line.text).toBe('Title');
+    expect([...line.runIds].sort((p, q) => p - q)).toEqual([a.id, b.id, c.id]);
+    expect(line.runTexts).toEqual(['Title', 'Title', 'Title']);
+  });
+
+  it('the same word further along is not a duplicate', () => {
+    const a = run('la', 100, 700, 12);
+    const b = run('la', 114, 700, 12);
+    expect(groupRuns([a, b])[0].text).toBe('la la');
+  });
+
   it('a gap of 1 em or more starts a new line', () => {
     const a = run('Hello', 100, 700, 50);
     const b = run('world', 160, 700, 50); // gap 10 pt = 1 em

@@ -23,6 +23,8 @@
   --chrome-2: #e8eaef;
   --border: #e0e3e9;
   --border-strong: #c8ccd5;
+  /* Borders that are the only cue for a field or button: 3:1 against --bg (WCAG 1.4.11). */
+  --input-border: #858b98;
   --accent: #1d6b5a;
   --on-accent: #ffffff;
   --accent-soft: rgb(29 107 90 / 0.12);
@@ -47,6 +49,7 @@
   --chrome-2: #e8dcc2;
   --border: #e4d8bd;
   --border-strong: #cfbe9b;
+  --input-border: #8f8068;
   --accent: #9c5c27;
   --accent-soft: rgb(156 92 39 / 0.14);
   --active: #dfd0b0;
@@ -67,6 +70,7 @@
   --chrome-2: #33363d;
   --border: #2f3239;
   --border-strong: #42464f;
+  --input-border: #7a7f8c;
   --accent: #6cc0a8;
   --on-accent: #111216;
   --accent-soft: rgb(108 192 168 / 0.18);
@@ -75,7 +79,7 @@
   --canvas: #111216;
   --page-shadow: 0 0 0 1px rgb(0 0 0 / 0.4), 0 2px 10px rgb(0 0 0 / 0.45);
   --shadow: 0 4px 14px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.4);
-  --danger: #ef6b62;
+  --danger: #f07169;
   --warn: #f2c94c;
 }
 
@@ -91,6 +95,7 @@
   --chrome-2: #38414f;
   --border: #343c4a;
   --border-strong: #46505f;
+  --input-border: #7c8798;
   --accent: #74c4ae;
   --on-accent: #12161c;
   --accent-soft: rgb(116 196 174 / 0.18);
@@ -99,7 +104,7 @@
   --canvas: #161a21;
   --page-shadow: 0 0 0 1px rgb(0 0 0 / 0.35), 0 2px 10px rgb(0 0 0 / 0.4);
   --shadow: 0 4px 14px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.4);
-  --danger: #ef6b62;
+  --danger: #f58078;
   --warn: #f2c94c;
 }
 
@@ -148,6 +153,26 @@
 
 * {
   box-sizing: border-box;
+}
+
+/* One visible keyboard focus ring for every control. Components that set outline: none
+   on a field must add their own ring (box-shadow), since this rule loses to theirs.
+   Mouse clicks never show it. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Respect the OS "reduce motion" setting: no animations, transitions or smooth scrolling. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 html,
 body {

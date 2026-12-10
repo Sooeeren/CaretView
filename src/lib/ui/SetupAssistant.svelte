@@ -600,7 +600,7 @@
     width: 100%;
     max-width: 340px;
     padding: 9px 11px;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: var(--bg);
     color: var(--fg-strong);
@@ -724,7 +724,7 @@
     transform: scale(0.97);
   }
   .secondary {
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--input-border);
     background: var(--bg);
     color: var(--fg-strong);
   }

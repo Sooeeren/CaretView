@@ -218,7 +218,7 @@
     flex: 1;
     min-width: 0;
     padding: 5px 8px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: var(--bg);
     color: var(--fg);
@@ -239,7 +239,7 @@
     width: 32px;
     height: 24px;
     padding: 0;
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: none;
   }

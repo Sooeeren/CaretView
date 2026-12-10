@@ -102,6 +102,13 @@ const u32 = (ptr: number, n: number) => new Uint32Array(heap().buffer, ptr, n);
 const malloc = (n: number) => mem.malloc(n);
 const free = (p: number) => mem.free(p);
 
+/** A bitmap, or a clear error when PDFium can't allocate it (huge zoom, low memory). */
+function createBitmap(w: number, h: number, alpha: 0 | 1): number {
+  const bmp = M().FPDFBitmap_Create(w, h, alpha);
+  if (!bmp) throw new Error('Not enough memory to draw this page at this size');
+  return bmp;
+}
+
 /** Run fn with a zeroed scratch buffer of `bytes` bytes. */
 const scratch = <T>(bytes: number, fn: (ptr: number) => T): T => mem.scratch(bytes, fn);
 
@@ -166,6 +173,9 @@ function load(bytes: Uint8Array, password: string): PageSize[] {
   closeForm();
   if (doc) m.FPDF_CloseDocument(doc);
   if (docPtr) free(docPtr);
+  // Reset before allocating: if malloc throws, nothing may keep pointing at freed memory.
+  doc = 0;
+  docPtr = 0;
   docPtr = malloc(bytes.length);
   heap().set(bytes, docPtr);
   doc = m.FPDF_LoadMemDocument(docPtr, bytes.length, password);
@@ -200,7 +210,7 @@ function render(job: Extract<ToWorker, { type: 'render' }>): ImageBitmap {
   const m = M();
   const { width: w, height: h, region } = job;
   return withPage(job.page, (page) => {
-    const bmp = m.FPDFBitmap_Create(w, h, 1);
+    const bmp = createBitmap(w, h, 1);
     try {
       m.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
       const flags = FPDF_ANNOT | FPDF_LCD_TEXT | FPDF_REVERSE_BYTE_ORDER;
@@ -230,7 +240,7 @@ function pageImage(job: Extract<ToWorker, { type: 'pageImage' }>) {
   return withPage(job.page, (page) => {
     const w = Math.max(1, Math.round(m.FPDF_GetPageWidthF(page) * job.scale));
     const h = Math.max(1, Math.round(m.FPDF_GetPageHeightF(page) * job.scale));
-    const bmp = m.FPDFBitmap_Create(w, h, 1);
+    const bmp = createBitmap(w, h, 1);
     try {
       m.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
       const flags = (job.annots ? FPDF_ANNOT : 0) | FPDF_PRINTING | FPDF_REVERSE_BYTE_ORDER;
@@ -493,7 +503,7 @@ function appendImage(page: number, annot: number, img: StampImage, r: PdfRect) {
     u32(pages, 1)[0] = page;
     if (img.kind === 'rgba') {
       const { width: w, height: h } = img;
-      const bmp = m.FPDFBitmap_Create(w, h, 1);
+      const bmp = createBitmap(w, h, 1);
       try {
         // PDFium bitmaps are BGRA.
         const ptr = m.FPDFBitmap_GetBuffer(bmp);
@@ -1073,6 +1083,7 @@ function flatten(): ArrayBuffer {
     const count = m.FPDF_GetPageCount(copy);
     for (let i = 0; i < count; i++) {
       const page = m.FPDF_LoadPage(copy, i);
+      if (!page) throw new Error(`Couldn't flatten page ${i + 1}`);
       const result = m.FPDFPage_Flatten(page, 1); // 1: as it would print; returns 0 on failure
       m.FPDF_ClosePage(page);
       if (result === 0) throw new Error(`Couldn't flatten page ${i + 1}`);
@@ -1190,7 +1201,7 @@ function contentBox(index: number): PdfRect | null {
     const scale = 0.5;
     const w = Math.max(1, Math.round(m.FPDF_GetPageWidthF(page) * scale));
     const h = Math.max(1, Math.round(m.FPDF_GetPageHeightF(page) * scale));
-    const bmp = m.FPDFBitmap_Create(w, h, 1);
+    const bmp = createBitmap(w, h, 1);
     try {
       m.FPDFBitmap_FillRect(bmp, 0, 0, w, h, 0xffffffff);
       m.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, h, 0, FPDF_ANNOT);

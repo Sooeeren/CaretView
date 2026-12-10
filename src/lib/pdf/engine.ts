@@ -53,7 +53,7 @@ export class PdfEngine {
       this.pending.delete(msg.reqId);
       switch (msg.type) {
         case 'opened':
-          this.safety = { signatures: msg.signatures, canModify: msg.canModify };
+          this.safety = { signatures: msg.signatures, canModify: msg.canModify, encrypted: msg.encrypted };
           return p.resolve(msg.pages);
         case 'rendered': return p.resolve(msg.bitmap);
         case 'pageData': return p.resolve(msg.data);
@@ -105,8 +105,11 @@ export class PdfEngine {
     return { reqId, promise };
   }
 
-  /** What the open document says about being changed; read from the last open or unlock. */
-  safety = { signatures: 0, canModify: true };
+  /**
+   * What the open document says about being changed; read from the last open or unlock.
+   * `encrypted`: pages copied out with extract() (extract and split) lose the password.
+   */
+  safety = { signatures: 0, canModify: true, encrypted: false };
 
   /** Rejects with PasswordError if the document needs a password; then call unlock(). */
   open(data: ArrayBuffer): Promise<PageSize[]> {

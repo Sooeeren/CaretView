@@ -1671,12 +1671,12 @@ function handle(msg: ToWorker) {
   switch (msg.type) {
     case 'open':
       queue.length = 0;
-      now(msg.reqId, () => post({ type: 'opened', reqId: msg.reqId, pages: load(new Uint8Array(msg.data), ''), ...docSafety(M(), doc) }));
+      now(msg.reqId, () => post({ type: 'opened', reqId: msg.reqId, pages: load(new Uint8Array(msg.data), ''), ...docSafety(M(), doc), encrypted: M().EPDF_IsEncrypted(doc) }));
       break;
     case 'unlock':
       now(msg.reqId, () => {
         if (!pendingBytes) throw new Error('No document is waiting for a password');
-        post({ type: 'opened', reqId: msg.reqId, pages: load(pendingBytes, msg.password), ...docSafety(M(), doc) });
+        post({ type: 'opened', reqId: msg.reqId, pages: load(pendingBytes, msg.password), ...docSafety(M(), doc), encrypted: M().EPDF_IsEncrypted(doc) });
       });
       break;
     case 'close':

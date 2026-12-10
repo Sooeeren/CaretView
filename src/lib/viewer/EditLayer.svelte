@@ -144,8 +144,11 @@
     void height;
     void ratio;
     if (!canvas) return;
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
+    // Assigning width/height reallocates the bitmap even when unchanged.
+    const w = Math.round(width * ratio);
+    const h = Math.round(height * ratio);
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
     redraw();
   });
 
@@ -704,6 +707,8 @@
       return;
     }
     if (!selection.length || !geo || !e.key.startsWith('Arrow')) return;
+    // Arrows belong to focused controls (sliders, tabs, buttons, menus).
+    if (e.target instanceof HTMLElement && e.target.closest('button, a, summary, [role=slider], [role=tab], [role=tablist], [role=menu], [role=listbox], [role=radiogroup]')) return;
     e.preventDefault();
     const step = (e.shiftKey ? 10 : 1) / scale;
     const dv = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key] ?? [0, 0];
@@ -712,9 +717,20 @@
     const d = toPage({ x: dv[0], y: dv[1] });
     const dx = d.x - o.x;
     const dy = d.y - o.y;
-    const ops = selection.map((a) => ({ type: 'setAnnot' as const, page, id: a.id, annot: translateSpec(a.spec!, dx, dy) }));
-    doc.edit('Move', ops, `nudge:${selection.map((a) => a.id).join()}`);
+    // Key repeat fires faster than edits apply, so `selection` still holds the old specs.
+    // Keep the specs from the start of the run and the total offset, and build every op
+    // from those, so N presses move N steps.
+    const key = selection.map((a) => a.id).join();
+    if (!nudge || nudge.key !== key || nudge.inflight === 0)
+      nudge = { key, base: selection.map((a) => a.spec!), dx: 0, dy: 0, inflight: 0 };
+    const run = nudge;
+    run.dx += dx;
+    run.dy += dy;
+    const ops = selection.map((a, i) => ({ type: 'setAnnot' as const, page, id: a.id, annot: translateSpec(run.base[i], run.dx, run.dy) }));
+    run.inflight++;
+    doc.edit('Move', ops, `nudge:${key}`).finally(() => run.inflight--);
   }
+  let nudge: { key: string; base: AnnotSpec[]; dx: number; dy: number; inflight: number } | null = null;
 
   // Lasso group actions.
   function groupColor(rgb: RGB) {

@@ -1514,7 +1514,9 @@ function enqueue(task: Task) {
     for (let i = 1; i < queue.length; i++) if (queue[i].priority < queue[best].priority) best = i;
     const task = queue.splice(best, 1)[0];
     try {
+      // Without a document the task would otherwise vanish and its request never settle.
       if (doc) task.run();
+      else fail(task.reqId, new Error('No document is open'));
     } catch (e) {
       fail(task.reqId, e);
     }
@@ -1561,7 +1563,23 @@ function search(reqId: number, query: string, opts: FindOptions, limit: number) 
 
 self.onmessage = async (ev: MessageEvent<ToWorker>) => {
   const msg = ev.data;
-  await ready;
+  const reqId = 'reqId' in msg ? msg.reqId : undefined;
+  try {
+    await ready;
+  } catch (e) {
+    // PDFium failed to start: say so, instead of leaving the request waiting forever.
+    if (reqId !== undefined) fail(reqId, new Error(`The PDF engine couldn't start: ${(e as Error)?.message ?? e}`));
+    return;
+  }
+  try {
+    handle(msg);
+  } catch (e) {
+    // Anything the per-message handlers didn't catch (e.g. a stale document handle).
+    if (reqId !== undefined) fail(reqId, e);
+  }
+};
+
+function handle(msg: ToWorker) {
   const now = (reqId: number, fn: () => void) => {
     try {
       fn();
@@ -1699,4 +1717,4 @@ self.onmessage = async (ev: MessageEvent<ToWorker>) => {
       now(msg.reqId, () => post({ type: 'rects', reqId: msg.reqId, rects: msg.pages.map(contentBox) }));
       break;
   }
-};
+}

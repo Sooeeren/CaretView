@@ -11,6 +11,7 @@
     pages,
     page,
     zoom,
+    fitWidth = true,
     dark,
     panelOpen,
     ontheme,
@@ -24,6 +25,8 @@
     pages: PageSize[];
     page: number;
     zoom: number;
+    /** False once the user has zoomed by hand: the button then shows the percentage. */
+    fitWidth?: boolean;
     dark: boolean;
     panelOpen: boolean;
     ontheme: () => void;
@@ -93,7 +96,7 @@
       <span title={hasLabels(pages) ? `Page ${page + 1} of ${count}` : undefined}>of {count}</span>
     </form>
     <span class="sep"></span>
-    <button class="text" title="Fit width (Ctrl+0)" onclick={onfit}>Fit width</button>
+    <button class="text" title="Fit width (Ctrl+0)" onclick={onfit}>{fitWidth ? 'Fit width' : `${Math.round(zoom * 100)}%`}</button>
     <div class="zoom">
       <button title="Zoom out (Ctrl+−)" aria-label="Zoom out" onclick={() => onzoom(1 / 1.2)}><Icon name="minus" size={13} /></button>
       <input

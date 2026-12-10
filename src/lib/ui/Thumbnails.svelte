@@ -37,25 +37,25 @@
     return { tops, heights, total: y + PAD - GAP + 20 };
   });
 
-  const range = $derived.by(() => {
+  function findTop(y: number) {
     const { tops } = layout;
-    if (!tops.length) return [0, -1];
-    const find = (y: number) => {
-      let a = 0;
-      let b = tops.length - 1;
-      while (a < b) {
-        const m = (a + b + 1) >> 1;
-        if (tops[m] <= y) a = m;
-        else b = m - 1;
-      }
-      return a;
-    };
-    return [find(scrollTop - viewH), find(scrollTop + viewH * 2)];
-  });
+    let a = 0;
+    let b = tops.length - 1;
+    while (a < b) {
+      const m = (a + b + 1) >> 1;
+      if (tops[m] <= y) a = m;
+      else b = m - 1;
+    }
+    return a;
+  }
+  // Two numbers instead of an array: a derived array is a new object on every scroll
+  // event, but a number only notifies when it really changes.
+  const first = $derived(layout.tops.length ? findTop(scrollTop - viewH) : 0);
+  const last = $derived(layout.tops.length ? findTop(scrollTop + viewH * 2) : -1);
 
   const visible = $derived.by(() => {
     const out: number[] = [];
-    for (let i = range[0]; i <= range[1]; i++) out.push(i);
+    for (let i = first; i <= last; i++) out.push(i);
     return out;
   });
 
@@ -105,7 +105,8 @@
       cache.clear();
       if (scroller) scroller.scrollTop = 0;
     }
-    const [a, b] = range;
+    const a = first;
+    const b = last;
     for (let i = a; i <= b; i++) request(i);
     const stale: number[] = [];
     for (const [i, id] of pending) if (i < a || i > b) (stale.push(id), pending.delete(i));
@@ -139,7 +140,7 @@
         cache.delete(i);
         const id = pending.get(i);
         if (id) engine.cancel([id]), pending.delete(i);
-        if (i >= range[0] && i <= range[1]) request(i);
+        if (i >= first && i <= last) request(i);
       }
     });
     return () => {

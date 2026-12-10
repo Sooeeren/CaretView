@@ -10,13 +10,19 @@ const SUBSET = new Uint8Array(readFileSync(new URL('./fixtures/subset.pdf', impo
 
 /** A one-page PDF with a Helvetica font /F1 and the given content stream, written by hand. */
 function handPdf(content: string, font = 'Helvetica'): Uint8Array {
-  const objs = [
+  return pdfOf([
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
     `<< /Type /Font /Subtype /Type1 /BaseFont /${font} /Encoding /WinAnsiEncoding >>`,
-    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
-  ];
+    stream(content),
+  ]);
+}
+
+const stream = (content: string, dict = '') => `<< ${dict} /Length ${content.length} >>\nstream\n${content}\nendstream`;
+
+/** A PDF of these objects (numbered from 1, the first being the catalog), written by hand. */
+function pdfOf(objs: string[]): Uint8Array {
   let out = '%PDF-1.4\n';
   const offsets = objs.map((o, i) => {
     const at = out.length;
@@ -769,6 +775,31 @@ describe('page objects (images and drawings)', () => {
   function expectBounds(actual: PdfRect, expected: PdfRect) {
     for (const k of ['left', 'bottom', 'right', 'top'] as const) expect(actual[k]).toBeCloseTo(expected[k], 3);
   }
+
+  it('flags a form XObject that holds text, and not one that only draws', () => {
+    const inner = 'BT /F1 12 Tf 0 0 Td (Inside) Tj ET';
+    const box = '0 0 50 50 re f';
+    const re = openDoc(
+      m,
+      pdfOf([
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /XObject << /T 5 0 R /B 6 0 R >> >> /Contents 4 0 R >>',
+        stream('q 1 0 0 1 100 100 cm /T Do Q q 1 0 0 1 300 300 cm /B Do Q'),
+        stream(inner, '/Type /XObject /Subtype /Form /BBox [0 0 200 50] /Resources << /Font << /F1 7 0 R >> >>'),
+        stream(box, '/Type /XObject /Subtype /Form /BBox [0 0 50 50]'),
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+      ]),
+    );
+    const page = m.FPDF_LoadPage(re.doc, 0);
+    try {
+      const forms = listObjects(m, page).filter((o) => o.kind === 'form');
+      expect(forms.map((f) => !!f.hasText)).toEqual([true, false]);
+    } finally {
+      m.FPDF_ClosePage(page);
+      re.close();
+    }
+  });
 
   it('lists an image and a rectangle with bounds', () => {
     withDoc((doc) => {

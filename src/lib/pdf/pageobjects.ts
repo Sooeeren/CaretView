@@ -6,6 +6,7 @@ import { createMem, type WasmMem } from './wasmmem';
 import { outsideWinAnsi, planFont, standardFontFor, type StandardFont } from '../edit/fontplan';
 
 const OBJ_TEXT = 1;
+const OBJ_FORM = 5;
 const RENDER_INVISIBLE = 3;
 
 // Font descriptor flags from the PDF spec (table "Font flags").
@@ -643,9 +644,21 @@ export function listObjects(m: WrappedPdfiumModule, page: number): PageObjectInf
     const kind = KINDS[m.FPDFPageObj_GetType(obj)];
     if (!kind) continue;
     const bounds = boundsOf(m, mem, obj);
-    if (bounds) out.push({ id, kind, bounds });
+    if (!bounds) continue;
+    out.push(kind === 'form' && formHasText(m, obj) ? { id, kind, bounds, hasText: true } : { id, kind, bounds });
   }
   return out;
+}
+
+/** Whether a form XObject draws any text, nested forms included (a few levels deep). */
+function formHasText(m: WrappedPdfiumModule, form: number, depth = 0): boolean {
+  if (depth > 8) return false;
+  for (let i = 0, n = m.FPDFFormObj_CountObjects(form); i < n; i++) {
+    const obj = m.FPDFFormObj_GetObject(form, i);
+    const type = m.FPDFPageObj_GetType(obj);
+    if (type === OBJ_TEXT || (type === OBJ_FORM && formHasText(m, obj, depth + 1))) return true;
+  }
+  return false;
 }
 
 /**

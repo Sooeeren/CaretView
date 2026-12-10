@@ -100,6 +100,8 @@ export interface PageObjectInfo {
   kind: 'image' | 'path' | 'shading' | 'form';
   /** Page user space, like TextRun.bounds. */
   bounds: PdfRect;
+  /** A form XObject with text in it: that text can't be edited (yet), so the UI says so. */
+  hasText?: boolean;
 }
 
 export type FontFamily = 'helvetica' | 'times' | 'courier';

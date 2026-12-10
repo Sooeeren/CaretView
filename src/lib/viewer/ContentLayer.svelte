@@ -662,7 +662,11 @@
       return;
     }
     const l = lineUnder(e);
-    if (!l) return;
+    if (!l) {
+      // Text drawn inside a form XObject isn't listed as lines; say why it won't open.
+      if (objectAt(objects, at)?.hasText) flash?.("This text is inside an embedded graphic and can't be edited yet");
+      return;
+    }
     pick(l, at);
     open(l, l.text);
   }

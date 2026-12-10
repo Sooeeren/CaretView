@@ -36,6 +36,9 @@ import { createMem, type WasmMem } from './wasmmem';
 import { docMdp, saveIncremental } from './save';
 import { addPopup, linkReply, popupRect, replyIndices } from './annotlinks';
 import { clearRefs, collectRefs, restoreRefs, type PageRef } from './pagerefs';
+import { missingChars, parseTtf, type Ttf } from './ttf';
+import { createGlyphSource, setUnicodeAppearance, type GlyphSource } from './unicodetext';
+import plexUrl from './fonts/IBMPlexSans-Regular.ttf?url';
 import { assembleText, findAll, type FindOptions } from './text';
 import { applyLineOp, applyObjectOp, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
 
@@ -84,6 +87,19 @@ const ready = (async () => {
   lib.PDFiumExt_Init();
   mem = createMem(lib);
 })();
+
+/**
+ * IBM Plex Sans (bundled, OFL) for text boxes whose text the standard fonts can't show.
+ * Loaded up front because edits run synchronously; it's ready long before anyone types.
+ */
+let plex: Ttf | null = null;
+fetch(plexUrl)
+  .then((r) => r.arrayBuffer())
+  .then((b) => (plex = parseTtf(new Uint8Array(b))))
+  .catch(() => {});
+let glyphs: GlyphSource | null = null;
+/** Plex's outlines, read through PDFium; set up on first use and kept for the worker's life. */
+const plexGlyphs = (): GlyphSource => (glyphs ??= createGlyphSource(M(), plex!));
 
 function post(msg: FromWorker, transfer: Transferable[] = []) {
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
@@ -595,17 +611,30 @@ function extractImage(annot: number, page: number): StampImage | null {
   }
 }
 
-/** Refuse text the built-in fonts can't show, rather than saving an annotation that draws nothing. */
+/** Line breaks and tabs aren't drawn, so they never need a font. */
+const LAYOUT_CHARS = /[\r\n\t]/g;
+
+/** Text a standard font can't show is drawn in Plex; true when that's needed. */
+const needsPlex = (text: string) => outsideWinAnsi(text.replace(LAYOUT_CHARS, '')).length > 0;
+
+/** Characters no font we have can show (none when the text fits a standard font). */
+function unsavableChars(text: string): string[] {
+  if (!needsPlex(text)) return [];
+  if (!plex) return outsideWinAnsi(text.replace(LAYOUT_CHARS, ''));
+  return missingChars(plex, text);
+}
+
+/** Refuse text no font we have can show, rather than saving an annotation that draws nothing. */
 function rejectUnsavableText(text: string) {
-  const bad = outsideWinAnsi(text);
+  const bad = unsavableChars(text);
   if (bad.length) throw new Error(`These characters can't be saved in this font: ${bad.join(' ')}`);
 }
 
 /** Create an annotation on a loaded page from its description. */
 function writeAnnot(page: number, s: AnnotSpec) {
   const m = M();
-  // PDFium draws a FreeText with a standard font, which only has WinAnsi characters: anything
-  // else would silently produce an empty appearance. Say so before touching the page.
+  // PDFium draws a FreeText with a standard font, which only has WinAnsi characters; other
+  // text is drawn in Plex (unicodetext.ts). Refuse what neither can show before touching the page.
   if (s.subtype === 'freetext') rejectUnsavableText(s.contents);
   // EPDFPage_CreateAnnot makes the annotation an indirect object. FPDFPage_CreateAnnot writes it
   // straight into /Annots, and linking a pop-up or a reply to such a dictionary makes PDFium
@@ -702,7 +731,22 @@ function writeAnnot(page: number, s: AnnotSpec) {
         if (s.subtype !== 'text') m.FPDFAnnot_SetBorder(annot, 0, 0, width);
         setRect(annot, s.rect!);
     }
-    if (s.multiply) m.EPDFAnnot_GenerateAppearanceWithBlend(annot, BLEND_MULTIPLY);
+    if (s.subtype === 'freetext' && plex && needsPlex(s.contents)) {
+      // /DA keeps naming the standard font, for readers that rebuild the appearance.
+      const f = s.font ?? { family: 'helvetica', size: 12 };
+      setUnicodeAppearance(m, annot, plexGlyphs(), {
+        rect: s.rect!,
+        text: s.contents,
+        size: f.size,
+        color: s.color,
+        opacity: s.opacity,
+        fill: s.fill,
+        width: s.width ?? 0,
+        align: s.align ?? 0,
+        bold: f.bold,
+        italic: f.italic,
+      });
+    } else if (s.multiply) m.EPDFAnnot_GenerateAppearanceWithBlend(annot, BLEND_MULTIPLY);
     else m.EPDFAnnot_GenerateAppearance(annot);
   } catch (e) {
     // Don't leave a half-built annotation (no picture, no geometry) behind in the file.
@@ -827,8 +871,8 @@ function readAnnot(annot: number, pageIndex: number): AnnotInfo | null {
     contents,
     author,
     modified: str('M'),
-    // A FreeText whose text the built-in fonts can't show would lose its appearance if rebuilt.
-    editable: !!spec && recreatable && !(subtype === 'freetext' && outsideWinAnsi(contents).length),
+    // A FreeText whose text no font we have can show would lose its appearance if rebuilt.
+    editable: !!spec && recreatable && !(subtype === 'freetext' && unsavableChars(contents).length),
     spec,
   };
 }
@@ -965,6 +1009,17 @@ function restoreAnnot(page: number, s: AnnotSpec) {
 }
 
 /** Apply new properties to an annotation; returns the old description for undo. */
+/** A text box moved without any other change, its size included. */
+function movedTextBox(old: AnnotSpec, next: AnnotSpec): boolean {
+  if (old.subtype !== 'freetext' || next.subtype !== 'freetext' || !old.rect || !next.rect) return false;
+  const size = (r: PdfRect) => [Math.round((r.right - r.left) * 100), Math.round((r.top - r.bottom) * 100)];
+  const [ow, oh] = size(old.rect);
+  const [nw, nh] = size(next.rect);
+  if (ow !== nw || oh !== nh) return false;
+  const rest = (s: AnnotSpec) => JSON.stringify({ ...s, rect: undefined, id: undefined, image: undefined });
+  return rest(old) === rest(next);
+}
+
 function replaceAnnot(pageIndex: number, page: number, id: string, next: AnnotSpec): AnnotSpec {
   const m = M();
   const annot = findAnnot(page, id);
@@ -972,8 +1027,9 @@ function replaceAnnot(pageIndex: number, page: number, id: string, next: AnnotSp
   try {
     old = readAnnot(annot, pageIndex)?.spec;
     if (!old) throw new Error("This annotation can't be changed yet");
-    if (old.subtype === 'stamp' && next.subtype === 'stamp' && !next.image) {
-      // Moving or resizing a picture: its appearance stretches to the new rect.
+    if ((old.subtype === 'stamp' && next.subtype === 'stamp' && !next.image) || movedTextBox(old, next)) {
+      // Moving or resizing a picture, or moving a text box: the appearance is mapped onto the
+      // new rect, so there's nothing to redraw (and no old copy left behind in the file).
       setRect(annot, next.rect!);
       if (next.contents !== old.contents) withWide(next.contents, (p) => m.FPDFAnnot_SetStringValue(annot, 'Contents', p));
       if (next.opacity !== old.opacity) m.EPDFAnnot_SetOpacity(annot, Math.round(next.opacity * 255));

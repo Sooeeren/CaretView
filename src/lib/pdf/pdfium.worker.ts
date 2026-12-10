@@ -33,6 +33,7 @@ import type {
 import { widenRight, type Rotation } from './coords';
 import { outsideWinAnsi } from '../edit/fontplan';
 import { createMem, type WasmMem } from './wasmmem';
+import { docMdp, saveIncremental } from './save';
 import { assembleText, findAll, type FindOptions } from './text';
 import { applyLineOp, applyObjectOp, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
 
@@ -167,6 +168,13 @@ function closeDoc() {
   queue.length = 0;
 }
 
+// Incremental saves are relative to the bytes the document was opened from, which keeps a
+// signature's signed range intact. Swapping in a snapshot replaces the document, so after
+// that only a full rewrite is possible. `changed` records what kind of edits were applied
+// since opening (undo counts too: it changes the file as much as the edit did).
+let fromOriginal = false;
+const changed = { pages: false, annots: false, forms: false };
+
 function load(bytes: Uint8Array, password: string): PageSize[] {
   const m = M();
   closeExtras();
@@ -200,6 +208,8 @@ function load(bytes: Uint8Array, password: string): PageSize[] {
   }
   pendingBytes = null;
   textCache.clear();
+  fromOriginal = true;
+  changed.pages = changed.annots = changed.forms = false;
   openForm();
   return layout();
 }
@@ -1279,6 +1289,11 @@ function contentBox(index: number): PdfRect | null {
   });
 }
 
+/** Signed documents still backed by their original bytes are saved as an update. */
+function incrementalSave(): boolean {
+  return fromOriginal && M().FPDF_GetSignatureCount(doc) > 0;
+}
+
 function saveDoc(d: number): ArrayBuffer {
   const m = M();
   const writer = m.PDFiumExt_OpenFileWriter();
@@ -1350,6 +1365,7 @@ function restoreSnapshot(id: number) {
   free(docPtr);
   doc = next;
   docPtr = ptr;
+  fromOriginal = false;
   openForm();
   snapshots.delete(id);
 }
@@ -1386,6 +1402,9 @@ type Applied = { inverse: EditOp; pages: number[]; layout?: PageSize[]; content?
 
 function apply(op: EditOp): Applied {
   const m = M();
+  if (op.type === 'setField') changed.forms = true;
+  else if (op.type === 'addAnnot' || op.type === 'removeAnnot' || op.type === 'setAnnot' || op.type === 'updateAnnot') changed.annots = true;
+  else changed.pages = true;
   // After page operations every page may have moved: report the new layout.
   const all = () => {
     textCache.clear();
@@ -1789,9 +1808,12 @@ function handle(msg: ToWorker) {
       break;
     case 'save':
       now(msg.reqId, () => {
-        const data = saveDoc(doc);
+        const data = incrementalSave() ? (saveIncremental(M(), doc).buffer as ArrayBuffer) : saveDoc(doc);
         post({ type: 'saved', reqId: msg.reqId, data }, [data]);
       });
+      break;
+    case 'saveMode':
+      now(msg.reqId, () => post({ type: 'saveMode', reqId: msg.reqId, incremental: incrementalSave(), ...changed, mdp: docMdp(M(), doc) }));
       break;
     case 'extract':
       now(msg.reqId, () => {

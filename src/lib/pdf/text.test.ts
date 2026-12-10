@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { caretAt, charUnder, findAll, lineAt, lineRects, quadsFromRects, rectsFromQuads, textBetween, wordAt, type TextLayer } from './text';
+import { assembleText, caretAt, charUnder, findAll, lineAt, lineRects, quadsFromRects, rectsFromQuads, textBetween, wordAt, type TextLayer } from './text';
 
 // Two lines of 10pt monospace-ish text: "Hello world" at y 700-710, "Second" at y 680-690,
 // separated by a generated \r\n with zero-size boxes, like PDFium produces.
@@ -92,5 +92,31 @@ describe('findAll case folding', () => {
   });
   it('still folds ordinary case', () => {
     expect(findAll('Straße STRASSE Ünder', 'ünder', ci)).toEqual([15]);
+  });
+});
+
+describe('assembleText', () => {
+  it('keeps characters beyond U+FFFF and keeps boxes aligned with string indices', () => {
+    const cps = [0x61, 0x1f600, 0x62, 0x110000];
+    const t = assembleText(
+      cps.length,
+      (i) => cps[i],
+      (i) => [10 * i, 20, 10 * i + 8, 10], // PDFium order: left, top, right, bottom
+    );
+    expect(t.text).toBe('a\u{1F600}b�');
+    expect(t.text.length).toBe(5);
+    expect(t.boxes.length).toBe(t.text.length * 4);
+    // 'b' is string index 3 and still has the box PDFium gave char 2.
+    expect([...t.boxes.slice(12, 16)]).toEqual([20, 10, 28, 20]);
+    // The emoji's low surrogate has a zero-size box, so hit testing ignores it.
+    expect([...t.boxes.slice(8, 12)]).toEqual([0, 0, 0, 0]);
+    expect(charUnder(t, 25, 15)).toBe(3);
+  });
+  it('puts the caret after the whole surrogate pair', () => {
+    const t = assembleText(2, (i) => [0x1f600, 0x62][i], (i) => [10 * i, 20, 10 * i + 8, 10]);
+    expect(caretAt(t, 7, 15)).toBe(2);
+  });
+  it('gives no boxes when none are wanted', () => {
+    expect(assembleText(1, () => 0x61, null).boxes.length).toBe(0);
   });
 });

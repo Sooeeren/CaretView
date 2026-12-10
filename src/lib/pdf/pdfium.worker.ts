@@ -32,7 +32,7 @@ import type {
 } from './protocol';
 import { widenRight, type Rotation } from './coords';
 import { createMem, type WasmMem } from './wasmmem';
-import { findAll, type FindOptions } from './text';
+import { assembleText, findAll, type FindOptions } from './text';
 import { applyLineOp, applyObjectOp, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
 
 const FPDF_ANNOT = 0x01;
@@ -265,20 +265,13 @@ function extractText(page: number, withBoxes: boolean) {
   if (!tp) return { text: '', boxes: new Float32Array(0) };
   try {
     const n = m.FPDFText_CountChars(tp);
-    const boxes = new Float32Array(withBoxes ? n * 4 : 0);
-    let text = '';
-    scratch(16, (p) => {
-      for (let i = 0; i < n; i++) {
-        const u = m.FPDFText_GetUnicode(tp, i);
-        // Keep exactly one UTF-16 unit per char so indices line up with boxes.
-        text += u > 0xffff ? '�' : String.fromCharCode(u);
-        if (withBoxes && m.FPDFText_GetLooseCharBox(tp, i, p)) {
-          const [l, t, r, b] = f32(p, 4); // FS_RECTF: left, top, right, bottom
-          boxes.set([l, Math.min(b, t), r, Math.max(b, t)], i * 4);
-        }
-      }
-    });
-    return { text, boxes };
+    return scratch(16, (p) =>
+      assembleText(
+        n,
+        (i) => m.FPDFText_GetUnicode(tp, i),
+        withBoxes ? (i) => (m.FPDFText_GetLooseCharBox(tp, i, p) ? [...f32(p, 4)] : null) : null,
+      ),
+    );
   } finally {
     m.FPDFText_ClosePage(tp);
   }

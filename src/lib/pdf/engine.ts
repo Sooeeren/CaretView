@@ -1,7 +1,7 @@
 // Main-thread handle to the PDFium worker: promise-based, with cancellable requests,
 // streamed search results and a change signal after edits.
 
-import type { AnnotInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageObjectInfo, PageSize, PdfRect, SearchMatch, TextRun, ToWorker } from './protocol';
+import type { AnnotInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageObjectInfo, PageSize, PdfRect, SaveMode, SearchMatch, TextRun, ToWorker } from './protocol';
 import type { FindOptions } from './text';
 import { UndoGoneError } from '../edit/history';
 import PdfiumWorker from './pdfium.worker?worker';
@@ -56,6 +56,10 @@ export class PdfEngine {
           this.safety = { signatures: msg.signatures, canModify: msg.canModify, encrypted: msg.encrypted };
           return p.resolve(msg.pages);
         case 'rendered': return p.resolve(msg.bitmap);
+        case 'saveMode': {
+          const { type: _t, reqId: _r, ...mode } = msg;
+          return p.resolve(mode);
+        }
         case 'pageData': return p.resolve(msg.data);
         case 'annots': return p.resolve(msg.annots);
         case 'textRuns': return p.resolve({ runs: msg.runs, knownChars: new Map(Object.entries(msg.knownChars).map(([k, v]) => [k, new Set(v)])) });
@@ -182,6 +186,11 @@ export class PdfEngine {
 
   save(): Promise<ArrayBuffer> {
     return this.request<ArrayBuffer>((reqId) => ({ type: 'save', reqId })).promise;
+  }
+
+  /** How the next save() will be written, and what has changed since the document opened. */
+  saveMode(): Promise<SaveMode> {
+    return this.request<SaveMode>((reqId) => ({ type: 'saveMode', reqId })).promise;
   }
 
   /** Copy pages into a new PDF (for extracting and splitting). */

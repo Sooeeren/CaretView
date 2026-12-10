@@ -158,7 +158,7 @@ These rules decide the trade-offs further down.
 | Feature | Notes | Pri |
 |---|---|---|
 | Undo and redo | Unlimited, per document, including page operations. Ctrl+Z / Ctrl+Y | P0 |
-| Save, Save As, autosave recovery | Save rewrites the whole file (§3.5), which invalidates an existing digital signature, so a warning is shown before the first edit to a signed document. Incremental save for signed PDFs is deferred. A recovery file is written every 30 s while there are unsaved edits | P0 |
+| Save, Save As, autosave recovery | Signed PDFs are saved as an incremental update (§3.5), so annotations and form filling keep the signature valid where the signature allows them; page and content changes, a strict certification (DocMDP) or a save that can't be incremental get a warning first. Other files are rewritten whole. A recovery file is written every 30 s while there are unsaved edits | P0 |
 | Print | Ctrl+P. Choose pages before anything is drawn, with or without marks, at 150 or 300 dpi. Each page prints on a sheet of its own size | P0 |
 | Unsaved-changes guard | Warns before a tab or the window closes with unsaved edits | P0 |
 | Command palette | Ctrl+K searches every command and tool | P1 |
@@ -208,7 +208,7 @@ One module converts between **PDF user space** (points, origin at bottom-left, a
 
 ### 3.5 Saving
 
-- **Save** rewrites the whole file. (The plan was an incremental save with a `.bak` copy. PDFium's `SaveAsCopy` in the EmbedPDF build takes no flags, so incremental saving waits until we can pass them; until then there is no `.bak` either.)
+- **Save** rewrites the whole file, except for signed documents. Those are saved as an incremental update (`src/lib/pdf/save.ts`): `FPDF_SaveAsCopy` with `FPDF_INCREMENTAL` and our own `FPDF_FILEWRITE` callback, since the wrapper's `PDFiumExt_SaveAsCopy` takes no flags. The original bytes, which the signature hashes, come out unchanged. After undoing a page delete in a form PDF the document is a reloaded snapshot, so the save falls back to a rewrite and warns. Unsigned files stay full rewrites so they don't grow with every save. There is no `.bak` copy.
 - **Autosave** writes a recovery copy to the app data folder every 30 s while there are unsaved changes. The next time the file is opened, the app offers to restore it.
 - **Save As** writes a fresh copy.
 - **Export flattened** bakes annotations into the page content.
@@ -458,7 +458,6 @@ Found in the 10 Dec review and left for later:
 - **Edit Text inside form XObjects.** Text there is not editable yet (see §10).
 - **Freeing worker memory when history entries are discarded.** The worker's trash and snapshots are not released when old undo entries fall off the history; needs a `History.onDiscard` hook.
 - **A Unicode font for FreeText and form appearances.** Non-Latin text in text boxes and form fields needs an embedded font.
-- **Incremental save for signed PDFs.** So a save can keep an existing digital signature valid (§3.5).
 - **Clipped text can spill after an Edit Text change.** PDFium's GenerateContent drops the clip path of every text object on a page when any object on that page is edited, and there is no API to set a clip per object. Needs content-stream patching.
 - **Named destinations that point at deleted pages stay dangling.** The current PDFium API can't enumerate them, so page deletion can't clean them up.
 - **Deleting an annotation does not remove its /IRT replies.** Replies are left behind, pointing at nothing.

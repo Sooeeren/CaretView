@@ -300,6 +300,22 @@ export const PAGE_OPS = new Set<EditOp['type']>([
   'setPageBoxes',
 ]);
 
+/**
+ * How the next save will be written. A signed document is saved as an incremental update,
+ * which leaves the signed bytes untouched, unless its document handle was replaced since it
+ * was opened (undoing a page delete in a form PDF reloads a snapshot). The change kinds say
+ * what has been done since opening, so the app can tell whether a signature still allows it.
+ */
+export type SaveMode = {
+  incremental: boolean;
+  /** Pages added, removed, moved, rotated or cropped, or page content edited. */
+  pages: boolean;
+  annots: boolean;
+  forms: boolean;
+  /** Strictest DocMDP permission of a certification signature, or 0. */
+  mdp: 0 | 1 | 2 | 3;
+};
+
 export type ToWorker =
   | { type: 'open'; reqId: number; data: ArrayBuffer }
   | { type: 'unlock'; reqId: number; password: string }
@@ -331,6 +347,7 @@ export type ToWorker =
   | { type: 'search'; reqId: number; query: string; caseSensitive: boolean; wholeWord: boolean; limit: number }
   | { type: 'apply'; reqId: number; op: EditOp }
   | { type: 'save'; reqId: number }
+  | { type: 'saveMode'; reqId: number }
   /** Load another PDF to insert pages from; replies with a source id. */
   | { type: 'loadSource'; reqId: number; data: ArrayBuffer }
   /** Copy pages into a new PDF and return its bytes (extract, split). */
@@ -361,6 +378,7 @@ export type FromWorker =
   | { type: 'source'; reqId: number; id: number; pages: number }
   | { type: 'rects'; reqId: number; rects: (PdfRect | null)[] }
   | { type: 'saved'; reqId: number; data: ArrayBuffer }
+  | ({ type: 'saveMode'; reqId: number } & SaveMode)
   | { type: 'image'; reqId: number; blob: Blob; width: number; height: number }
   /** code: 'password' = a password is needed; 'undoGone' = the undo step can't be applied any more. */
   | { type: 'error'; reqId: number; message: string; code?: 'password' | 'undoGone' };

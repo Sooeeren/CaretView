@@ -647,13 +647,34 @@
 
   const signedSaveWarned = new WeakSet<Tab>();
   /**
-   * Annotations, form fills and page changes go into a signed PDF as a rewrite, which
-   * invalidates its signatures just like a content edit. Content edits already asked (see
-   * confirmSignedEdit); everything else is warned about here, once per document.
+   * A signed PDF is saved as an incremental update, so its signed bytes stay intact. That
+   * keeps the signature valid only if the signature allows the kind of change made: page and
+   * content changes are never allowed after signing, and a certification signature (DocMDP)
+   * can forbid more (P=1 any change, P=2 anything but form filling). When the update can't
+   * be incremental (a snapshot replaced the document) the save rewrites the file. Ask once
+   * per document, and only when the signature would actually break; content edits already
+   * asked when they were made (confirmSignedEdit).
    */
   async function confirmSignedSave(t: Tab): Promise<boolean> {
-    if (!t.doc.signatures || t.doc.contentEditWarned || signedSaveWarned.has(t) || !t.dirty) return true;
-    const ok = await t.doc.confirmSignedEdit();
+    if (!t.doc.signatures || !t.dirty || t.doc.contentEditWarned || signedSaveWarned.has(t)) return true;
+    const s = await t.engine.saveMode();
+    let why: string | null = null;
+    if (!s.incremental) why = "This file can't be saved as an update after the last page change was undone, so saving rewrites it.";
+    else if (s.pages) why = 'Pages were changed, which a signed document does not allow.';
+    else if (s.mdp === 1) why = 'Its author certified it to allow no changes.';
+    else if (s.mdp === 2 && s.annots) why = 'Its author certified it to allow form filling only, not comments or markup.';
+    if (!why) return true;
+    const ok =
+      (
+        await ask({
+          title: 'Signed document',
+          message: `${why} Saving will invalidate the document's signature. Save anyway?`,
+          buttons: [
+            { id: 'cancel', label: 'Cancel', primary: true },
+            { id: 'ok', label: 'Save anyway' },
+          ],
+        })
+      ).id === 'ok';
     if (ok) signedSaveWarned.add(t);
     return ok;
   }

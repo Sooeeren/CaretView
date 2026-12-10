@@ -168,4 +168,30 @@ describe('History', () => {
     await h.redo();
     expect(h.state.dirty).toBe(false);
   });
+
+  it('stays dirty when an edit lands while the save is running', async () => {
+    const { h } = setup();
+    await h.do('Before', { key: 'a', value: 1 });
+    const token = h.mark(); // taken right before the document is serialized
+    await h.do('During', { key: 'b', value: 2 });
+    h.markSaved(token);
+    expect(h.state.dirty).toBe(true);
+  });
+
+  it('stays dirty when a merging edit lands while the save is running', async () => {
+    const { h, tick } = setup();
+    await h.do('Type', { key: 'a', value: 1 }, 'typing');
+    const token = h.mark();
+    tick(10);
+    await h.do('Type', { key: 'a', value: 2 }, 'typing');
+    h.markSaved(token);
+    expect(h.state.dirty).toBe(true);
+  });
+
+  it('is clean when nothing happened during the save', async () => {
+    const { h } = setup();
+    await h.do('Before', { key: 'a', value: 1 });
+    h.markSaved(h.mark());
+    expect(h.state.dirty).toBe(false);
+  });
 });

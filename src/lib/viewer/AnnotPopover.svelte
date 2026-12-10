@@ -271,7 +271,7 @@
   .props select {
     min-width: 0;
     flex: 1;
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: var(--panel);
     color: var(--fg);
@@ -381,14 +381,13 @@
     resize: vertical;
     min-height: 56px;
     padding: 7px 8px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: var(--panel);
     color: var(--fg);
     font: inherit;
   }
   textarea:focus {
-    outline: none;
     border-color: var(--accent);
   }
   footer {

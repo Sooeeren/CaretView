@@ -41,9 +41,9 @@
 {#if open}
   <aside class="panel">
     <header>
-      <div class="tabs" role="tablist">
+      <div class="tabs" role="group" aria-label="Side panel">
         {#each PANELS.filter((p) => !p.railOnly) as p (p.id)}
-          <button role="tab" aria-selected={tab === p.id} class:active={tab === p.id} onclick={() => (tab = p.id)}>
+          <button aria-pressed={tab === p.id} class:active={tab === p.id} onclick={() => (tab = p.id)}>
             {p.label}
           </button>
         {/each}

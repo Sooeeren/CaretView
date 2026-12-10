@@ -188,7 +188,6 @@
     color: transparent;
     font-family: Helvetica, Arial, sans-serif;
     pointer-events: auto;
-    outline: none;
     resize: none;
   }
   .field:hover:not(:disabled, [readonly]) {

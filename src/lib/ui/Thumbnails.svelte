@@ -162,6 +162,8 @@
         onclick={() => ongoto(i)}
         oncontextmenu={(e) => oncontext?.(e, i)}
         title="Page {pageLabel(pages, i)}"
+        aria-label="Page {pageLabel(pages, i)}"
+        aria-current={i === current ? 'page' : undefined}
       >
         <span class="paper" style:height="{layout.heights[i]}px"
           ><canvas use:thumbCanvas={i}></canvas>{#if marks.includes(i)}<i class="ribbon" title="Bookmarked"></i>{/if}</span

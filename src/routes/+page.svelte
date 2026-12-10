@@ -1886,7 +1886,9 @@
         />
       {/if}
       {#if loading}<div class="toast">Opening…</div>{/if}
-      {#if notice}<div class="toast">{notice}</div>{/if}
+      <!-- One polite live region, always in the page: screen readers only announce changes to a region that already exists. -->
+      <div class="sr-only" role="status" aria-live="polite">{notice}</div>
+      {#if notice}<div class="toast" aria-hidden="true">{notice}</div>{/if}
       {#if error}<button class="toast err" onclick={() => (error = '')} title="Dismiss">{error}</button>{/if}
       {#if dragging}<div class="drop">Drop to open</div>{/if}
     </main>

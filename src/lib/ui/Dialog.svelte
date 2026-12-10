@@ -115,12 +115,11 @@
     width: 100%;
     margin-bottom: 10px;
     padding: 7px 9px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: var(--panel);
   }
   input:focus {
-    outline: none;
     border-color: var(--accent);
   }
   .buttons {

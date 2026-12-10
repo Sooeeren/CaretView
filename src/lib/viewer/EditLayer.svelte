@@ -1203,7 +1203,6 @@
     background: transparent;
     line-height: 1.2;
     resize: none;
-    outline: none;
     overflow: hidden;
     field-sizing: content;
     pointer-events: auto;

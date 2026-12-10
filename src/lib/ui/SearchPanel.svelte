@@ -161,7 +161,7 @@
     >
   </div>
   <div class="bar">
-    <span class="status">{status}</span>
+    <span class="status" role="status" aria-live="polite">{status}</span>
     {#if others.length}
       <label class="all" title="Also search the other open tabs">
         <input type="checkbox" bind:checked={allTabs} onchange={toggleAllTabs} /> All tabs
@@ -210,7 +210,7 @@
     display: flex;
     align-items: center;
     margin: 8px 8px 4px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: var(--bg);
   }
@@ -229,7 +229,6 @@
     border: 0;
     background: none;
     padding: 6px 2px;
-    outline: none;
   }
   .opt {
     border: 0;

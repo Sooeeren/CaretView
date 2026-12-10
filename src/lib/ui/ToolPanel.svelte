@@ -475,7 +475,7 @@
     gap: 4px;
     height: 28px;
     padding: 0 6px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: var(--bg);
     color: var(--muted);
@@ -573,7 +573,7 @@
     font-size: 12.5px;
     color: var(--fg);
     background: var(--bg);
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     padding: 4px 6px;
   }

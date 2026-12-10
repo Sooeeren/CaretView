@@ -88,7 +88,7 @@
     <form class="page" onsubmit={submit}>
       <span>Page</span>
       <input
-        aria-label="Page number"
+        aria-label="Page, of {count}"
         bind:value={input}
         onfocus={(e) => ((editing = true), e.currentTarget.select())}
         onblur={() => (editing = false)}
@@ -188,14 +188,13 @@
     height: 22px;
     text-align: center;
     padding: 0 2px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--input-border);
     border-radius: 4px;
     background: var(--bg);
     color: var(--fg-strong);
     font-variant-numeric: tabular-nums;
   }
   .page input:focus {
-    outline: none;
     border-color: var(--accent);
   }
   .zoom {

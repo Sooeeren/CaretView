@@ -1344,6 +1344,16 @@ function closeExtras() {
 
 // ---- edits --------------------------------------------------------------------------------------------
 
+/**
+ * Check page numbers before an operation changes anything: a stale index (the page was
+ * deleted since the request was made) would otherwise throw halfway and leave some pages
+ * changed and others not, with no inverse to undo it.
+ */
+function checkPages(pages: number[], count = M().FPDF_GetPageCount(doc)) {
+  for (const p of pages)
+    if (!Number.isInteger(p) || p < 0 || p >= count) throw new Error("That page isn't in the document any more");
+}
+
 type Applied = { inverse: EditOp; pages: number[]; layout?: PageSize[]; content?: boolean };
 
 function apply(op: EditOp): Applied {
@@ -1412,9 +1422,12 @@ function apply(op: EditOp): Applied {
       return { inverse: { type: 'setField', name: op.name, value: old }, pages };
     }
     case 'rotatePages':
+      checkPages(op.pages);
       for (const p of op.pages) withPage(p, (page) => m.FPDFPage_SetRotation(page, (m.FPDFPage_GetRotation(page) + op.quarterTurns) % 4));
       return { inverse: { type: 'rotatePages', pages: op.pages, quarterTurns: (4 - op.quarterTurns) as 1 | 2 | 3 }, ...all() };
     case 'reorderPages': {
+      checkPages(op.order);
+      if (new Set(op.order).size !== op.order.length) throw new Error("The new page order isn't valid");
       // Move pages one at a time into place; `cur` tracks which original page is where.
       const cur = op.order.map((_, i) => i);
       op.order.forEach((target, i) => {
@@ -1443,6 +1456,7 @@ function apply(op: EditOp): Applied {
       restoreSnapshot(op.id);
       return { inverse: { type: 'deletePages', pages: op.deleted }, ...all() };
     case 'restorePages': {
+      if (!trash) throw Object.assign(new Error("That page can't be brought back any more"), { code: UNDO_GONE });
       const items = [...op.items].sort((a, b) => a.at - b.at);
       for (const it of items) importPages(doc, trash, [it.trash], it.at);
       return { inverse: { type: 'deletePages', pages: items.map((i) => i.at) }, ...all() };
@@ -1459,6 +1473,7 @@ function apply(op: EditOp): Applied {
       return { inverse: { type: 'deletePages', pages: list.map((p, k) => p + k + 1) }, ...all() };
     }
     case 'insertBlankPages':
+      if (!Number.isInteger(op.at) || op.at < 0 || op.at > m.FPDF_GetPageCount(doc)) throw new Error("That place in the document doesn't exist any more");
       for (let i = 0; i < op.count; i++) {
         const page = m.FPDFPage_New(doc, op.at + i, op.width, op.height);
         if (!page) throw new Error("Couldn't add a page");
@@ -1472,10 +1487,13 @@ function apply(op: EditOp): Applied {
     case 'insertPages': {
       const src = sources.get(op.source);
       if (!src) throw new Error('That document is no longer open');
+      checkPages(op.pages, m.FPDF_GetPageCount(src.doc));
+      if (!Number.isInteger(op.at) || op.at < 0 || op.at > m.FPDF_GetPageCount(doc)) throw new Error("That place in the document doesn't exist any more");
       importPages(doc, src.doc, op.pages, op.at);
       return { inverse: { type: 'deletePages', pages: op.pages.map((_, i) => op.at + i) }, ...all() };
     }
     case 'cropPages': {
+      checkPages(op.pages);
       const old = op.pages.map((p, i) =>
         withPage(p, (page) => {
           const before = cropBox(page);
@@ -1487,6 +1505,7 @@ function apply(op: EditOp): Applied {
       return { inverse: { type: 'cropPages', pages: op.pages, boxes: old }, ...all() };
     }
     case 'widenPages': {
+      checkPages(op.pages);
       // Both boxes grow, because readers clip the crop box to the media box.
       const old = op.pages.map((p) =>
         withPage(p, (page) => {
@@ -1522,6 +1541,8 @@ function apply(op: EditOp): Applied {
       return { inverse, pages: [op.page], content: true };
     }
     case 'setPageBoxes': {
+      checkPages(op.pages);
+      if (op.media.length < op.pages.length) throw new Error("The page sizes don't match the pages");
       const old = op.pages.map((p, i) =>
         withPage(p, (page) => {
           const before = { media: mediaBox(page), crop: cropBox(page) };

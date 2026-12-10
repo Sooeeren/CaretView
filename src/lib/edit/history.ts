@@ -56,14 +56,29 @@ export class History<Op> {
 
   constructor(
     private apply: Apply<Op>,
-    private opts: { limit?: number; now?: () => number } = {},
+    private opts: {
+      limit?: number;
+      now?: () => number;
+      /**
+       * Operations History no longer holds (steps trimmed or dropped, the ops an undo or redo
+       * replaced, a rolled-back action), with every op it still holds: what only the dropped
+       * ones refer to can be freed by whoever applies them.
+       */
+      onDiscard?: (dropped: Op[], live: Op[]) => void;
+    } = {},
   ) {}
 
   /** Apply one user action. If any operation fails, the ones already applied are rolled back. */
   do(label: string, ops: Op | Op[], mergeKey?: string): Promise<void> {
     return this.serial(async () => {
       const forward = Array.isArray(ops) ? ops : [ops];
-      const inverses = await this.applyAll(forward);
+      let inverses: Op[];
+      try {
+        inverses = await this.applyAll(forward);
+      } catch (e) {
+        this.flushDiscarded();
+        throw e;
+      }
       const entry: Entry<Op> = { label, forward, inverse: inverses.reverse(), mergeKey, time: this.now() };
 
       const top = this.undoStack.at(-1);
@@ -82,6 +97,7 @@ export class History<Op> {
         this.trim();
       }
       this.dropRedo();
+      this.flushDiscarded();
     });
   }
 
@@ -91,14 +107,18 @@ export class History<Op> {
       if (!entry) return false;
       try {
         // Undoing yields fresh forward ops (ids may have changed), so store those for redo.
+        const old = entry.forward;
         entry.forward = (await this.applyAll(entry.inverse)).reverse();
+        this.discarded.push(...old);
       } catch (e) {
         if (e instanceof UndoGoneError) this.dropUnreachable(entry);
         else this.undoStack.push(entry);
+        this.flushDiscarded();
         throw e;
       }
       entry.mergeKey = undefined;
       this.redoStack.push(entry);
+      this.flushDiscarded();
       return true;
     });
   }
@@ -108,12 +128,16 @@ export class History<Op> {
       const entry = this.redoStack.pop();
       if (!entry) return false;
       try {
+        const old = entry.inverse;
         entry.inverse = (await this.applyAll(entry.forward)).reverse();
+        this.discarded.push(...old);
       } catch (e) {
         this.redoStack.push(entry);
+        this.flushDiscarded();
         throw e;
       }
       this.undoStack.push(entry);
+      this.flushDiscarded();
       return true;
     });
   }
@@ -138,8 +162,10 @@ export class History<Op> {
 
   /** Forget everything, e.g. when a new document is opened. */
   reset() {
+    for (const e of [...this.undoStack, ...this.redoStack]) this.discarded.push(...e.forward, ...e.inverse);
     this.undoStack = [];
     this.redoStack = [];
+    this.flushDiscarded();
     this.savedAt = null;
     this.savedReachable = true;
     this.pinned = null;
@@ -179,7 +205,11 @@ export class History<Op> {
       for (const op of ops) done.push(await this.apply(op));
     } catch (e) {
       // Roll back what was applied, newest first, so the document stays consistent.
-      for (const inv of done.reverse()) await this.apply(inv).catch(() => {});
+      for (const inv of done.reverse()) {
+        const again = await this.apply(inv).catch(() => null);
+        if (again !== null) this.discarded.push(again);
+      }
+      this.discarded.push(...done);
       throw e;
     }
     return done;
@@ -192,6 +222,7 @@ export class History<Op> {
   private dropUnreachable(entry: Entry<Op>) {
     const dropped = this.undoStack;
     this.undoStack = [];
+    for (const e of [...dropped, entry]) this.discarded.push(...e.forward, ...e.inverse);
     // The document now is `entry`'s state, so a save made there still matches it.
     if (this.savedAt === entry) this.savedAt = null;
     else if (this.savedAt === null || dropped.includes(this.savedAt)) this.savedReachable = false;
@@ -199,6 +230,7 @@ export class History<Op> {
 
   private dropRedo() {
     if (this.redoStack.includes(this.savedAt!)) this.savedReachable = false;
+    for (const e of this.redoStack) this.discarded.push(...e.forward, ...e.inverse);
     this.redoStack = [];
   }
 
@@ -207,7 +239,20 @@ export class History<Op> {
     while (this.undoStack.length > limit) {
       const dropped = this.undoStack.shift()!;
       if (dropped === this.savedAt || this.savedAt === null) this.savedReachable = false;
+      this.discarded.push(...dropped.forward, ...dropped.inverse);
     }
+  }
+
+  /** Ops let go of during the current call; reported once the stacks are settled. */
+  private discarded: Op[] = [];
+
+  private flushDiscarded() {
+    if (!this.discarded.length) return;
+    const dropped = this.discarded;
+    this.discarded = [];
+    if (!this.opts.onDiscard) return;
+    const live = [...this.undoStack, ...this.redoStack].flatMap((e) => [...e.forward, ...e.inverse]);
+    this.opts.onDiscard(dropped, live);
   }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {

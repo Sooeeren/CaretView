@@ -1199,9 +1199,13 @@ function flatten(): ArrayBuffer {
 
 // ---- pages ------------------------------------------------------------------------------------------
 
-/** Deleted pages live on here so undo can put them back, annotations and all. */
-let trash = 0;
-let trashCount = 0;
+/**
+ * Deleted pages live on here so undo can put them back, annotations and all: one small
+ * document per page, so one can be freed (when its undo step is gone) without shifting the
+ * others, as deleting a page from a shared document would.
+ */
+const trashDocs = new Map<number, number>();
+let nextTrash = 1;
 /** Text objects taken off pages by line edits, kept for undo (see pageobjects.ts). */
 const objectTrash: ObjectTrash = new Map();
 const sources = new Map<number, { doc: number; ptr: number }>();
@@ -1230,11 +1234,42 @@ function importPages(dest: number, src: number, indices: number[], at: number) {
   if (!ok) throw new Error("Couldn't copy the pages");
 }
 
-/** Copy a page into the trash document; returns its index there. */
+/** Copy a page into its own trash document; returns its id. */
 function toTrash(index: number): number {
-  if (!trash) trash = M().FPDF_CreateNewDocument();
-  importPages(trash, doc, [index], trashCount);
-  return trashCount++;
+  const t = M().FPDF_CreateNewDocument();
+  try {
+    importPages(t, doc, [index], 0);
+  } catch (e) {
+    M().FPDF_CloseDocument(t);
+    throw e;
+  }
+  trashDocs.set(nextTrash, t);
+  return nextTrash++;
+}
+
+/** Copy a trashed page back into the document at `at`. */
+function fromTrash(id: number, at: number) {
+  const t = trashDocs.get(id);
+  if (!t) throw Object.assign(new Error("That page can't be brought back any more"), { code: UNDO_GONE });
+  importPages(doc, t, [0], at);
+}
+
+function dropTrash(id: number) {
+  const t = trashDocs.get(id);
+  if (t) M().FPDF_CloseDocument(t);
+  trashDocs.delete(id);
+}
+
+/** What undo no longer needs: History let go of every step that named it. */
+function release(r: Extract<ToWorker, { type: 'release' }>) {
+  const m = M();
+  for (const id of r.pages) dropTrash(id);
+  for (const id of r.snapshots) snapshots.delete(id);
+  for (const id of r.objects) {
+    for (const obj of objectTrash.get(id) ?? []) m.FPDFPageObj_Destroy(obj);
+    objectTrash.delete(id);
+  }
+  for (const id of r.images) imageCache.delete(id);
 }
 
 /**
@@ -1468,9 +1503,8 @@ function closeExtras() {
     free(s.ptr);
   }
   sources.clear();
-  if (trash) m.FPDF_CloseDocument(trash);
-  trash = 0;
-  trashCount = 0;
+  for (const t of trashDocs.values()) m.FPDF_CloseDocument(t);
+  trashDocs.clear();
   // Before the document closes: the objects still point at its fonts.
   emptyObjectTrash(m, objectTrash);
   imageCache.clear();
@@ -1593,9 +1627,8 @@ function apply(op: EditOp): Applied {
       restoreSnapshot(op.id);
       return { inverse: { type: 'deletePages', pages: op.deleted }, ...all() };
     case 'restorePages': {
-      if (!trash) throw Object.assign(new Error("That page can't be brought back any more"), { code: UNDO_GONE });
       const items = [...op.items].sort((a, b) => a.at - b.at);
-      for (const it of items) importPages(doc, trash, [it.trash], it.at);
+      for (const it of items) fromTrash(it.trash, it.at);
       if (op.refs?.length) restoreRefs(m, doc, op.refs);
       return { inverse: { type: 'deletePages', pages: items.map((i) => i.at) }, ...all() };
     }
@@ -1606,7 +1639,11 @@ function apply(op: EditOp): Applied {
       // Copy via the trash document: importing a document into itself isn't reliable.
       for (let k = list.length - 1; k >= 0; k--) {
         const t = toTrash(list[k]);
-        importPages(doc, trash, [t], list[k] + 1);
+        try {
+          fromTrash(t, list[k] + 1);
+        } finally {
+          dropTrash(t); // only a stepping stone here: nothing undoes from it
+        }
       }
       return { inverse: { type: 'deletePages', pages: list.map((p, k) => p + k + 1) }, ...all() };
     }
@@ -1815,6 +1852,10 @@ function handle(msg: ToWorker) {
       break;
     case 'close':
       closeDoc();
+      break;
+    case 'release':
+      // Edits run as their message arrives, so every step this frees has already run.
+      if (doc) release(msg);
       break;
     case 'render':
       enqueue({

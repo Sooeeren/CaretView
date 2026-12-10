@@ -179,6 +179,11 @@ export class PdfEngine {
     return this.request<EditOp>((reqId) => ({ type: 'apply', reqId, op })).promise;
   }
 
+  /** Let the worker free what undo no longer needs. Queued after any edit already sent. */
+  release(r: { pages: number[]; snapshots: number[]; objects: number[]; images: string[] }): void {
+    this.worker.postMessage({ type: 'release', ...r } satisfies ToWorker);
+  }
+
   onChange(fn: ChangeListener): () => void {
     this.changeListeners.add(fn);
     return () => this.changeListeners.delete(fn);

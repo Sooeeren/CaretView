@@ -195,3 +195,73 @@ describe('History', () => {
     expect(h.state.dirty).toBe(false);
   });
 });
+
+// Resources kept for undo (like the worker's trashed pages): deleting mints one, restoring
+// needs it. History's onDiscard must release only those no held op still names.
+describe('History.onDiscard', () => {
+  type ROp = { kind: 'del'; key: string } | { kind: 'restore'; key: string; res: number };
+  function trashSetup(limit?: number) {
+    const keys = new Set(['a', 'b', 'c', 'd']);
+    let next = 1;
+    const held = new Set<number>();
+    const released = new Set<number>();
+    const apply = async (op: ROp): Promise<ROp> => {
+      if (op.kind === 'del') {
+        if (!keys.delete(op.key)) throw new Error('no such key');
+        held.add(next);
+        return { kind: 'restore', key: op.key, res: next++ };
+      }
+      if (released.has(op.res)) throw new Error(`resource ${op.res} was released while still needed`);
+      keys.add(op.key);
+      held.delete(op.res);
+      released.add(op.res);
+      return { kind: 'del', key: op.key };
+    };
+    const h = new History<ROp>(apply, {
+      limit,
+      onDiscard: (dropped, live) => {
+        const liveRes = new Set(live.flatMap((o) => (o.kind === 'restore' ? [o.res] : [])));
+        for (const o of dropped) if (o.kind === 'restore' && !liveRes.has(o.res) && held.has(o.res)) {
+          held.delete(o.res);
+          released.add(o.res);
+        }
+      },
+    });
+    return { h, keys, held };
+  }
+
+  it('releases what a new edit drops from the redo stack, and nothing still needed', async () => {
+    const { h, keys, held } = trashSetup();
+    await h.do('del a', { kind: 'del', key: 'a' });
+    await h.do('del b', { kind: 'del', key: 'b' });
+    await h.undo(); // b back; redo would delete it again
+    await h.do('del c', { kind: 'del', key: 'c' }); // drops the redo step
+    expect(held.size).toBe(2); // a's and c's, both still undoable
+    await h.undo();
+    await h.undo();
+    expect([...keys].sort()).toEqual(['a', 'b', 'c', 'd']);
+    await h.redo();
+    await h.redo();
+    await h.undo();
+    await h.undo();
+    expect([...keys].sort()).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('releases trimmed steps and keeps the rest working', async () => {
+    const { h, keys, held } = trashSetup(2);
+    for (const k of ['a', 'b', 'c']) await h.do(`del ${k}`, { kind: 'del', key: k });
+    expect(held.size).toBe(2); // the first delete fell off the history
+    await h.undo();
+    await h.undo();
+    expect(await h.undo()).toBe(false);
+    expect([...keys].sort()).toEqual(['b', 'c', 'd']);
+  });
+
+  it('releases on reset', async () => {
+    const { h, held } = trashSetup();
+    await h.do('del a', { kind: 'del', key: 'a' });
+    await h.do('del b', { kind: 'del', key: 'b' });
+    h.reset();
+    expect(held.size).toBe(0);
+  });
+});

@@ -2,6 +2,8 @@
 // reads it before first paint) and pen presets stay with the tools, so the menus and the
 // options bar never disagree with the Preferences dialog.
 
+import { safeSet } from './storage';
+
 export const ZOOM_CHOICES = [
   { id: 'fit_width', label: 'Fit width' },
   { id: 'fit_page', label: 'Fit page' },
@@ -55,7 +57,7 @@ export function parseSettings(stored: string | null): Settings {
   } catch {}
   const pick = <T extends string>(x: unknown, ok: readonly { id: T }[], d: T): T => (ok.some((c) => c.id === x) ? (x as T) : d);
   return {
-    authorName: typeof v.authorName === 'string' ? v.authorName.slice(0, 100) : DEFAULT_SETTINGS.authorName,
+    authorName: typeof v.authorName === 'string' ? Array.from(v.authorName).slice(0, 100).join('') : DEFAULT_SETTINGS.authorName,
     defaultZoom: pick(v.defaultZoom, ZOOM_CHOICES, DEFAULT_SETTINGS.defaultZoom),
     rememberPosition: typeof v.rememberPosition === 'boolean' ? v.rememberPosition : DEFAULT_SETTINGS.rememberPosition,
     restoreTabs: typeof v.restoreTabs === 'boolean' ? v.restoreTabs : DEFAULT_SETTINGS.restoreTabs,
@@ -88,7 +90,7 @@ class SettingsState {
 
   set<K extends keyof Settings>(key: K, v: Settings[K]) {
     this.value = { ...this.value, [key]: v };
-    localStorage.setItem(KEY, JSON.stringify(this.value));
+    safeSet(KEY, JSON.stringify(this.value));
   }
 }
 

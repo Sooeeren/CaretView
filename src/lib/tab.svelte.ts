@@ -80,5 +80,17 @@ export class Tab {
   }
 }
 
-/** What the interface reads when no document is open. */
-export const NO_DOC = new DocState({ onChange: () => () => {} } as unknown as PdfEngine);
+/**
+ * What the interface reads when no document is open. One instance is shared by every
+ * "no document" moment, so writes to it (a selection, a focused field) are ignored:
+ * otherwise they would leak into the next time nothing is open, or into a new tab.
+ */
+export const NO_DOC: DocState = new Proxy(new DocState({ onChange: () => () => {} } as unknown as PdfEngine), {
+  set: () => true,
+  deleteProperty: () => true,
+  // Methods and private fields need the real object as `this`, not the proxy.
+  get(target, prop) {
+    const v = Reflect.get(target, prop, target);
+    return typeof v === 'function' ? v.bind(target) : v;
+  },
+});

@@ -27,6 +27,11 @@ export interface Rect {
   height: number;
 }
 
+/** Any whole number of quarter turns (also negative or above 3) as 0-3; junk counts as 0. */
+export function normRotation(r: number): Rotation {
+  return (Number.isFinite(r) ? ((Math.round(r) % 4) + 4) % 4 : 0) as Rotation;
+}
+
 export function boxSize(g: PageGeometry) {
   return { width: g.box.right - g.box.left, height: g.box.top - g.box.bottom };
 }
@@ -34,7 +39,7 @@ export function boxSize(g: PageGeometry) {
 /** Size of the page as displayed, in points (width and height swap at 90°/270°). */
 export function displaySize(g: PageGeometry) {
   const { width, height } = boxSize(g);
-  return g.rotation % 2 === 0 ? { width, height } : { width: height, height: width };
+  return normRotation(g.rotation) % 2 === 0 ? { width, height } : { width: height, height: width };
 }
 
 /** PDF user space -> view space. `scale` is CSS px per point. */
@@ -44,7 +49,7 @@ export function pageToView(g: PageGeometry, p: Point, scale: number): Point {
   const a = p.x - g.box.left;
   const b = h - (p.y - g.box.bottom);
   let x: number, y: number;
-  switch (g.rotation) {
+  switch (normRotation(g.rotation)) {
     case 0: [x, y] = [a, b]; break;
     case 1: [x, y] = [h - b, a]; break;
     case 2: [x, y] = [w - a, h - b]; break;
@@ -56,10 +61,13 @@ export function pageToView(g: PageGeometry, p: Point, scale: number): Point {
 /** View space -> PDF user space. Exact inverse of pageToView. */
 export function viewToPage(g: PageGeometry, p: Point, scale: number): Point {
   const { width: w, height: h } = boxSize(g);
-  const x = p.x / scale;
-  const y = p.y / scale;
+  // No usable scale (0, negative, NaN) means no usable position: map to the page's view
+  // origin rather than spreading NaN or Infinity into layout code.
+  const ok = scale > 0 && Number.isFinite(scale);
+  const x = ok ? p.x / scale : 0;
+  const y = ok ? p.y / scale : 0;
   let a: number, b: number;
-  switch (g.rotation) {
+  switch (normRotation(g.rotation)) {
     case 0: [a, b] = [x, y]; break;
     case 1: [a, b] = [y, h - x]; break;
     case 2: [a, b] = [w - x, h - y]; break;
@@ -98,7 +106,7 @@ function normalize(a: Point, b: Point): Rect {
  */
 export function widenRight(box: { left: number; bottom: number; right: number; top: number }, rotation: Rotation, by: number) {
   // With /Rotate 90 the page turns clockwise: user-space top shows on the right, and so on.
-  switch (rotation) {
+  switch (normRotation(rotation)) {
     case 0:
       return { ...box, right: box.right + by };
     case 1:

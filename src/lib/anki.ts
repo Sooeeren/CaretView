@@ -17,8 +17,12 @@ const html = (s: string) =>
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
-    .replace(/\t/g, ' ')
-    .replace(/\r?\n/g, '<br>');
+    .replace(/[\t\v\f]/g, ' ')
+    // Every kind of line end becomes <br>: a lone CR, U+2028/2029 or U+0085 would
+    // otherwise split the row in Anki or in other readers of the file.
+    .replace(/\r\n|[\n\r\u0085\u2028\u2029]/g, '<br>')
+    // Anki reads a line starting with # as a file header or comment, never as a card.
+    .replace(/^#/, '&#35;');
 
 /** A tag Anki accepts: no spaces (they separate tags). */
 const tag = (s: string) => s.trim().replace(/\.pdf$/i, '').replace(/\s+/g, '_') || 'pdf';

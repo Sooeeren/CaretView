@@ -82,4 +82,21 @@ describe('widenRight', () => {
       expect(pageToView(wide, p, 1)).toEqual(pageToView(g, p, 1));
     }
   });
+
+  it('treats rotations outside 0-3 as whole turns, never NaN', () => {
+    const odd = (r: number) => ({ box, rotation: r as Rotation });
+    const p = { x: 100, y: 200 };
+    close(pageToView(odd(4), p, 1.5), pageToView(geo(0), p, 1.5));
+    close(pageToView(odd(-1), p, 1.5), pageToView(geo(3), p, 1.5));
+    close(viewToPage(odd(5), { x: 30, y: 40 }, 2), viewToPage(geo(1), { x: 30, y: 40 }, 2));
+    expect(displaySize(odd(-1))).toEqual(displaySize(geo(3)));
+    expect(widenRight(box, 6 as Rotation, 5)).toEqual(widenRight(box, 2, 5));
+  });
+
+  it('gives finite numbers for a scale of zero', () => {
+    const back = viewToPage(geo(0), { x: 30, y: 40 }, 0);
+    expect(Number.isFinite(back.x) && Number.isFinite(back.y)).toBe(true);
+    const there = pageToView(geo(0), { x: 30, y: 40 }, 0);
+    expect(Number.isFinite(there.x) && Number.isFinite(there.y)).toBe(true);
+  });
 });

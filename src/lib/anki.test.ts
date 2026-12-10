@@ -24,4 +24,16 @@ describe('ankiFile', () => {
     expect(row.split('\t')).toHaveLength(3);
     expect(row.split('\t')[0]).toBe('a b<br>c &quot;d&quot; &lt;e&gt; &amp; f');
   });
+
+  it('escapes a leading # so Anki does not read the row as a comment', () => {
+    const out = ankiFile([{ quote: '#hashtag idea', note: '', pageLabel: '1' }], 'a.pdf');
+    const row = out.trimEnd().split('\n')[4];
+    expect(row.startsWith('&#35;hashtag idea\t')).toBe(true);
+  });
+
+  it('turns lone CR, U+2028 and U+0085 into <br> so no field splits its row', () => {
+    const out = ankiFile([{ quote: 'a\rb c\u0085d', note: '', pageLabel: '1' }], 'a.pdf');
+    expect(out.trimEnd().split('\n')).toHaveLength(5);
+    expect(out).toContain('a<br>b<br>c<br>d');
+  });
 });

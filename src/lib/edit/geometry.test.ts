@@ -128,4 +128,14 @@ describe('corner resize', () => {
     expect(r.right - r.left).toBeGreaterThanOrEqual(8);
     expect(r.top - r.bottom).toBeGreaterThanOrEqual(8);
   });
+
+  it('treats a zero or negative eraser radius as touching nothing', () => {
+    expect(eraseStrokes([[0, 0, 100, 0]], [50, 0], 0)).toBeNull();
+    expect(eraseStrokes([[0, 0, 100, 0]], [50, 0], -1)).toBeNull();
+    expect(eraseStrokes([[0, 0, 100, 0]], [50, 0], NaN)).toBeNull();
+  });
+
+  it('ignores an empty stroke instead of producing NaN points', () => {
+    expect(eraseStrokes([[]], [50, 0], 3)).toBeNull();
+  });
 });

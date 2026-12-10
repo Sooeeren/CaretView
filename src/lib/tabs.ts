@@ -3,12 +3,21 @@
 /** The tab to show once `closing` is gone: the one to its right, else its left. */
 export function neighbour<T>(list: T[], closing: T): T | null {
   const i = list.indexOf(closing);
+  // Not in the list: there is no "next to it" (indexOf -1 would wrongly give the first tab).
+  if (i < 0) return null;
   return list[i + 1] ?? list[i - 1] ?? null;
 }
 
-/** The tab before or after the current one, wrapping around. */
+/**
+ * The tab before or after the current one, wrapping around. With no tabs there is nothing
+ * to move to, so `current` is returned; a `current` outside the list steps to the first
+ * tab (forward) or the last (back).
+ */
 export function step<T>(list: T[], current: T, by: 1 | -1): T {
-  return list[(list.indexOf(current) + by + list.length) % list.length];
+  if (!list.length) return current;
+  const i = list.indexOf(current);
+  if (i < 0) return by === 1 ? list[0] : list[list.length - 1];
+  return list[(i + by + list.length) % list.length];
 }
 
 /** The tab already showing a file (Windows paths ignore case). */

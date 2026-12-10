@@ -409,7 +409,7 @@ Each milestone ends with a usable app.
 | Risk | Plan |
 |---|---|
 | **Appearance streams.** Some PDF readers ignore annotations that have no appearance stream | PDFium creates them for most annotation types. For ink and free text we write our own and test in Edge and Acrobat at M2 |
-| **Fonts in text boxes.** Non-Latin text needs an embedded font | Use the standard fonts for Latin text, and embed a subset of the chosen system font otherwise (`FPDFText_LoadFont`) |
+| **Fonts in text boxes.** Non-Latin text needs an embedded font | Use the standard fonts for Latin text; other text is drawn with the outlines of the bundled IBM Plex Sans (see §11) |
 | **True redaction.** PDFium has no ready-made "remove the content under this box" | Research in M7: remove text objects and clip images in that area, then re-check with text extraction. Until it's proven, the feature is labelled "cover only", never "redact" |
 | **Writing encryption.** PDFium can't write encrypted PDFs | P2: add `qpdf` (Apache-2.0) on the Rust side for password protection |
 | **WASM memory.** About 4 GB at most per worker | Load very large files from disk in pieces through a Rust command instead of copying the whole file into memory |
@@ -444,7 +444,7 @@ The one place the app changes what a page is made of, rather than adding an anno
 
 **How it works.** PDFium's page-object API (read text objects, `FPDFText_SetText`, `FPDFPage_GenerateContent`) in the worker, behind new edit operations. Runs of text on one baseline are grouped into editable *lines* on the main thread by a pure module. Removed objects are kept in a worker-side trash so undo puts back the original, font and all.
 
-**Limits, stated up front.** No reflow; a longer line is not wrapped and may overlap what is next to it. Standard-font fallback covers Western European text only; other scripts are refused with a message until system-font embedding is added. An embedded font can print a character that PDFium can't write back into it (seen with 日 in a Chrome-made Japanese PDF); the line editor finds out only when Enter is pressed, and the edit is refused naming that character. Scanned pages have no text objects, so the tool says so. Text inside form XObjects is not editable in the first version. A line is rewritten as one text object in its first run's font, colour and size. If the grouping merged a neighbouring run into the line (a word in another colour, say), editing or restyling the line gives that run the line's look too; Ctrl+Z puts it back.
+**Limits, stated up front.** No reflow; a longer line is not wrapped and may overlap what is next to it. Standard-font fallback covers Western European text only; other scripts are refused with a message until system-font embedding is added. An embedded font can print a character that PDFium can't write back into it (seen with 日 in a Chrome-made Japanese PDF); the line editor finds out only when Enter is pressed, and the edit is refused naming that character. Scanned pages have no text objects, so the tool says so. Text inside form XObjects is not editable in the first version; double-clicking it says so. A line is rewritten as one text object in its first run's font, colour and size. If the grouping merged a neighbouring run into the line (a word in another colour, say), editing or restyling the line gives that run the line's look too; Ctrl+Z puts it back.
 
 **Done when:** a sentence in PDFs made by Word, LaTeX and Chrome can be reworded; saved files open identically in Edge and Acrobat; Ctrl+Z restores the exact original; signed and locked documents are handled as described above.
 
@@ -452,14 +452,23 @@ The one place the app changes what a page is made of, rather than adding an anno
 
 ## 11. Deferred from QA 10 Dec 2026
 
-Found in the 10 Dec review and left for later:
+Found in the 10 Dec review. Done on branch `fix/qa-2026-12-10`:
 
-- **Screen-reader text layer for pages.** Pages are canvases, so a screen reader cannot read the document. Needs a hidden per-page text layer fed from the worker's text extraction.
-- **Edit Text inside form XObjects.** Text there is not editable yet (see §10).
-- **Freeing worker memory when history entries are discarded.** The worker's trash and snapshots are not released when old undo entries fall off the history; needs a `History.onDiscard` hook.
-- **A Unicode font for FreeText and form appearances.** Non-Latin text in text boxes and form fields needs an embedded font.
-- **Clipped text can spill after an Edit Text change.** PDFium's GenerateContent drops the clip path of every text object on a page when any object on that page is edited, and there is no API to set a clip per object. Needs content-stream patching.
-- **Named destinations that point at deleted pages stay dangling.** The current PDFium API can't enumerate them, so page deletion can't clean them up.
-- **Deleting an annotation does not remove its /IRT replies.** Replies are left behind, pointing at nothing.
-- **Edit Text collapses a fake-bold pair into one non-bold object.** Bold drawn by overprinting the text twice comes back as a single regular-weight object.
-- **A TJ kerning gap may become a real space when the line is edited.** Large negative adjustments inside a `TJ` array are read as word gaps.
+- **Screen-reader text layer.** Every mounted page has a hidden region of its text, one paragraph per line, built when the browser is idle.
+- **Freeing worker memory.** `History` reports the operations it lets go of (`onDiscard`); the worker frees the deleted pages, snapshots, kept text objects and stamp pictures that only those named (`edit/resources.ts`). Each deleted page now has its own small trash document, so one can be closed alone.
+- **Unicode text boxes.** Text outside WinAnsi is drawn with the outlines of the bundled IBM Plex Sans (OFL, `src/lib/pdf/fonts/`): Latin, Cyrillic and Greek. See `unicodetext.ts` for why outlines (FreeText refuses `FPDFAnnot_AppendObject`; `EPDFAnnot_SetAppearanceFromPage` loses an embedded font). About 600 bytes a character; moving a box no longer rebuilds it.
+- **Incremental save for signed PDFs** (§2.10, §3.5).
+- **Named destinations, bookmarks and links to deleted pages.** A page delete records them with their exact view and undo aims them at the restored page again (`pagerefs.ts`).
+- **/IRT replies and pop-ups.** They go with their annotation and come back on undo.
+- **A deleted annotation's text stayed in the saved file.** Removal now uses `EPDFPage_RemoveAnnot`, which drops the dictionary of an annotation made this session.
+- **Fake-bold.** An edit finds the overprinted copy by shape (PDFium's text reading drops it), removes it with the line and draws the new text twice.
+- **TJ kerning gap read as a space.** Inside one object a gap counts as a space only when it is at least half the font's own space.
+- **Text inside form XObjects.** Still not editable, but double-clicking it now says why.
+
+Still open:
+
+- **Editing text inside form XObjects.** Needs editing the form's own content stream (`FPDFFormObj_*` can read objects but there is no generate-content call for a form).
+- **Clipped text can spill after an Edit Text change.** PDFium's `FPDFPage_GenerateContent` drops the clip path of every text object on the page, and `FPDFPageObj_GetClipPath` reports none for text, so a clip can be neither read nor written back. Needs content-stream patching.
+- **Form fields with non-Latin text.** Widget appearances are generated from `/DA` alone, so the bundled font can't be used there; such values are still refused.
+- **Unicode text box limits.** Bold and italic are faked from the regular weight; CJK is refused (Plex has none); `/DA` still names Helvetica, so a reader that redraws the box shows it in Helvetica. A restyle still leaves the old appearance stream (without its text) in the file.
+- **Old-style named destinations.** Entries in the catalog `/Dests` dictionary (PDF 1.1) can't be removed with this PDFium, so after a page delete they point nowhere until undo. `/Names` tree entries are removed.

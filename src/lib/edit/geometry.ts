@@ -87,9 +87,12 @@ export function pointInPolygon(x: number, y: number, poly: Path) {
  * Returns null when nothing was touched, otherwise the surviving pieces.
  */
 export function eraseStrokes(strokes: Path[], eraser: Path, radius: number): Path[] | null {
+  // A zero (or negative, or NaN) radius erases nothing, and would make densify's step 0.
+  if (!(radius > 0)) return null;
   let touched = false;
   const out: Path[] = [];
   for (const s of strokes) {
+    if (s.length < 2) continue;
     // Densify so long segments can be cut in the middle.
     const dense = densify(s, radius / 2);
     let piece: Path = [];

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { FontInfo, PageSize, TextRun } from './pdf/protocol';
 import type { PdfEngine } from './pdf/engine';
-import { DocState } from './doc.svelte';
+import { DocState, textInRects } from './doc.svelte';
 
 const FONT: FontInfo = {
   name: 'Helvetica', family: 'Helvetica', flags: 0, embedded: false,
@@ -182,5 +182,20 @@ describe('DocState signed-document question after reopening', () => {
     expect(ask).toHaveBeenCalledTimes(1);
     answerOld(true);
     expect(await old).toBe(false);
+  });
+});
+
+describe('textInRects', () => {
+  it('keeps a space where a marked phrase wraps onto the next line', () => {
+    // "far" ends line 1, PDFium's generated \r\n (zero-size boxes), "side" starts line 2.
+    const chars: [string, number[]][] = [
+      ...[...'far'].map((c, i): [string, number[]] => [c, [10 + i * 5, 100, 15 + i * 5, 110]]),
+      ['\r', [25, 105, 25, 105]],
+      ['\n', [25, 105, 25, 105]],
+      ...[...'side'].map((c, i): [string, number[]] => [c, [10 + i * 5, 80, 15 + i * 5, 90]]),
+    ];
+    const t = { text: chars.map(([c]) => c).join(''), boxes: Float32Array.from(chars.flatMap(([, b]) => b)) };
+    const rects = [{ left: 0, bottom: 99, right: 30, top: 111 }, { left: 0, bottom: 79, right: 40, top: 91 }];
+    expect(textInRects(t, rects)).toBe('far side');
   });
 });

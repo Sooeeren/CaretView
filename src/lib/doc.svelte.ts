@@ -404,7 +404,12 @@ export function textInRects(t: TextLayer, rects: { left: number; bottom: number;
     const b = t.boxes[i * 4 + 1];
     const r = t.boxes[i * 4 + 2];
     const tp = t.boxes[i * 4 + 3];
-    if (r - l < 0.01) continue;
+    // Zero-size boxes are generated chars, such as the line break PDFium puts where a line
+    // wraps: it still separates the last word of one line from the first of the next.
+    if (r - l < 0.01) {
+      if (out && !out.endsWith(' ') && /\s/.test(t.text[i])) out += ' ';
+      continue;
+    }
     const cx = (l + r) / 2;
     const cy = (b + tp) / 2;
     if (rects.some((q) => cx >= q.left && cx <= q.right && cy >= q.bottom && cy <= q.top)) out += t.text[i];

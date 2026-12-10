@@ -89,6 +89,8 @@ npm run tauri build    # release build and installer
 
 Before committing, run `npm run check` and `npm test`. If you changed Rust code, also run `cargo build` in `src-tauri/`.
 
+If Rust reports a missing linker, the default toolchain is `gnullvm`: use MSVC instead, for example `$env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-msvc'; npm run tauri dev`, or `cargo +stable-x86_64-pc-windows-msvc build`.
+
 ## Architecture rules
 
 - **Never call PDFium on the main thread.** All PDF work goes through `PdfEngine` (`src/lib/pdf/engine.ts`) to the worker.

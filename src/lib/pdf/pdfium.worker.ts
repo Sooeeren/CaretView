@@ -35,6 +35,7 @@ import { outsideWinAnsi } from '../edit/fontplan';
 import { createMem, type WasmMem } from './wasmmem';
 import { docMdp, saveIncremental } from './save';
 import { addPopup, linkReply, popupRect, replyIndices } from './annotlinks';
+import { clearRefs, collectRefs, restoreRefs, type PageRef } from './pagerefs';
 import { assembleText, findAll, type FindOptions } from './text';
 import { applyLineOp, applyObjectOp, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
 
@@ -1258,17 +1259,20 @@ function clearDeadBookmarkTargets() {
   walk(0, 0);
 }
 
-function deletePages(pages: number[]) {
+function deletePages(pages: number[]): { items: { trash: number; at: number }[]; refs: PageRef[] } {
   const n = M().FPDF_GetPageCount(doc);
   const list = [...new Set(pages)].filter((p) => p >= 0 && p < n).sort((a, b) => b - a);
   if (list.length >= n) throw new Error('A document needs at least one page');
+  // What points at these pages, so undo can aim it at them again (see pagerefs.ts).
+  const refs = collectRefs(M(), doc, new Set(list));
   const items = list.map((p) => {
     const t = toTrash(p);
     M().FPDFPage_Delete(doc, p);
     return { trash: t, at: p };
   });
   clearDeadBookmarkTargets();
-  return items.sort((a, b) => a.at - b.at);
+  clearRefs(M(), doc, refs);
+  return { items: items.sort((a, b) => a.at - b.at), refs };
 }
 
 function cropBox(page: number): PdfRect | null {
@@ -1579,10 +1583,10 @@ function apply(op: EditOp): Applied {
     }
     case 'deletePages': {
       const snapshot = form ? takeSnapshot() : 0;
-      const items = deletePages(op.pages);
+      const { items, refs } = deletePages(op.pages);
       const inverse: EditOp = snapshot
         ? { type: 'restoreSnapshot', id: snapshot, deleted: items.map((i) => i.at) }
-        : { type: 'restorePages', items };
+        : { type: 'restorePages', items, refs };
       return { inverse, ...all() };
     }
     case 'restoreSnapshot':
@@ -1592,6 +1596,7 @@ function apply(op: EditOp): Applied {
       if (!trash) throw Object.assign(new Error("That page can't be brought back any more"), { code: UNDO_GONE });
       const items = [...op.items].sort((a, b) => a.at - b.at);
       for (const it of items) importPages(doc, trash, [it.trash], it.at);
+      if (op.refs?.length) restoreRefs(m, doc, op.refs);
       return { inverse: { type: 'deletePages', pages: items.map((i) => i.at) }, ...all() };
     }
     case 'duplicatePages': {

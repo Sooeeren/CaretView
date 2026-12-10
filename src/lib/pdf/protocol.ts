@@ -1,6 +1,7 @@
 // Messages between the main thread and the PDFium worker, plus the plain data
 // types they carry. Everything here must survive structured cloning.
 
+import type { PageRef } from './pagerefs';
 import type { PageGeometry } from './coords';
 
 export interface PageSize {
@@ -232,7 +233,8 @@ export type EditOp =
   | { type: 'reorderPages'; order: number[] }
   | { type: 'deletePages'; pages: number[] }
   /** Put back pages kept by deletePages (`trash` ids), each at its old index. */
-  | { type: 'restorePages'; items: { trash: number; at: number }[] }
+  /** refs: bookmarks, named destinations and links to re-aim at the restored pages. */
+  | { type: 'restorePages'; items: { trash: number; at: number }[]; refs?: PageRef[] }
   | { type: 'duplicatePages'; pages: number[] }
   /** Undo of deletePages in a document with a form: go back to the whole saved document. */
   | { type: 'restoreSnapshot'; id: number; deleted: number[] }

@@ -2,6 +2,7 @@
 // a browser never learns a file's path). Written whenever the tabs change, not only
 // on close, so a crash doesn't lose them.
 
+import { samePath, uniquePaths } from './pathkey';
 import { safeSet } from './storage';
 
 export interface Session {
@@ -15,8 +16,8 @@ const KEY = 'pdfreader.session';
 export function parseSession(stored: string | null): Session {
   try {
     const v = JSON.parse(stored ?? 'null');
-    const paths = Array.isArray(v?.paths) ? v.paths.filter((p: unknown) => typeof p === 'string') : [];
-    const active = typeof v?.active === 'string' && paths.includes(v.active) ? v.active : null;
+    const paths = Array.isArray(v?.paths) ? uniquePaths(v.paths) : [];
+    const active = typeof v?.active === 'string' ? (paths.find((p) => samePath(p, v.active)) ?? null) : null;
     return { paths, active };
   } catch {
     return { paths: [], active: null };

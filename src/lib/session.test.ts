@@ -12,4 +12,9 @@ describe('parseSession', () => {
     expect(parseSession('nope')).toEqual({ paths: [], active: null });
     expect(parseSession(JSON.stringify({ paths: ['a', 3], active: 'z' }))).toEqual({ paths: ['a'], active: null });
   });
+
+  it('drops empty and repeated paths, whatever their slashes or case', () => {
+    const stored = JSON.stringify({ paths: ['', 'C:\\a.pdf', 'c:/A.pdf', 'b.pdf'], active: 'C:/a.pdf' });
+    expect(parseSession(stored)).toEqual({ paths: ['C:\\a.pdf', 'b.pdf'], active: 'C:\\a.pdf' });
+  });
 });

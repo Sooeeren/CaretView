@@ -45,4 +45,9 @@ describe('tabs', () => {
     expect(step(list, 'z', 1)).toBe('a');
     expect(step(list, 'z', -1)).toBe('c');
   });
+
+  it('finds an open file whatever its slash direction', () => {
+    const tabs = [{ filePath: 'C:\\Docs\\A.pdf' }];
+    expect(findByPath(tabs, 'c:/docs/a.pdf')).toBe(tabs[0]);
+  });
 });

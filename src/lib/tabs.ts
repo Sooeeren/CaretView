@@ -1,5 +1,7 @@
 // The bookkeeping behind document tabs, apart from the app so it can be tested.
 
+import { normalisePathKey } from './pathkey';
+
 /** The tab to show once `closing` is gone: the one to its right, else its left. */
 export function neighbour<T>(list: T[], closing: T): T | null {
   const i = list.indexOf(closing);
@@ -22,8 +24,8 @@ export function step<T>(list: T[], current: T, by: 1 | -1): T {
 
 /** The tab already showing a file (Windows paths ignore case). */
 export function findByPath<T extends { filePath: string | null }>(tabs: T[], path: string): T | undefined {
-  const wanted = path.toLowerCase();
-  return tabs.find((t) => t.filePath?.toLowerCase() === wanted);
+  const wanted = normalisePathKey(path);
+  return tabs.find((t) => t.filePath !== null && normalisePathKey(t.filePath) === wanted);
 }
 
 /** Run calls one after another, so two files never ask their questions at once. */

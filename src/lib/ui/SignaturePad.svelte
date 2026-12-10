@@ -23,12 +23,45 @@
   const H = 180;
   const INK = '#1a1f36';
 
+  let dialogEl: HTMLDivElement | undefined = $state();
+
+  const FOCUSABLE = 'button:not(:disabled), input:not([hidden]):not(:disabled), select:not(:disabled), canvas[tabindex], [href]';
+
+  // While open: focus moves into the dialog, Tab stays inside it, Escape closes it from
+  // anywhere (also stopped from reaching the page's own Escape handling), and focus goes
+  // back to whatever opened it.
   $effect(() => {
     if (!open) return;
     drawn = false;
     imported = null;
     error = '';
-    tick().then(resetPad);
+    tick().then(() => {
+      resetPad();
+      dialogEl?.querySelector<HTMLElement>('.tabs button.on')?.focus();
+    });
+    const opener = document.activeElement as HTMLElement | null;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        open = false;
+      } else if (e.key === 'Tab' && dialogEl) {
+        const all = [...dialogEl.querySelectorAll<HTMLElement>(FOCUSABLE)];
+        if (!all.length) return;
+        const at = all.indexOf(document.activeElement as HTMLElement);
+        const next = e.shiftKey ? (at <= 0 ? all.length - 1 : at - 1) : at === all.length - 1 ? 0 : at + 1;
+        // Wrap only at the ends (or when focus escaped the dialog); the browser handles the rest.
+        if (at === -1 || (e.shiftKey && at === 0) || (!e.shiftKey && at === all.length - 1)) {
+          e.preventDefault();
+          all[next].focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      if (opener?.isConnected) opener.focus();
+    };
   });
 
   function resetPad() {
@@ -121,15 +154,15 @@
 
 {#if open}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="scrim" onpointerdown={(e) => e.target === e.currentTarget && (open = false)} onkeydown={(e) => e.key === 'Escape' && (open = false)}>
-    <div class="dialog" role="dialog" aria-modal="true" aria-label="New signature">
+  <div class="scrim" onpointerdown={(e) => e.target === e.currentTarget && (open = false)}>
+    <div class="dialog" role="dialog" aria-modal="true" aria-label="New signature" bind:this={dialogEl}>
       <header>
         <strong>New signature</strong>
-        <button class="icon" title="Close" onclick={() => (open = false)}><Icon name="close" size={15} /></button>
+        <button class="icon" title="Close" aria-label="Close" onclick={() => (open = false)}><Icon name="close" size={15} /></button>
       </header>
-      <div class="tabs" role="tablist">
+      <div class="tabs" role="group" aria-label="How to make the signature">
         {#each [['draw', 'Draw'], ['type', 'Type'], ['import', 'Image']] as [id, label] (id)}
-          <button role="tab" aria-selected={mode === id} class:on={mode === id} onclick={() => (mode = id as Mode)}>{label}</button>
+          <button aria-pressed={mode === id} class:on={mode === id} onclick={() => (mode = id as Mode)}>{label}</button>
         {/each}
       </div>
 

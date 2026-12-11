@@ -38,6 +38,7 @@ import { addPopup, linkReply, popupRect, replyIndices } from './annotlinks';
 import { annotId, applySetLink } from './linkannots';
 import { addWatermark, removeWatermark } from './watermark';
 import { addPageStamps } from './pagestamp';
+import { resizeDocument } from './resize';
 import { addAttachment, getMeta, listAttachments, readAttachment, removeAttachment, scriptCount, setMeta } from './docdata';
 import { clearRefs, collectRefs, restoreRefs, type PageRef } from './pagerefs';
 import { missingChars, parseTtf, type Ttf } from './ttf';
@@ -2141,6 +2142,17 @@ function handle(msg: ToWorker) {
       now(msg.reqId, () => {
         const data = impose(msg.order, msg.cols, msg.rows, msg.width, msg.height);
         post({ type: 'saved', reqId: msg.reqId, data }, [data]);
+      });
+      break;
+    case 'resize':
+      now(msg.reqId, () => {
+        const out = resizeDocument(M(), doc, msg.width, msg.height);
+        try {
+          const data = saveDoc(out);
+          post({ type: 'saved', reqId: msg.reqId, data }, [data]);
+        } finally {
+          M().FPDF_CloseDocument(out);
+        }
       });
       break;
     case 'loadSource':

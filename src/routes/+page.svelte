@@ -12,7 +12,7 @@
   import { drawStamp, pictureFromBlob, pictureFromCanvas, pictureFromDataUrl, rectAround, rgbaOf, STAMPS, today, type Picture } from '$lib/edit/images';
   import { signatures } from '$lib/edit/library.svelte';
   import { clipboardText, copied, copyObjects, nextPaste } from '$lib/edit/clipboard';
-  import { bookletOrder, layoutGrid, PAPER, type Layout } from '$lib/edit/imposition';
+  import { bookletOrder, layoutGrid, PAPER, resizeSheet, type Layout } from '$lib/edit/imposition';
   import { exportText } from '$lib/edit/textexport';
   import { pageRectToView } from '$lib/pdf/coords';
   import About from '$lib/about/About.svelte';
@@ -1146,6 +1146,22 @@
     }
   }
 
+  /** Save a copy with every page scaled onto A4 or Letter (M9). */
+  async function resizePages(paper: keyof typeof PAPER) {
+    const t = active;
+    if (!t) return;
+    if (!(await confirmUnprotectedCopy(t))) return;
+    try {
+      await t.history.idle();
+      const [w, h] = resizeSheet(t.doc.pages, paper);
+      const data = await t.engine.resize(w, h);
+      const path = await savePdfAs(data, `${baseName(t)} (${PAPER[paper].label}).pdf`, null);
+      if (path !== null) flash('Saved');
+    } catch (e) {
+      report(e);
+    }
+  }
+
   async function splitDocument() {
     const t = active;
     if (!t) return;
@@ -1373,6 +1389,8 @@
     nup_two: () => imposePages('two'),
     nup_four: () => imposePages('four'),
     booklet: () => imposePages('booklet'),
+    resize_a4: () => resizePages('a4'),
+    resize_letter: () => resizePages('letter'),
     split: () => hasDoc && splitDocument(),
     trim_margins: async () => {
       const t = active;
@@ -1634,6 +1652,8 @@
             { id: 'nup_two', label: 'Save 2 Pages per Sheet…', disabled: !hasDoc || pages.length < 2 },
             { id: 'nup_four', label: 'Save 4 Pages per Sheet…', disabled: !hasDoc || pages.length < 2 },
             { id: 'booklet', label: 'Save as Booklet…', disabled: !hasDoc || pages.length < 2 },
+            { id: 'resize_a4', label: 'Save Resized to A4…', disabled: !hasDoc },
+            { id: 'resize_letter', label: 'Save Resized to Letter…', disabled: !hasDoc },
 
           ],
         },

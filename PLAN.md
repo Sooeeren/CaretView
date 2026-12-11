@@ -435,6 +435,8 @@ Each milestone ends with a usable app.
 - Done: align and distribute (the lasso group's toolbar → align button): left, centre, right, top, middle, bottom, and space evenly across or down (three or more; the outermost stay put). Worked out on screen, so "left" means left on a rotated page too. One undo step. The group's Duplicate now uses copy and paste, so pictures duplicate too.
 - Done: Replace Picture… (right-click a picture): the new picture fits inside the old one's box, centred, keeping its own proportions; note, replies and opacity carry over.
 - Checked in the browser build: align left on two rectangles. Replace Picture needs the file picker, so it's covered by the existing setAnnot image path rather than a click-through.
+- Done: page size conversion (Document → Pages → Save Resized to A4… / Letter…), a copy with every page scaled to fit and centred, the paper turned to match most of the pages. Each page is placed as a Form XObject (`resize.ts`); FPDF_ImportNPagesToOne can't be used because with a 1 × 1 grid PDFium copies pages unchanged. Rotated pages keep their /Rotate on a turned sheet. Annotations aren't carried over, as with N-up.
+- Checked in the browser build: the A4 Word fixture saved as Letter opens at 8.5 × 11 in with its text in place.
 
 ---
 

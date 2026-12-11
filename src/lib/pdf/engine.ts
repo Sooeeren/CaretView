@@ -222,6 +222,11 @@ export class PdfEngine {
     return this.request<ArrayBuffer>((reqId) => ({ type: 'impose', reqId, order, cols, rows, width, height })).promise;
   }
 
+  /** A copy with every page scaled onto a width × height sheet. */
+  resize(width: number, height: number): Promise<ArrayBuffer> {
+    return this.request<ArrayBuffer>((reqId) => ({ type: 'resize', reqId, width, height })).promise;
+  }
+
   extract(pages: number[]): Promise<ArrayBuffer> {
     return this.request<ArrayBuffer>((reqId) => ({ type: 'extract', reqId, pages })).promise;
   }

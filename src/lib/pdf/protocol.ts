@@ -448,6 +448,8 @@ export type ToWorker =
   | { type: 'docInfo'; reqId: number }
   | { type: 'attachment'; reqId: number; name: string }
   | { type: 'impose'; reqId: number; order: number[]; cols: number; rows: number; width: number; height: number }
+  /** A copy with every page scaled onto one paper size (resize.ts). */
+  | { type: 'resize'; reqId: number; width: number; height: number }
   /** The box around everything drawn on each page (for trimming margins); null if blank. */
   | { type: 'contentBoxes'; reqId: number; pages: number[] }
   /** A whole page as an encoded picture, for printing and image export. */

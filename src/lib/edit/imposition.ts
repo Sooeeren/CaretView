@@ -29,3 +29,14 @@ export const PAPER = {
   a4: { width: 595.28, height: 841.89, label: 'A4' },
   letter: { width: 612, height: 792, label: 'Letter' },
 } as const;
+
+/**
+ * Sheet size for converting the whole document to one paper size (a 1 × 1 "imposition"): the
+ * paper turned to match most of the pages, so a landscape slide deck stays landscape. Pages
+ * of the other orientation are scaled down to fit, centred.
+ */
+export function resizeSheet(pages: { width: number; height: number }[], paper: keyof typeof PAPER): [number, number] {
+  const { width, height } = PAPER[paper];
+  const wide = pages.filter((p) => p.width > p.height).length;
+  return wide * 2 > pages.length ? [height, width] : [width, height];
+}

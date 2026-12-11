@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bookletOrder, layoutGrid } from './imposition';
+import { resizeSheet, bookletOrder, layoutGrid } from './imposition';
 
 describe('bookletOrder', () => {
   it('orders 8 pages for a folded booklet', () => {
@@ -20,5 +20,15 @@ describe('layoutGrid', () => {
     expect(layoutGrid('two')).toEqual({ cols: 2, rows: 1, landscape: true });
     expect(layoutGrid('booklet').landscape).toBe(true);
     expect(layoutGrid('four')).toEqual({ cols: 2, rows: 2, landscape: false });
+  });
+});
+
+describe('resizeSheet', () => {
+  it('turns the paper to match most pages', () => {
+    const tall = { width: 612, height: 792 };
+    const wide = { width: 960, height: 540 };
+    expect(resizeSheet([tall, tall, wide], 'a4')).toEqual([595.28, 841.89]);
+    expect(resizeSheet([wide, wide, tall], 'letter')).toEqual([792, 612]);
+    expect(resizeSheet([wide, tall], 'a4')).toEqual([595.28, 841.89]); // a tie stays portrait
   });
 });

@@ -1,6 +1,6 @@
 [package]
 name = "pdf-reader"
-version = "0.3.0"
+version = "0.4.0"
 description = "CaretView, a fast offline PDF reader and editor"
 authors = ["Sooeeren"]
 edition = "2024"

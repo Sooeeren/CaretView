@@ -5,6 +5,7 @@ import type { PageRef } from './pagerefs';
 import type { WatermarkSpec } from './watermark';
 import type { PageStampStyle } from './pagestamp';
 import type { Slot } from '../edit/pagetext';
+import type { AttachmentInfo, MetaKey } from './docdata';
 import type { PageGeometry } from './coords';
 
 export interface PageSize {
@@ -32,6 +33,13 @@ export interface LinkInfo {
   uri?: string;
   /** Set for link annotations (not plain-text web addresses): the id to edit or remove it by. */
   id?: string;
+}
+
+export interface DocInfo {
+  attachments: AttachmentInfo[];
+  meta: Partial<Record<MetaKey, string>>;
+  /** Document-level JavaScript actions (can't be removed here). */
+  scripts: number;
 }
 
 /** A link annotation to create, or one read back for undo. Coordinates are PDF user space. */
@@ -331,7 +339,12 @@ export type EditOp =
   | { type: 'removeWatermark'; pages: number[]; spec: WatermarkSpec }
   /** Page numbers, headers, footers, Bates numbers (pagestamp.ts): texts[i] goes on pages[i]. */
   | { type: 'addPageStamps'; pages: number[]; style: PageStampStyle; texts: Partial<Record<Slot, string>>[] }
-  | { type: 'removePageStamps'; pages: number[]; style: PageStampStyle; texts: Partial<Record<Slot, string>>[] };
+  | { type: 'removePageStamps'; pages: number[]; style: PageStampStyle; texts: Partial<Record<Slot, string>>[] }
+  /** Attached files, found by name (docdata.ts). */
+  | { type: 'addAttachment'; name: string; data: Uint8Array }
+  | { type: 'removeAttachment'; name: string }
+  /** Info entries ('' clears one); the inverse sets the old values back. */
+  | { type: 'setMeta'; values: Partial<Record<MetaKey, string>> };
 
 export type RGBA = [number, number, number, number]; // 0-255
 
@@ -431,6 +444,9 @@ export type ToWorker =
   /** Copy pages into a new PDF and return its bytes (extract, split). */
   | { type: 'extract'; reqId: number; pages: number[] }
   /** A new PDF with the pages laid out `cols` × `rows` per sheet, in `order` (-1: a blank). */
+  /** Attachments, metadata and how many document scripts there are. */
+  | { type: 'docInfo'; reqId: number }
+  | { type: 'attachment'; reqId: number; name: string }
   | { type: 'impose'; reqId: number; order: number[]; cols: number; rows: number; width: number; height: number }
   /** The box around everything drawn on each page (for trimming margins); null if blank. */
   | { type: 'contentBoxes'; reqId: number; pages: number[] }
@@ -444,6 +460,8 @@ export type FromWorker =
   | { type: 'pageData'; reqId: number; data: PageData }
   | { type: 'annots'; reqId: number; annots: AnnotInfo[] }
   | { type: 'annotSpecs'; reqId: number; specs: AnnotSpec[] }
+  | { type: 'docInfo'; reqId: number; info: DocInfo }
+  | { type: 'attachment'; reqId: number; data: Uint8Array }
   /** knownChars: subset font base name to the distinct characters printed in it on that page. */
   | { type: 'textRuns'; reqId: number; runs: TextRun[]; knownChars: Record<string, string> }
   | { type: 'pageObjects'; reqId: number; objects: PageObjectInfo[] }

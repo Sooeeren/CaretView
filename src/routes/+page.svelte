@@ -20,6 +20,7 @@
   import PrintDialog from '$lib/ui/PrintDialog.svelte';
   import WatermarkDialog from '$lib/ui/WatermarkDialog.svelte';
   import PageTextDialog from '$lib/ui/PageTextDialog.svelte';
+  import PropertiesDialog from '$lib/ui/PropertiesDialog.svelte';
   import RecentPreview from '$lib/ui/RecentPreview.svelte';
   import ContextMenu from '$lib/ui/ContextMenu.svelte';
   import { showContextMenu, type CtxItem } from '$lib/ui/menustate.svelte';
@@ -112,6 +113,7 @@
   let printOpen = $state(false);
   let watermarkOpen = $state(false);
   let pageTextOpen = $state(false);
+  let propsOpen = $state(false);
   let paletteOpen = $state(false);
   let recent = $state(loadRecent());
   function setRecent(list: string[]) {
@@ -1358,6 +1360,7 @@
     print: () => hasDoc && (printOpen = true),
     add_watermark: () => hasDoc && (watermarkOpen = true),
     page_text: () => hasDoc && (pageTextOpen = true),
+    properties: () => hasDoc && (propsOpen = true),
     nav_back: () => navigate(-1),
     nav_forward: () => navigate(1),
     fill_form: async () => {
@@ -1454,7 +1457,7 @@
         { sep: true },
         { id: 'merge', label: 'Merge PDFs…' },
         soon('Password Protect…', 'M7'),
-        soon('Document Properties…', 'M6'),
+        { id: 'properties', label: 'Document Properties…', disabled: !hasDoc },
         ...(isTauri ? [{ sep: true } as const, { id: 'exit', label: 'Exit' }] : []),
       ],
     },
@@ -1797,7 +1800,7 @@
   );
 
   function onKey(e: KeyboardEvent) {
-    if (dialog || paletteOpen || prefsOpen || printOpen || setupOpen || watermarkOpen || pageTextOpen) return;
+    if (dialog || paletteOpen || prefsOpen || printOpen || setupOpen || watermarkOpen || pageTextOpen || propsOpen) return;
     const typing = isTextField(e.target);
     if (e.key === 'F4') return (e.preventDefault(), command('toggle_panel'));
     if (e.key === 'F3') return (e.preventDefault(), command(e.shiftKey ? 'find_prev' : 'find_next'));
@@ -2131,6 +2134,7 @@
   />
 
   <About bind:open={aboutOpen} />
+  <PropertiesDialog bind:open={propsOpen} {doc} engine={active?.engine ?? null} {flash} />
   <PageTextDialog
     bind:open={pageTextOpen}
     {pages}

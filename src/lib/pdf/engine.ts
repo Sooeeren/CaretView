@@ -1,7 +1,7 @@
 // Main-thread handle to the PDFium worker: promise-based, with cancellable requests,
 // streamed search results and a change signal after edits.
 
-import type { AnnotInfo, AnnotSpec, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageObjectInfo, PageSize, PdfRect, SaveMode, SearchMatch, TextRun, ToWorker } from './protocol';
+import type { AnnotInfo, AnnotSpec, DocInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageObjectInfo, PageSize, PdfRect, SaveMode, SearchMatch, TextRun, ToWorker } from './protocol';
 import type { FindOptions } from './text';
 import { UndoGoneError } from '../edit/history';
 import PdfiumWorker from './pdfium.worker?worker';
@@ -63,6 +63,8 @@ export class PdfEngine {
         case 'pageData': return p.resolve(msg.data);
         case 'annots': return p.resolve(msg.annots);
         case 'annotSpecs': return p.resolve(msg.specs);
+        case 'docInfo': return p.resolve(msg.info);
+        case 'attachment': return p.resolve(msg.data);
         case 'textRuns': return p.resolve({ runs: msg.runs, knownChars: new Map(Object.entries(msg.knownChars).map(([k, v]) => [k, new Set(v)])) });
         case 'pageObjects': return p.resolve(msg.objects);
         case 'outline': return p.resolve(msg.items);
@@ -205,6 +207,16 @@ export class PdfEngine {
   }
 
   /** Copy pages into a new PDF (for extracting and splitting). */
+  /** Attachments, metadata and script count. */
+  docInfo(): Promise<DocInfo> {
+    return this.request<DocInfo>((reqId) => ({ type: 'docInfo', reqId })).promise;
+  }
+
+  /** The bytes of an attached file. */
+  attachment(name: string): Promise<Uint8Array> {
+    return this.request<Uint8Array>((reqId) => ({ type: 'attachment', reqId, name })).promise;
+  }
+
   /** A new PDF with several pages per sheet (see the worker's impose). */
   impose(order: number[], cols: number, rows: number, width: number, height: number): Promise<ArrayBuffer> {
     return this.request<ArrayBuffer>((reqId) => ({ type: 'impose', reqId, order, cols, rows, width, height })).promise;

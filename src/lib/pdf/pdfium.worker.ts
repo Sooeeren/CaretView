@@ -38,6 +38,7 @@ import { addPopup, linkReply, popupRect, replyIndices } from './annotlinks';
 import { annotId, applySetLink } from './linkannots';
 import { addWatermark, removeWatermark } from './watermark';
 import { addPageStamps } from './pagestamp';
+import { addAttachment, getMeta, listAttachments, readAttachment, removeAttachment, scriptCount, setMeta } from './docdata';
 import { clearRefs, collectRefs, restoreRefs, type PageRef } from './pagerefs';
 import { missingChars, parseTtf, type Ttf } from './ttf';
 import { createGlyphSource, setUnicodeAppearance, type GlyphSource } from './unicodetext';
@@ -1827,6 +1828,15 @@ function apply(op: EditOp): Applied {
       const inverse: EditOp = { type: adding ? 'removeWatermark' : 'addWatermark', pages: op.pages, spec: op.spec };
       return { inverse, pages: op.pages, content: true };
     }
+    case 'addAttachment':
+      addAttachment(m, doc, op.name, op.data);
+      return { inverse: { type: 'removeAttachment', name: op.name }, pages: [] };
+    case 'removeAttachment': {
+      const data = removeAttachment(m, doc, op.name);
+      return { inverse: { type: 'addAttachment', name: op.name, data }, pages: [] };
+    }
+    case 'setMeta':
+      return { inverse: { type: 'setMeta', values: setMeta(m, doc, op.values) }, pages: [] };
     case 'addPageStamps':
     case 'removePageStamps': {
       checkPages(op.pages);
@@ -2116,6 +2126,15 @@ function handle(msg: ToWorker) {
       now(msg.reqId, () => {
         const data = extract(msg.pages);
         post({ type: 'saved', reqId: msg.reqId, data }, [data]);
+      });
+      break;
+    case 'docInfo':
+      now(msg.reqId, () => post({ type: 'docInfo', reqId: msg.reqId, info: { attachments: listAttachments(M(), doc), meta: getMeta(M(), doc), scripts: scriptCount(M(), doc) } }));
+      break;
+    case 'attachment':
+      now(msg.reqId, () => {
+        const data = readAttachment(M(), doc, msg.name);
+        post({ type: 'attachment', reqId: msg.reqId, data }, [data.buffer]);
       });
       break;
     case 'impose':

@@ -32,11 +32,12 @@ export const mimeOf = (name: string) => MIME[name.split('.').pop()?.toLowerCase(
 export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'];
 
 /** Ask for files (PDFs or images) and read them. Call from a click so the browser allows it. */
-export async function pickFiles(kind: 'pdf' | 'image', multiple = false): Promise<PickedFile[]> {
+export async function pickFiles(kind: 'pdf' | 'image' | 'any', multiple = false): Promise<PickedFile[]> {
   if (isTauri) {
     const { open } = await import('@tauri-apps/plugin-dialog');
     const extensions = kind === 'pdf' ? ['pdf'] : IMAGE_EXTENSIONS;
-    const picked = await open({ multiple, filters: [{ name: kind === 'pdf' ? 'PDF' : 'Images', extensions }] });
+    const filters = kind === 'any' ? [] : [{ name: kind === 'pdf' ? 'PDF' : 'Images', extensions }];
+    const picked = await open({ multiple, filters });
     const paths = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
     return Promise.all(
       paths.map(async (path) => {
@@ -48,7 +49,7 @@ export async function pickFiles(kind: 'pdf' | 'image', multiple = false): Promis
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = kind === 'pdf' ? 'application/pdf,.pdf' : 'image/*';
+    if (kind !== 'any') input.accept = kind === 'pdf' ? 'application/pdf,.pdf' : 'image/*';
     input.multiple = multiple;
     input.onchange = async () => {
       const files = [...(input.files ?? [])];
@@ -82,6 +83,19 @@ export async function savePdfAs(data: ArrayBuffer, name: string, currentPath: st
   if (!path) return null;
   await writeFile(path, data);
   return path;
+}
+
+/** Save any bytes (e.g. an attached file) through a save dialog. */
+export async function saveBytes(data: Uint8Array, name: string): Promise<boolean> {
+  if (!isTauri) {
+    download(data, name, mimeOf(name) || 'application/octet-stream');
+    return true;
+  }
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  const path = await save({ defaultPath: name });
+  if (!path) return false;
+  await writeFile(path, data);
+  return true;
 }
 
 /** Save text (e.g. exported highlights) through a save dialog. */

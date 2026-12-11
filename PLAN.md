@@ -428,6 +428,8 @@ Each milestone ends with a usable app.
 - Checked in the browser build: Bates number on the Word fixture.
 - Done: 2 and 4 pages per sheet and booklets (Document → Pages → Save … per Sheet / Save as Booklet…), saved as a new PDF on A4 or Letter (whichever the document uses). Booklets are in saddle-stitch order, padded with blanks to a multiple of four. Annotations aren't carried onto the sheets (PDFium's ImportNPagesToOne draws page content only): flatten first to keep them.
 - Not yet checked by hand: printing a booklet double-sided.
+- Done: Document Properties (File menu), which also covers §2.9's "Properties": edit title, author, subject and keywords; attach files, save them out, remove them; and "Remove hidden data", which clears the Info metadata and every attachment in one undo step. Limits, said in the dialog: the XMP copy of the metadata and document scripts can't be removed with PDFium's calls. Old revisions go anyway, since saving rewrites the file (except signed PDFs, saved as an update).
+- Checked in the browser build: editing the title, Remove hidden data on the Word fixture. Attaching is covered by tests (the browser build can't pick files from a script).
 
 ---
 

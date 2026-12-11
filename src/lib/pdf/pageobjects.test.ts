@@ -6,6 +6,8 @@ import { applyLineOp, applyObjectOp, applySetLineText, docSafety, emptyObjectTra
 import type { EditOp, PageObjectInfo, PdfRect, TextRun } from './protocol';
 import { History } from '../edit/history';
 import { groupRuns } from '../edit/textlines';
+import { planLineEdit } from '../edit/lineedit';
+import { parseMarkup } from '../edit/markup';
 
 const SUBSET = new Uint8Array(readFileSync(new URL('./fixtures/subset.pdf', import.meta.url)));
 
@@ -1098,6 +1100,31 @@ describe('edit text: spacing and style', () => {
       applySetLineText(m, doc, page, { type: 'setLineText', page: 0, runIds: [0], expect: ['Strong'], text: 'Strong', style: { italic: false } }, trash);
       expect(listTextRuns(m, page)[0].font).toMatchObject({ name: 'Times-Roman', bold: false, italic: false });
     });
+  });
+
+  it('an edit in a line of several objects never runs into the words after it', () => {
+    // "The quick brown fox" as four objects, one Helvetica space (5.56 pt) apart.
+    const bytes = handPdf('BT /F1 20 Tf 72 700 Td (The) Tj ET BT /F1 20 Tf 112.02 700 Td (quick) Tj ET BT /F1 20 Tf 164.26 700 Td (brown) Tj ET BT /F1 20 Tf 224.28 700 Td (fox) Tj ET');
+    for (const [typed, spans] of [
+      ['The quickest brown fox', undefined],
+      ['The `quick` brown fox', parseMarkup('The `quick` brown fox').spans],
+      ['The q brown fox', undefined],
+    ] as const) {
+      withBytes(bytes, (doc, page, trash) => {
+        const [l] = lineOf(page);
+        expect(l.text).toBe('The quick brown fox');
+        const plain = parseMarkup(typed).plain;
+        const e = planLineEdit(l, plain, spans ? [...spans] : undefined)!;
+        applySetLineText(m, doc, page, { type: 'setLineText', page: 0, ...e }, trash);
+        const runs = listTextRuns(m, page).sort((a, b) => a.advance!.left - b.advance!.left);
+        // Untouched words before the change keep their place exactly.
+        expect(runs[0]).toMatchObject({ text: 'The' });
+        expect(runs[0].advance!.left).toBeCloseTo(72, 1);
+        for (let i = 1; i < runs.length; i++) expect(runs[i].advance!.left).toBeGreaterThanOrEqual(runs[i - 1].advance!.right - 0.01);
+        // And the page reads the words back with single spaces, no more.
+        expect(groupRuns(listTextRuns(m, page)).map((x) => x.text).join(' ')).toBe(plain);
+      });
+    }
   });
 
   it('draws spans one after the other: code in Courier, bold stroked; undo and redo exactly', () => {

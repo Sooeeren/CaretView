@@ -63,8 +63,9 @@ function readFont(m: WrappedPdfiumModule, font: number): FontInfo {
   // Times and Courier would otherwise look sans and proportional. PDFium maps them to a
   // substitute family named "... Serif" / "... Fixed", so the name and family are checked too.
   const label = `${name} ${family}`;
-  // The descriptor's /FontWeight and /ItalicAngle: some producers set only these, with a
-  // neutral name and no flags. Weight is -1 when absent.
+  // The descriptor's stem width and /ItalicAngle: some producers set only these, with a
+  // neutral name and no flags. PDFium's weight is estimated from /StemV (-1 when unknown) and
+  // runs low (Arial-BoldMT reads 380, body text 200 to 300), so only a heavy stem counts.
   const weight = m.FPDFFont_GetWeight(font);
   const angle = mem.scratch(4, (p) => (m.FPDFFont_GetItalicAngle(font, p) ? new Int32Array(mem.u32(p, 1).buffer, p, 1)[0] : 0));
   return {
@@ -73,7 +74,7 @@ function readFont(m: WrappedPdfiumModule, font: number): FontInfo {
     flags,
     embedded: !!m.FPDFFont_GetIsEmbedded(font),
     subset: /^[A-Z]{6}\+/.test(name),
-    bold: (flags & FLAG_FORCE_BOLD) !== 0 || weight >= 600 || BOLD_NAME.test(name),
+    bold: (flags & FLAG_FORCE_BOLD) !== 0 || weight >= 700 || BOLD_NAME.test(name),
     italic: (flags & FLAG_ITALIC) !== 0 || Math.abs(angle) >= 4 || ITALIC_NAME.test(name),
     serif: (flags & FLAG_SERIF) !== 0 || (/times|serif|georgia|garamond|palatino|minion|cambria/i.test(label) && !/sans/i.test(label)),
     mono: (flags & FLAG_FIXED_PITCH) !== 0 || /courier|mono|consolas|fixed/i.test(label),

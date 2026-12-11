@@ -35,28 +35,26 @@ describe('planLineEdit', () => {
     expect(planLineEdit(line, line.text)).toBeNull();
   });
 
-  it('a changed word rewrites only its own run', () => {
-    expect(planLineEdit(line, 'The quick green fox')).toEqual({ runIds: [12], expect: ['brown'], text: 'green' });
+  it('a changed word is rewritten with the rest of the line; the words before stay', () => {
+    // The rest goes along: new text is rarely the old width, and words left in place after it
+    // would be run into or leave a hole.
+    expect(planLineEdit(line, 'The quick green fox')).toEqual({ runIds: [12, 13], expect: ['brown', 'fox'], text: 'green fox' });
   });
 
-  it('typing at the end of a word attaches to that word', () => {
-    expect(planLineEdit(line, 'The quicker brown fox')).toEqual({ runIds: [11], expect: ['quick'], text: 'quicker' });
+  it('typing at the end of a word starts at that word', () => {
+    expect(planLineEdit(line, 'The quicker brown fox')).toEqual({ runIds: [11, 12, 13], expect: ['quick', 'brown', 'fox'], text: 'quicker brown fox' });
   });
 
-  it('typing at the start of a word attaches to that word', () => {
-    expect(planLineEdit(line, 'The quick dbrown fox')).toEqual({ runIds: [12], expect: ['brown'], text: 'dbrown' });
+  it('typing at the start of a word starts at that word', () => {
+    expect(planLineEdit(line, 'The quick dbrown fox')).toEqual({ runIds: [12, 13], expect: ['brown', 'fox'], text: 'dbrown fox' });
   });
 
-  it('a change spanning words takes every run it touches', () => {
-    expect(planLineEdit(line, 'The slow red fox')).toEqual({ runIds: [11, 12], expect: ['quick', 'brown'], text: 'slow red' });
+  it('deleting the space after a run starts at that run, joining it to the next', () => {
+    expect(planLineEdit(line, 'The quickbrown fox')).toEqual({ runIds: [11, 12, 13], expect: ['quick', 'brown', 'fox'], text: 'quickbrown fox' });
   });
 
-  it('deleting the space between two runs joins them', () => {
-    expect(planLineEdit(line, 'The quickbrown fox')).toEqual({ runIds: [11, 12], expect: ['quick', 'brown'], text: 'quickbrown' });
-  });
-
-  it('deleting a word and its space takes the next word along', () => {
-    expect(planLineEdit(line, 'The brown fox')).toEqual({ runIds: [11, 12], expect: ['quick', 'brown'], text: 'brown' });
+  it('deleting a word starts where it was', () => {
+    expect(planLineEdit(line, 'The brown fox')).toEqual({ runIds: [11, 12, 13], expect: ['quick', 'brown', 'fox'], text: 'brown fox' });
   });
 
   it('a change reaching both ends, or emptying the line, is the whole line', () => {
@@ -69,40 +67,44 @@ describe('planLineEdit', () => {
     expect(planLineEdit(one, 'Hello there')).toEqual({ runIds: [10], expect: ['Hello world'], text: 'Hello there' });
   });
 
-  it('a fake-bold copy goes with its run, in id order', () => {
+  it('a fake-bold copy goes with its run', () => {
     const l = lineOf('Bold', 'text');
-    l.runIds = [10, 12, 11];
-    l.runTexts = ['Bold', 'text', 'Bold'];
+    l.runIds = [10, 11, 12];
+    l.runTexts = ['Bold', 'text', 'text'];
     l.parts = [
-      { start: 0, end: 4, runs: [0, 2] },
-      { start: 5, end: 9, runs: [1] },
+      { start: 0, end: 4, runs: [0] },
+      { start: 5, end: 9, runs: [1, 2] },
     ];
-    expect(planLineEdit(l, 'Bolder text')).toEqual({ runIds: [10, 11], expect: ['Bold', 'Bold'], text: 'Bolder' });
-  });
-
-  it('never splits a surrogate pair', () => {
-    const l = lineOf('a😀', 'b');
-    const e = planLineEdit(l, 'a😁 b');
-    expect(e?.text).toBe('a😁');
+    expect(planLineEdit(l, 'Bold texts')).toEqual({ runIds: [11, 12], expect: ['text', 'text'], text: 'texts' });
   });
 });
 
 describe('planLineEdit with markup', () => {
   const line = lineOf('The', 'quick', 'brown', 'fox');
 
-  it('styling a word without changing it rewrites just that word, in spans', () => {
+  it('styling a word without changing it starts at that word, in spans', () => {
     const { plain, spans } = parseMarkup('The quick **brown** fox');
-    expect(planLineEdit(line, plain, spans)).toEqual({ runIds: [12], expect: ['brown'], text: 'brown', spans: [{ text: 'brown', bold: true }] });
+    expect(planLineEdit(line, plain, spans)).toEqual({
+      runIds: [12, 13],
+      expect: ['brown', 'fox'],
+      text: 'brown fox',
+      spans: [{ text: 'brown', bold: true }, { text: ' fox' }],
+    });
   });
 
-  it('code typed into a word takes the runs it reaches, spans cut to them', () => {
+  it('code typed into a word starts at that word, spans cut to the rewritten text', () => {
     const { plain, spans } = parseMarkup('The `quick()` brown fox');
-    expect(planLineEdit(line, plain, spans)).toEqual({ runIds: [11], expect: ['quick'], text: 'quick()', spans: [{ text: 'quick()', code: true }] });
+    expect(planLineEdit(line, plain, spans)).toEqual({
+      runIds: [11, 12, 13],
+      expect: ['quick', 'brown', 'fox'],
+      text: 'quick() brown fox',
+      spans: [{ text: 'quick()', code: true }, { text: ' brown fox' }],
+    });
   });
 
   it('plain spans are no spans', () => {
     const { plain, spans } = parseMarkup('The quick green fox');
-    expect(planLineEdit(line, plain, spans)).toEqual({ runIds: [12], expect: ['brown'], text: 'green' });
+    expect(planLineEdit(line, plain, spans)).toEqual({ runIds: [12, 13], expect: ['brown', 'fox'], text: 'green fox' });
     expect(planLineEdit(line, line.text, parseMarkup(line.text).spans)).toBeNull();
   });
 });

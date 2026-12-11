@@ -18,6 +18,7 @@
   import SetupAssistant from '$lib/ui/SetupAssistant.svelte';
   import PrintDialog from '$lib/ui/PrintDialog.svelte';
   import WatermarkDialog from '$lib/ui/WatermarkDialog.svelte';
+  import PageTextDialog from '$lib/ui/PageTextDialog.svelte';
   import RecentPreview from '$lib/ui/RecentPreview.svelte';
   import ContextMenu from '$lib/ui/ContextMenu.svelte';
   import { showContextMenu, type CtxItem } from '$lib/ui/menustate.svelte';
@@ -50,6 +51,8 @@
   import type { SaveMark } from '$lib/edit/history';
   import type { AnnotInfo, AnnotSpec, EditOp, LinkInfo, PageSize, PdfRect, RGB } from '$lib/pdf/protocol';
   import type { WatermarkSpec } from '$lib/pdf/watermark';
+  import type { PageStampStyle } from '$lib/pdf/pagestamp';
+  import type { Slot } from '$lib/edit/pagetext';
   import type { TextLine } from '$lib/edit/textlines';
   import { lineRects, quadsFromRects } from '$lib/pdf/text';
   import {
@@ -107,6 +110,7 @@
   let setupOpen = $state(localStorage.getItem('pdfreader.setupDone') !== '1');
   let printOpen = $state(false);
   let watermarkOpen = $state(false);
+  let pageTextOpen = $state(false);
   let paletteOpen = $state(false);
   let recent = $state(loadRecent());
   function setRecent(list: string[]) {
@@ -845,6 +849,19 @@
     return ok;
   }
 
+  async function addPageText(style: Omit<PageStampStyle, 'id'>, list: number[], texts: Partial<Record<Slot, string>>[]): Promise<boolean> {
+    const d = doc;
+    if (!(await d.allowContentEdit())) return false;
+    const ok = await d.edit(list.length === 1 ? 'Add page text' : `Add page text to ${list.length} pages`, {
+      type: 'addPageStamps',
+      pages: list,
+      style: { ...style, id: crypto.randomUUID() },
+      texts,
+    });
+    if (ok) flash(list.length === 1 ? 'Added to the page' : `Added to ${list.length} pages`);
+    return ok;
+  }
+
   // ---- copy and paste of annotations (M9) -------------------------------------------------------
 
   /** Whether there are copied annotations to paste (for the menu). */
@@ -1313,6 +1330,7 @@
     setup: () => (setupOpen = true),
     print: () => hasDoc && (printOpen = true),
     add_watermark: () => hasDoc && (watermarkOpen = true),
+    page_text: () => hasDoc && (pageTextOpen = true),
     nav_back: () => navigate(-1),
     nav_forward: () => navigate(1),
     fill_form: async () => {
@@ -1533,7 +1551,7 @@
             { sep: true },
             { id: 'extract_page', label: 'Extract This Page…', disabled: !hasDoc },
             { id: 'split', label: 'Split Document…', disabled: !hasDoc || pages.length < 2 },
-            soon('Page Numbers and Headers…', 'M7'),
+
           ],
         },
         {
@@ -1556,6 +1574,7 @@
         },
         { sep: true },
         { id: 'add_watermark', label: 'Add Watermark…', disabled: !hasDoc },
+        { id: 'page_text', label: 'Page Numbers, Headers and Bates…', disabled: !hasDoc },
         { sep: true },
         { id: 'bookmark_page', label: 'Bookmark This Page', kbd: 'Ctrl+D', disabled: !hasDoc, checked: !!active?.marks.includes(page) },
         soon('Edit Bookmarks', 'M6'),
@@ -1747,7 +1766,7 @@
   );
 
   function onKey(e: KeyboardEvent) {
-    if (dialog || paletteOpen || prefsOpen || printOpen || setupOpen || watermarkOpen) return;
+    if (dialog || paletteOpen || prefsOpen || printOpen || setupOpen || watermarkOpen || pageTextOpen) return;
     const typing = isTextField(e.target);
     if (e.key === 'F4') return (e.preventDefault(), command('toggle_panel'));
     if (e.key === 'F3') return (e.preventDefault(), command(e.shiftKey ? 'find_prev' : 'find_next'));
@@ -2081,6 +2100,14 @@
   />
 
   <About bind:open={aboutOpen} />
+  <PageTextDialog
+    bind:open={pageTextOpen}
+    {pages}
+    current={page}
+    currentLabel={pageLabel(pages, page)}
+    fileName={fileName.replace(/\.pdf$/i, '')}
+    onapply={addPageText}
+  />
   <WatermarkDialog
     bind:open={watermarkOpen}
     count={pages.length}

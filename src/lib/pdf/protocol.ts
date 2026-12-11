@@ -3,6 +3,8 @@
 
 import type { PageRef } from './pagerefs';
 import type { WatermarkSpec } from './watermark';
+import type { PageStampStyle } from './pagestamp';
+import type { Slot } from '../edit/pagetext';
 import type { PageGeometry } from './coords';
 
 export interface PageSize {
@@ -326,7 +328,10 @@ export type EditOp =
   | { type: 'setLink'; page: number; remove?: string; add?: LinkSpec }
   /** Draw a watermark on pages as page content (watermark.ts); its inverse removes it by id. */
   | { type: 'addWatermark'; pages: number[]; spec: WatermarkSpec }
-  | { type: 'removeWatermark'; pages: number[]; spec: WatermarkSpec };
+  | { type: 'removeWatermark'; pages: number[]; spec: WatermarkSpec }
+  /** Page numbers, headers, footers, Bates numbers (pagestamp.ts): texts[i] goes on pages[i]. */
+  | { type: 'addPageStamps'; pages: number[]; style: PageStampStyle; texts: Partial<Record<Slot, string>>[] }
+  | { type: 'removePageStamps'; pages: number[]; style: PageStampStyle; texts: Partial<Record<Slot, string>>[] };
 
 export type RGBA = [number, number, number, number]; // 0-255
 

@@ -37,6 +37,7 @@ import { docMdp, saveIncremental } from './save';
 import { addPopup, linkReply, popupRect, replyIndices } from './annotlinks';
 import { annotId, applySetLink } from './linkannots';
 import { addWatermark, removeWatermark } from './watermark';
+import { addPageStamps } from './pagestamp';
 import { clearRefs, collectRefs, restoreRefs, type PageRef } from './pagerefs';
 import { missingChars, parseTtf, type Ttf } from './ttf';
 import { createGlyphSource, setUnicodeAppearance, type GlyphSource } from './unicodetext';
@@ -1791,6 +1792,25 @@ function apply(op: EditOp): Applied {
       // Text watermarks are text: search must read these pages again.
       for (const p of op.pages) textCache.delete(p);
       const inverse: EditOp = { type: adding ? 'removeWatermark' : 'addWatermark', pages: op.pages, spec: op.spec };
+      return { inverse, pages: op.pages, content: true };
+    }
+    case 'addPageStamps':
+    case 'removePageStamps': {
+      checkPages(op.pages);
+      if (op.texts.length !== op.pages.length) throw new Error("The page texts don't match the pages");
+      const adding = op.type === 'addPageStamps';
+      const done: number[] = [];
+      try {
+        op.pages.forEach((p, i) => {
+          withPage(p, (page) => (adding ? addPageStamps(m, doc, page, op.style, op.texts[i]) : removeWatermark(m, page, op.style.id)));
+          done.push(p);
+        });
+      } catch (e) {
+        if (adding) for (const p of done) withPage(p, (page) => removeWatermark(m, page, op.style.id));
+        throw e;
+      }
+      for (const p of op.pages) textCache.delete(p);
+      const inverse: EditOp = { ...op, type: adding ? 'removePageStamps' : 'addPageStamps' };
       return { inverse, pages: op.pages, content: true };
     }
     case 'setLineText':

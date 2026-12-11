@@ -29,7 +29,7 @@ export interface WatermarkSpec {
 const MARK = 'Artifact';
 const ID_KEY = 'CaretViewId';
 
-function pageBox(m: WrappedPdfiumModule, page: number): PdfRect {
+export function pageBox(m: WrappedPdfiumModule, page: number): PdfRect {
   const mem = createMem(m);
   return mem.scratch(16, (p) => {
     const ok = m.FPDFPage_GetCropBox(page, p, p + 4, p + 8, p + 12) || m.FPDFPage_GetMediaBox(page, p, p + 4, p + 8, p + 12);
@@ -38,7 +38,7 @@ function pageBox(m: WrappedPdfiumModule, page: number): PdfRect {
   });
 }
 
-function bounds(m: WrappedPdfiumModule, obj: number): PdfRect {
+export function bounds(m: WrappedPdfiumModule, obj: number): PdfRect {
   const mem = createMem(m);
   return mem.scratch(16, (p) => {
     m.FPDFPageObj_GetBounds(obj, p, p + 4, p + 8, p + 12);
@@ -57,11 +57,12 @@ export function bandLength(w: number, h: number, rad: number): number {
   return Math.min(c > 1e-6 ? w / c : Infinity, s > 1e-6 ? h / s : Infinity);
 }
 
-function mark(m: WrappedPdfiumModule, doc: number, obj: number, id: string) {
+/** Mark an object as a pagination artifact of `subtype`, carrying our id. */
+export function mark(m: WrappedPdfiumModule, doc: number, obj: number, id: string, subtype = 'Watermark') {
   const mk = m.FPDFPageObj_AddMark(obj, MARK);
   if (!mk) return;
   m.FPDFPageObjMark_SetStringParam(doc, obj, mk, 'Type', 'Pagination');
-  m.FPDFPageObjMark_SetStringParam(doc, obj, mk, 'Subtype', 'Watermark');
+  m.FPDFPageObjMark_SetStringParam(doc, obj, mk, 'Subtype', subtype);
   m.FPDFPageObjMark_SetStringParam(doc, obj, mk, ID_KEY, id);
 }
 

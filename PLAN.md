@@ -424,6 +424,8 @@ Each milestone ends with a usable app.
 - Checked in the browser build: replace on the Word fixture, its spacing, undo.
 - Done: watermarks (Document → Add Watermark…). Text in a standard font, or a picture, with colour, opacity, size (share of the band across the page), angle and "behind the content", on all, the current or chosen pages, with a live preview. Drawn as page content marked `/Artifact` with Subtype `/Watermark` as Acrobat does, plus our id, so undo removes exactly those objects (`src/lib/pdf/watermark.ts`). Rotated pages get it upright as seen. A picture's opacity goes into its own alpha. There is no "remove watermarks" for watermarks made by other apps yet.
 - Checked in the browser build: text watermark, preview against result, undo.
+- Done: page numbers, headers and footers, and Bates numbers (Document → Page Numbers, Headers and Bates…), which also covers §2.7's "Page numbers and headers". Six positions along the top and bottom edges, each a template with {page}, {pages}, {label}, {date}, {file} and {bates} (prefix, start, digits, suffix; it counts on across the chosen pages). Drawn as page content in a standard font, marked as Header or Footer artifacts with our id, along the shown edges of rotated pages; one undo step.
+- Checked in the browser build: Bates number on the Word fixture.
 
 ---
 

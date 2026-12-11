@@ -136,6 +136,9 @@ export class DocState {
         if (content) this.refreshText(p);
         this.refreshAnnots(p);
       }
+      // The page text changed under an open search (OCR, Edit Text, a watermark, or their
+      // undo): its hits are stale, so search again for the same words.
+      if (content && pages.length && this.search.query.trim()) this.researchSoon();
     });
   }
 
@@ -385,6 +388,15 @@ export class DocState {
       () => reqId === this.searchReq && (this.search.running = false),
       () => reqId === this.searchReq && (this.search.running = false),
     );
+  }
+
+  private researchTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Search again shortly, once for a burst of changes; the panel then picks the hit nearest the page. */
+  private researchSoon() {
+    clearTimeout(this.researchTimer);
+    this.researchTimer = setTimeout(() => {
+      if (this.search.query.trim()) this.runSearch(this.search.query);
+    }, 150);
   }
 
   cancelSearch() {

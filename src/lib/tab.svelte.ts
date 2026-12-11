@@ -7,6 +7,7 @@ import { isEmpty, unreferenced } from './edit/resources';
 import { recoveryKey } from './files';
 import { NavHistory } from './navhistory';
 import { PdfEngine } from './pdf/engine';
+import { supplyFonts } from './edit/fontsupply';
 import type { EditOp } from './pdf/protocol';
 
 let nextId = 1;
@@ -50,14 +51,20 @@ export class Tab {
     // needs plain data it can clone, so snapshot them here, once, for every caller.
     // Callers that need to know whether the edit applied (the inline text editor) get a
     // boolean; the error itself is reported here, once.
-    this.doc.edit = (label, op, mergeKey) =>
-      this.history.do(label, $state.snapshot(op) as EditOp | EditOp[], mergeKey).then(
+    this.doc.edit = async (label, op, mergeKey) => {
+      const ops = $state.snapshot(op) as EditOp | EditOp[];
+      const list = Array.isArray(ops) ? ops : [ops];
+      // Edit Text: the line's font, installed, goes to the worker first (fontsupply.ts). Only
+      // line edits wait, so other edits (key-repeat nudges) keep their order without a pause.
+      if (list.some((o) => o.type === 'setLineText')) await supplyFonts(this.engine, this.doc, list);
+      return this.history.do(label, ops, mergeKey).then(
         () => true,
         (e) => {
           onError(e);
           return false;
         },
       );
+    };
     this.unsubscribe = this.history.subscribe((s) => {
       this.hist = s;
       this.changeCount++;

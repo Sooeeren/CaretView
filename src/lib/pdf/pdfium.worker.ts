@@ -39,6 +39,7 @@ import { annotId, applySetLink } from './linkannots';
 import { addWatermark, removeWatermark } from './watermark';
 import { addPageStamps } from './pagestamp';
 import { resizeDocument } from './resize';
+import { faceKey } from '../edit/sysfonts';
 import { addAttachment, getMeta, listAttachments, readAttachment, removeAttachment, scriptCount, setMeta } from './docdata';
 import { clearRefs, collectRefs, restoreRefs, type PageRef } from './pagerefs';
 import { missingChars, parseTtf, type Ttf } from './ttf';
@@ -178,11 +179,46 @@ function withPage<T>(index: number, fn: (page: number) => T): T {
 
 // ---- document --------------------------------------------------------------------------
 
+// Installed fonts for Edit Text (sysfonts.ts). The bytes outlive documents (the main thread
+// sends each face once); each document loads a face the first time an edit needs it, once,
+// so it is embedded once however many lines use it. The bytes stay in WASM memory until the
+// document closes, in case PDFium reads them lazily.
+const fontBytes = new Map<string, Uint8Array>();
+const fontHandles = new Map<string, { font: number; ptr: number }>();
+
+function installedFont(name: string, bold: boolean, italic: boolean): number | null {
+  const key = faceKey(name, bold, italic);
+  const loaded = fontHandles.get(key);
+  if (loaded) return loaded.font;
+  const bytes = fontBytes.get(key);
+  if (!bytes || !doc) return null;
+  const ptr = malloc(bytes.length);
+  heap().set(bytes, ptr);
+  // CID (Identity-H): every character the font has, not only Windows-1252.
+  const font = M().FPDFText_LoadFont(doc, ptr, bytes.length, 2, true);
+  if (!font) {
+    free(ptr);
+    return null;
+  }
+  fontHandles.set(key, { font, ptr });
+  return font;
+}
+
+/** Before the document closes or is swapped: its loaded faces go with it. */
+function dropFonts(): number[] {
+  for (const { font } of fontHandles.values()) M().FPDFFont_Close(font);
+  const ptrs = [...fontHandles.values()].map((f) => f.ptr);
+  fontHandles.clear();
+  return ptrs;
+}
+
 function closeDoc() {
   if (!lib) return;
   closeExtras();
   closeForm();
+  const fontPtrs = dropFonts();
   if (doc) lib.FPDF_CloseDocument(doc);
+  fontPtrs.forEach(free);
   if (docPtr) free(docPtr);
   doc = 0;
   docPtr = 0;
@@ -202,7 +238,9 @@ function load(bytes: Uint8Array, password: string): PageSize[] {
   const m = M();
   closeExtras();
   closeForm();
+  const fontPtrs = dropFonts();
   if (doc) m.FPDF_CloseDocument(doc);
+  fontPtrs.forEach(free);
   if (docPtr) free(docPtr);
   // Reset before allocating: if malloc throws, nothing may keep pointing at freed memory.
   doc = 0;
@@ -1589,7 +1627,9 @@ function restoreSnapshot(id: number) {
   // Kept text objects belong to the old document and can't move to the new one, so undoing
   // a text edit made before this point reports that it can't be undone any more.
   emptyObjectTrash(m, objectTrash);
+  const fontPtrs = dropFonts();
   m.FPDF_CloseDocument(doc);
+  fontPtrs.forEach(free);
   free(docPtr);
   doc = next;
   docPtr = ptr;
@@ -1859,7 +1899,7 @@ function apply(op: EditOp): Applied {
     }
     case 'setLineText':
     case 'restoreLine': {
-      const { inverse } = withPage(op.page, (page) => applyLineOp(m, doc, page, op, objectTrash));
+      const { inverse } = withPage(op.page, (page) => applyLineOp(m, doc, page, op, objectTrash, undefined, installedFont));
       // The page's own text changed, not just its annotations: search must read it again.
       textCache.delete(op.page);
       return { inverse, pages: [op.page], content: true };
@@ -2009,6 +2049,9 @@ function handle(msg: ToWorker) {
       break;
     case 'close':
       closeDoc();
+      break;
+    case 'addFont':
+      fontBytes.set(msg.key, msg.data);
       break;
     case 'release':
       // Edits run as their message arrives, so every step this frees has already run.

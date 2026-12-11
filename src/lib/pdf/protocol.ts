@@ -407,6 +407,8 @@ export type ToWorker =
   | { type: 'open'; reqId: number; data: ArrayBuffer }
   | { type: 'unlock'; reqId: number; password: string }
   | { type: 'close' }
+  /** An installed font face for Edit Text, under sysfonts.ts faceKey; no reply. */
+  | { type: 'addFont'; key: string; data: Uint8Array }
   /** Free what undo no longer needs (see edit/resources.ts). No reply. */
   | { type: 'release'; pages: number[]; snapshots: number[]; objects: number[]; images: string[] }
   | {

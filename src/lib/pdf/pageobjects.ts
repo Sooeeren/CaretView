@@ -419,6 +419,12 @@ const boundsWidth = (m: WrappedPdfiumModule, mem: WasmMem, obj: number): number 
  * the page no longer matches `op.expect` or the font can't show the text. `known` is the set of
  * characters printed in the first run's font on this page (read from the page if omitted).
  */
+/**
+ * The installed face of a PDF font in a style, loaded into the document (embedded whole, CID),
+ * or null. The worker loads each face once per document; see src/lib/edit/sysfonts.ts.
+ */
+export type FontLookup = (pdfFontName: string, bold: boolean, italic: boolean) => number | null;
+
 export function applySetLineText(
   m: WrappedPdfiumModule,
   doc: number,
@@ -426,6 +432,7 @@ export function applySetLineText(
   op: SetLineText,
   trash: ObjectTrash,
   known?: ReadonlySet<string>,
+  fonts?: FontLookup,
 ): { inverse: EditOp } {
   const mem = createMem(m);
 
@@ -486,11 +493,25 @@ export function applySetLineText(
       if (bad.length) throw unsupported(bad);
       return { plan: { kind: 'standard', font: std } as FontPlan, face: font, mode: RENDER_FILL, stroke: color, strokeWidth: 0, slant: false, copy: false };
     }
-    // Turning off a real bold or italic face needs another font: the closest standard one.
-    const face: FontInfo = { ...font, bold: font.bold && wantBold !== false, italic: font.italic && wantItalic !== false };
+    // Turning off a real bold or italic face needs another font: the installed face if there
+    // is one, else the closest standard one.
+    let face: FontInfo = { ...font, bold: font.bold && wantBold !== false, italic: font.italic && wantItalic !== false };
     let plan = planFont(face, pieceText, knownChars);
+    const styleOff = face.bold !== font.bold || face.italic !== font.italic;
+    // Turning bold or italic on is faked (outline stroke, slant) unless a real face is installed.
+    // A line already faking bold keeps faking it, so its unchanged text looks as before.
+    const boldOn = wantBold === true && !font.bold && !strokeBold && !bold.shift;
+    const italicOn = wantItalic === true && !font.italic;
+    if (fonts && pieceText !== '' && (plan.kind !== 'keep' || styleOff || boldOn || italicOn)) {
+      const want = { bold: face.bold || boldOn, italic: face.italic || italicOn };
+      const sys = fonts(font.name, want.bold, want.italic);
+      if (sys) {
+        plan = { kind: 'system', font: sys };
+        face = { ...face, ...want };
+      }
+    }
     if (plan.kind === 'unsupported') throw unsupported(plan.chars);
-    if ((face.bold !== font.bold || face.italic !== font.italic) && pieceText !== '') {
+    if (plan.kind !== 'system' && styleOff && pieceText !== '') {
       const bad = outsideWinAnsi(pieceText);
       if (bad.length) throw unsupported(bad);
       plan = { kind: 'standard', font: standardFontFor(face) };
@@ -598,6 +619,7 @@ export function applySetLineText(
   const drawPiece = (s: string, look: Look, x: number, y: number): number => {
     const mx = [matrix[0], matrix[1], matrix[2], matrix[3], x, y];
     let fallback: StandardFont | null = look.plan.kind === 'standard' ? look.plan.font : null;
+    let installed = look.plan.kind === 'system' ? look.plan.font : 0;
     let obj: number | null = null;
     if (look.plan.kind === 'keep') {
       // Same font, same matrix; only the font size carries a size change.
@@ -608,22 +630,26 @@ export function applySetLineText(
         m.FPDFPage_RemoveObject(page, obj);
         m.FPDFPageObj_Destroy(obj);
         obj = null;
-        if (outsideWinAnsi(s).length) {
+        // The installed font has the glyphs the subset lacks; without one, a standard font.
+        installed = fonts?.(font.name, look.face.bold, look.face.italic) ?? 0;
+        if (!installed && outsideWinAnsi(s).length) {
           // Name what the font lost, not every non-Latin character: a font can print a character
           // PDFium can't encode back (seen with 日 in a Chrome CID subset) while the rest work.
           const lost = lostChars(s, back);
           fail(unsupported(lost.length ? lost : outsideWinAnsi(s)));
         }
-        fallback = standardFontFor(look.face);
+        if (!installed) fallback = standardFontFor(look.face);
       } else if (obj === null) {
         fail(new Error(FAILED));
       }
     }
     if (obj === null) {
-      // A standard font instead: keep rotation and any horizontal stretch, but move the size
-      // into the font size so the matrix has a unit-length y axis.
-      const std = m.FPDFText_LoadStandardFont(doc, fallback!);
-      obj = std ? place(std, target, [mx[0] / scale, mx[1] / scale, mx[2] / scale, mx[3] / scale, x, y], s, look) : null;
+      // The installed font, or a standard one: keep rotation and any horizontal stretch, but
+      // move the size into the font size so the matrix has a unit-length y axis. An installed
+      // font's handle belongs to the worker's cache and stays open.
+      const std = installed ? 0 : m.FPDFText_LoadStandardFont(doc, fallback!);
+      const use = installed || std;
+      obj = use ? place(use, target, [mx[0] / scale, mx[1] / scale, mx[2] / scale, mx[3] / scale, x, y], s, look) : null;
       if (std) m.FPDFFont_Close(std);
       if (obj === null) return fail(new Error(FAILED));
       // The standard-font path had no read-back check: PDFium writes a wrong code (0xFF) for
@@ -846,8 +872,9 @@ export function applyLineOp(
   op: LineOp,
   trash: ObjectTrash,
   known?: ReadonlySet<string>,
+  fonts?: FontLookup,
 ): { inverse: EditOp } {
-  return op.type === 'setLineText' ? applySetLineText(m, doc, page, op, trash, known) : applyRestoreLine(m, page, op, trash);
+  return op.type === 'setLineText' ? applySetLineText(m, doc, page, op, trash, known, fonts) : applyRestoreLine(m, page, op, trash);
 }
 
 // ---- images and drawings ---------------------------------------------------------------

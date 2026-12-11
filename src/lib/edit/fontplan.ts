@@ -30,6 +30,8 @@ export type StandardFont =
 export type FontPlan =
   | { kind: 'keep' }
   | { kind: 'standard'; font: StandardFont }
+  /** The same font installed on the computer, embedded whole (a PDFium FPDF_FONT handle). */
+  | { kind: 'system'; font: number }
   | { kind: 'unsupported'; chars: string[] };
 
 // Printable Windows-1252: the encoding standard fonts use. 0x80-0x9F are listed explicitly

@@ -188,6 +188,11 @@ export class PdfEngine {
   }
 
   /** Let the worker free what undo no longer needs. Queued after any edit already sent. */
+  /** Hand the worker an installed font face for Edit Text (sent before the edit that needs it). */
+  addFont(key: string, data: Uint8Array): void {
+    this.worker.postMessage({ type: 'addFont', key, data } satisfies ToWorker, [data.buffer]);
+  }
+
   release(r: { pages: number[]; snapshots: number[]; objects: number[]; images: string[] }): void {
     this.worker.postMessage({ type: 'release', ...r } satisfies ToWorker);
   }

@@ -4,6 +4,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
+mod fonts;
+
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -340,7 +342,9 @@ pub fn run() {
             user_name,
             take_open_requests,
             open_default_apps,
-            add_recent_doc
+            add_recent_doc,
+            fonts::system_fonts,
+            fonts::read_font
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

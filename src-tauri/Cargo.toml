@@ -24,6 +24,8 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-single-instance = "2.5.5"
+# Reads installed fonts' names for Edit Text (src/fonts.rs).
+ttf-parser = "0.25"
 
 [target.'cfg(windows)'.dependencies]
 # Already part of the build through Tauri; used for the taskbar's recent files.

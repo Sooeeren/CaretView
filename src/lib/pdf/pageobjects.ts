@@ -635,7 +635,8 @@ export function applySetLineText(
         const lost = lostChars(s, back);
         return fail(unsupported(lost.length ? lost : outsideWinAnsi(s).length ? outsideWinAnsi(s) : ['?']));
       }
-    } else if (!spans) {
+    } else if (!spans && !gapWords) {
+      // Matches the whole line's old width: only for a line drawn as one object.
       keepSpacing(obj);
     }
     placed.push(obj);
@@ -663,7 +664,43 @@ export function applySetLineText(
     else m.FPDFPageObj_Destroy(c);
   };
 
-  if (!spans) {
+  // The line keeps its own subset font. Such a subset often can't draw a space it is given:
+  // Word's, for one, has the space's width but no glyph mapped for it, so a typed space draws
+  // as a box (seen on fixtures/real/word.pdf). The font's known characters can't tell, since
+  // the line reads back with spaces either way. So in a subset, words are drawn one object
+  // each with a gap of the font's space between, which is also how most producers write them.
+  // Only when the kept font draws every word: if it can't, the line falls back to a standard
+  // font as one object (which has a space), rather than mixing two fonts word by word.
+  /** Width of `s` drawn in the kept font, and whether it reads back as `s`; the probe is removed. */
+  const tryKept = (s: string): { ok: boolean; width: number } => {
+    const probe = place(fontPtr, raw * k, matrix, s, pieces[0].look);
+    if (probe === null) return { ok: false, width: 0 };
+    const ok = readText(m, page, probe) === s;
+    const width = boundsWidth(m, mem, probe);
+    m.FPDFPage_RemoveObject(page, probe);
+    m.FPDFPageObj_Destroy(probe);
+    return { ok, width };
+  };
+  /**
+   * The word gap the line was really drawn with: its old width less the same text without its
+   * spaces, per space. That includes any word spacing (Tw) and justification, which the font's
+   * own space width doesn't, and some subsets report a space far wider than they draw.
+   */
+  let wordGap = 0;
+  const keepsWords = () => {
+    if (!tryKept(text.replace(/\s+/g, '')).ok) return false;
+    const oldSpaces = (oldText.match(/\s/g) ?? []).length;
+    if (op.expect.length === 1 && oldSpaces && axisAligned) {
+      const tight = tryKept(oldText.replace(/\s/g, ''));
+      const gap = (oldWidth * k - tight.width) / oldSpaces;
+      if (tight.ok && gap > 0.05 * target && gap < target) wordGap = gap;
+    }
+    return true;
+  };
+  const gapWords = !spans && font.subset && pieces[0].look.plan.kind === 'keep' && /\S\s+\S/.test(text) && keepsWords();
+  const drawn = gapWords ? text.split(/(?<=\s)(?=\S)/).map((w) => ({ text: w, look: pieces[0].look })) : pieces;
+
+  if (!spans && !gapWords) {
     const obj = drawPiece(text, pieces[0].look, matrix[4], matrix[5]);
     finishPiece(obj, text, pieces[0].look);
     m.FPDFPage_GenerateContent(page);
@@ -677,9 +714,12 @@ export function applySetLineText(
   const ux = matrix[0] / (Math.hypot(matrix[0], matrix[1]) || 1);
   const uy = matrix[1] / (Math.hypot(matrix[0], matrix[1]) || 1);
   const space = mem.scratch(4, (p) => (m.FPDFFont_GetGlyphWidth(fontPtr, 32, raw * k, p) ? mem.f32(p, 1)[0] : 0)) * Math.hypot(matrix[0], matrix[1]);
-  const spaceWidth = space > 0 ? space : 0.278 * target;
+  // Text reading (textlines.ts isSpace) counts a gap as a space from half the font's claimed
+  // space on, so the measured gap never goes below a little over that, or the words would read
+  // back run together.
+  const spaceWidth = wordGap ? Math.max(wordGap, space > 0 ? 0.55 * space : 0) : space > 0 ? space : 0.278 * target;
   let pen = 0;
-  for (const piece of pieces) {
+  for (const piece of drawn) {
     const lead = piece.text.length - piece.text.trimStart().length;
     const body = piece.text.trim();
     pen += lead * spaceWidth;

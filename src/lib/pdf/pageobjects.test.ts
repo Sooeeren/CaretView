@@ -683,11 +683,15 @@ describe('applySetLineText', () => {
     withSubset((doc, trash) => {
       const [before] = runs(doc);
       const undo = edit(doc, trash, { type: 'setLineText', page: 0, runIds: [0], expect: ['Hello world'], text: 'Hello wor' });
-      const [run] = runs(doc);
-      expect(run.text).toBe('Hello wor');
-      expect(run.font.name).toBe(before.font.name);
-      expect(run.fontSize).toBeCloseTo(before.fontSize, 3);
-      expect(run.baseline.x).toBeCloseTo(before.baseline.x, 3);
+      // A subset may have no space glyph to draw, so the words go one object each, with a gap.
+      const after = runs(doc);
+      expect(after.map((r) => r.text)).toEqual(['Hello', 'wor']);
+      expect(groupRuns(after).map((l) => l.text)).toEqual(['Hello wor']);
+      for (const run of after) {
+        expect(run.font.name).toBe(before.font.name);
+        expect(run.fontSize).toBeCloseTo(before.fontSize, 3);
+      }
+      expect(after[0].baseline.x).toBeCloseTo(before.baseline.x, 3);
       const [kept] = trash.values();
       expect(kept).toHaveLength(1);
       edit(doc, trash, undo);

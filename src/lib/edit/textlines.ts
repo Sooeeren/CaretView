@@ -100,7 +100,9 @@ export function groupRuns(runs: TextRun[]): TextLine[] {
 
   for (const { run, ux, uy } of keyed) {
     const d = -run.baseline.x * uy + run.baseline.y * ux;
-    const [near, far] = project(run.bounds, ux, uy);
+    // Advance boxes where known, as for spaces (finish): side bearings would make a plain word
+    // gap look wider than it is, splitting lines drawn one object per word.
+    const [near, far] = project(run.advance ?? run.bounds, ux, uy);
     let bucket = byFont.get(run.font.name);
     if (!bucket) byFont.set(run.font.name, (bucket = []));
 

@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
-import { loadPdfium, openDoc, saveDoc } from './testkit';
+import { loadPdfium, openDoc, saveDoc, textOf } from './testkit';
 import { applyLineOp, emptyObjectTrash, listTextRuns, type LineOp, type ObjectTrash } from './pageobjects';
 import { groupRuns } from '../edit/textlines';
 import type { EditOp } from './protocol';
@@ -117,6 +117,35 @@ describe('real PDF: chrome, Japanese line', () => {
     const op: EditOp = { type: 'setLineText', page: 0, runIds: target.runIds, expect: [...target.runTexts], text: '漢字を編集します' };
     expect(() => apply(m, re.doc, op, trash)).toThrow(/can't be used in this font: .*漢/);
     expect(lines(m, re.doc).map((l) => l.text)).toEqual(before);
+    re.close();
+    emptyObjectTrash(m, trash);
+  });
+});
+
+// Word writes word spaces as positioning, so its subset fonts have no space glyph. A line
+// rewritten in such a font must not draw spaces (they show as boxes): words go one object
+// each, with a gap, and the line still reads back with its spaces.
+describe('real PDF: word, subset font without a space', () => {
+  const name = 'word';
+  it.skipIf(!existsSync(fixture(name)))('draws no space characters in the kept font', async () => {
+    const m = await loadPdfium();
+    const trash: ObjectTrash = new Map();
+    const re = openDoc(m, new Uint8Array(readFileSync(fixture(name))));
+    const target = lines(m, re.doc).find((l) => l.text.includes('second paragraph'))!;
+    expect(target).toBeDefined();
+    const text = target.text.replace('paragraph', 'section');
+    apply(m, re.doc, { type: 'setLineText', page: 0, runIds: target.runIds, expect: [...target.runTexts], text }, trash);
+    expect(lines(m, re.doc).map((l) => l.text)).toContain(text);
+    const page = m.FPDF_LoadPage(re.doc, 0);
+    const texts: string[] = [];
+    for (let i = 0; i < m.FPDFPage_CountObjects(page); i++) {
+      const o = m.FPDFPage_GetObject(page, i);
+      if (m.FPDFPageObj_GetType(o) === 1) texts.push(textOf(m, page, o));
+    }
+    m.FPDF_ClosePage(page);
+    const words = texts.filter((t) => text.includes(t.trim()) && !target.runTexts.includes(t));
+    expect(words.length).toBeGreaterThan(1);
+    for (const t of words) expect(t.trim()).not.toMatch(/\s/);
     re.close();
     emptyObjectTrash(m, trash);
   });

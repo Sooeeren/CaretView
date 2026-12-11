@@ -420,6 +420,8 @@ Each milestone ends with a usable app.
 - Checked in the browser build: add, edit to a page, undo, remove.
 - Done: copy and paste of annotations (Edit menu; Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Shift+D to duplicate). Copies are kept in the app as full descriptions with their pictures, so they paste into other pages and other tabs; the system clipboard gets a short text, so a picture copied later wins and one copied earlier doesn't. Pasting onto the page it came from moves each paste 12 pt down and right, kept on the page; text markup keeps its place. Page content objects (M8) can't be copied yet.
 - Checked in the browser build: copy, paste from the menu, duplicate, the Comments panel count. Still to check in the desktop app: Ctrl+V's paste event.
+- Done: find and replace in the page text (Search panel, the pen button opens the Replace row). It lists every line it would change first, with a tick box each, then makes the chosen changes as one undo step through Edit Text's line edits. Matching follows the search options; with Match case off a capitalised or all-caps match keeps its case. Matches that run across two lines can't be replaced and are counted. Asks Edit Text's experimental notice first.
+- Checked in the browser build: replace on the Word fixture, its spacing, undo.
 
 ---
 

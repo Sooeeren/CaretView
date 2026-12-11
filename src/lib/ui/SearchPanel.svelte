@@ -18,6 +18,7 @@
   import Icon from './Icon.svelte';
 
   import { pageLabel } from '$lib/pagelabels';
+  import { planPage, replaceOps, type LineChange } from '$lib/edit/replace';
 
   let {
     doc,
@@ -26,6 +27,7 @@
     page = 0,
     others = [],
     onrevealin,
+    confirmEdit = async () => true,
   }: {
     doc: DocState;
     onreveal: (index: number) => void;
@@ -35,6 +37,8 @@
     others?: OtherTab[];
     /** Show a match in another tab (switching to it). */
     onrevealin?: (tabId: number, index: number) => void;
+    /** Asked once before the page text is first rewritten (Edit Text's notice). */
+    confirmEdit?: () => Promise<boolean>;
   } = $props();
 
   const OTHER_SHOW = 50;
@@ -119,6 +123,55 @@
     }
   }
 
+  // ---- replace (M9) ------------------------------------------------------------------------
+  // Replace works on the page's own text, through Edit Text's line edits: it first lists every
+  // line it would change, so nothing is rewritten unseen, then applies the chosen ones as one
+  // undo step.
+  let replaceOpen = $state(false);
+  let replacement = $state('');
+  let preview = $state.raw<{ changes: LineChange[]; skipped: number; query: string } | null>(null);
+  let chosen = $state<boolean[]>([]);
+  let planning = $state(false);
+  let replaceError = $state('');
+
+  async function planReplace() {
+    const q = doc.search.query;
+    if (!q || doc.search.running || planning) return;
+    planning = true;
+    replaceError = '';
+    try {
+      const opts = { caseSensitive: doc.search.caseSensitive, wholeWord: doc.search.wholeWord };
+      const pages = [...new Set(doc.search.matches.map((m) => m.page))];
+      const changes: LineChange[] = [];
+      for (const p of pages) {
+        await doc.ensureTextLines(p);
+        changes.push(...planPage(p, doc.textLines.get(p)?.lines ?? [], q, replacement, opts));
+      }
+      const found = changes.reduce((n, c) => n + c.hits, 0);
+      preview = { changes, skipped: Math.max(0, doc.search.matches.length - found), query: q };
+      chosen = changes.map(() => true);
+    } catch (e) {
+      replaceError = e instanceof Error ? e.message : String(e);
+    } finally {
+      planning = false;
+    }
+  }
+
+  async function applyReplace() {
+    if (!preview) return;
+    const picked = preview.changes.filter((_, i) => chosen[i]);
+    const ops = replaceOps(picked);
+    if (!ops.length) return void (preview = null);
+    if (!(await confirmEdit()) || !(await doc.allowContentEdit())) return;
+    const n = picked.reduce((k, c) => k + c.hits, 0);
+    const ok = await doc.edit(`Replace ${n} × “${preview.query}”`, ops);
+    if (!ok) return;
+    preview = null;
+    run(query); // the page text changed: search it again
+  }
+
+  const pickedHits = $derived(preview ? preview.changes.reduce((n, c, i) => n + (chosen[i] ? c.hits : 0), 0) : 0);
+
   const total = $derived(doc.search.matches.length);
   const status = $derived.by(() => {
     if (!doc.search.query) return '';
@@ -160,7 +213,16 @@
       onclick={() => run(query, { wholeWord: !doc.search.wholeWord })}>ab</button
     >
   </div>
+  {#if replaceOpen}
+    <div class="box">
+      <input class="with" bind:value={replacement} placeholder="Replace with" spellcheck="false" onkeydown={(e) => e.key === 'Enter' && planReplace()} />
+      <button class="opt" title="List every change before making it" disabled={!total || doc.search.running || planning} onclick={planReplace}>Replace…</button>
+    </div>
+  {/if}
   <div class="bar">
+    <button class="toggle" class:on={replaceOpen} title="Find and replace in the page text" aria-pressed={replaceOpen} onclick={() => ((replaceOpen = !replaceOpen), (preview = null))}
+      ><Icon name="editText" size={14} /></button
+    >
     <span class="status" role="status" aria-live="polite">{status}</span>
     {#if others.length}
       <label class="all" title="Also search the other open tabs">
@@ -170,6 +232,26 @@
     <button title="Previous (Shift+F3)" disabled={!total} onclick={() => step(-1)}><Icon name="up" size={15} /></button>
     <button title="Next (F3)" disabled={!total} onclick={() => step(1)}><Icon name="down" size={15} /></button>
   </div>
+  {#if replaceError}<p class="more err">{replaceError}</p>{/if}
+  {#if preview}
+    <div class="preview">
+      <div class="phead">
+        <strong>{preview.changes.length ? `Replace in ${preview.changes.length} line${preview.changes.length === 1 ? '' : 's'}` : 'Nothing can be replaced'}</strong>
+        <button onclick={() => (preview = null)}>Cancel</button>
+        <button class="primary" disabled={!pickedHits} onclick={applyReplace}>Replace {pickedHits}</button>
+      </div>
+      {#if preview.skipped}<p class="more">{preview.skipped} match{preview.skipped === 1 ? '' : 'es'} can't be replaced: {preview.skipped === 1 ? 'it runs' : 'they run'} across lines or {preview.skipped === 1 ? 'is' : 'are'} not editable text.</p>{/if}
+      <div class="plist">
+        {#each preview.changes as c, i (i)}
+          <label class="change">
+            <input type="checkbox" bind:checked={chosen[i]} />
+            <span class="where">p. {pageLabel(doc.pages, c.page)}</span>
+            <span><s>{c.line.text}</s><br />{c.next}</span>
+          </label>
+        {/each}
+      </div>
+    </div>
+  {/if}
   <div class="results" bind:this={list}>
     {#each groups as g (g.page)}
       <div class="page">Page {pageLabel(doc.pages, g.page)}</div>
@@ -348,6 +430,67 @@
   .word {
     text-decoration: underline;
     text-underline-offset: 2px;
+  }
+  .with {
+    padding-left: 10px;
+  }
+  .toggle {
+    margin-right: 4px;
+  }
+  .bar .toggle.on {
+    background: var(--active);
+    color: var(--fg-strong);
+  }
+  .preview {
+    display: flex;
+    flex-direction: column;
+    max-height: 50%;
+    border-top: 1px solid var(--border);
+  }
+  .phead {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 8px 4px 12px;
+  }
+  .phead strong {
+    flex: 1;
+    color: var(--fg-strong);
+    font-size: 12px;
+  }
+  .phead button {
+    padding: 3px 9px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: none;
+    color: var(--fg);
+    font-size: 12px;
+  }
+  .phead .primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: white;
+  }
+  .phead button:disabled {
+    opacity: 0.5;
+  }
+  .plist {
+    overflow-y: auto;
+    padding: 0 4px 8px;
+  }
+  .change {
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+    padding: 4px 8px;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .change s {
+    color: var(--muted);
+  }
+  .err {
+    color: var(--danger);
   }
   .more {
     margin: 10px 8px;

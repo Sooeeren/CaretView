@@ -191,6 +191,24 @@
     });
   });
 
+  /** The same notice for Find and Replace, which rewrites page text through Edit Text. */
+  async function confirmPageTextEdit(): Promise<boolean> {
+    if (editTextOk) return true;
+    const r = await ask({
+      title: 'Replace edits the page text',
+      message:
+        "Replace rewrites the text already on the pages, using Edit Text, which is new and still somewhat buggy. Some lines can't be changed, and the result may not always look exactly like the original. The whole replace can be undone with Ctrl+Z, but keep a copy of important files before saving over them.",
+      buttons: [
+        { id: 'cancel', label: 'Not now' },
+        { id: 'ok', label: 'Replace', primary: true },
+      ],
+    });
+    if (r.id !== 'ok') return false;
+    editTextOk = true;
+    store('pdfreader.editTextNotice', 'accepted');
+    return true;
+  }
+
   function report(e: unknown) {
     if (e instanceof CancelledError) return;
     error = String((e as Error)?.message ?? e);
@@ -2004,6 +2022,7 @@
           />
         {:else if id === 'search'}
           <SearchPanel
+            confirmEdit={confirmPageTextEdit}
             {doc}
             {page}
             onreveal={revealMatch}

@@ -296,9 +296,21 @@ export type EditOp =
    * the page changed and nothing is done. Empty text removes the line. With `spans` (whose
    * texts join to `text`), each span is drawn as its own object, one after the other.
    * `planText` (a paragraph edit) picks the font from all of the paragraph's text instead of
-   * this line's, so every line of it falls back to the same font or none does.
+   * this line's, so every line of it falls back to the same font or none does; `planKnown` is
+   * the characters the font had printed on the page before the paragraph edit began (its other
+   * lines may already have been rewritten without some of them).
    */
-  | { type: 'setLineText'; page: number; runIds: number[]; expect: string[]; text: string; style?: LineStyle; spans?: TextSpan[]; planText?: string }
+  | {
+      type: 'setLineText';
+      page: number;
+      runIds: number[];
+      expect: string[];
+      text: string;
+      style?: LineStyle;
+      spans?: TextSpan[];
+      planText?: string;
+      planKnown?: string;
+    }
   /** Undo of setLineText (built by the worker, never by the UI). */
   | {
       type: 'restoreLine';
@@ -326,6 +338,7 @@ export type EditOp =
       runTexts: string[];
       style?: LineStyle;
       planText?: string;
+      planKnown?: string;
     }
   /**
    * Re-wrap a paragraph (paragraphs.ts): its lines (runIds and their texts, as in setLineText,

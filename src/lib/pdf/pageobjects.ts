@@ -459,7 +459,7 @@ export function applySetLineText(
   const fontPtr = m.FPDFTextObj_GetFont(first);
   const font = readFont(m, fontPtr);
   const style = op.style;
-  const knownChars = known ?? new Set(knownCharsOf(listTextRuns(m, page))[font.name] ?? '');
+  const knownChars = known ?? new Set(op.planKnown ?? knownCharsOf(listTextRuns(m, page))[font.name] ?? '');
 
   const original = getMatrix(m, mem, first);
   const fill = getColor(mem, (r, g, b, a) => m.FPDFPageObj_GetFillColor(first, r, g, b, a));
@@ -549,6 +549,7 @@ export function applySetLineText(
     ...(style ? { style } : {}),
     ...(spans ? { spans: op.spans } : {}),
     ...(op.planText ? { planText: op.planText } : {}),
+    ...(op.planKnown !== undefined ? { planKnown: op.planKnown } : {}),
   };
   // PDFium can read neither character spacing (Tc) nor word spacing (Tw) and has no setter, so
   // a re-created object loses them and shrinks. Measure the original now to put the width back.
@@ -864,6 +865,7 @@ export function applyRestoreLine(m: WrappedPdfiumModule, page: number, op: Resto
       ...(op.style ? { style: op.style } : {}),
       ...(op.spans ? { spans: op.spans } : {}),
       ...(op.planText ? { planText: op.planText } : {}),
+      ...(op.planKnown !== undefined ? { planKnown: op.planKnown } : {}),
     },
   };
 }
@@ -1035,11 +1037,28 @@ export function planReflow(m: WrappedPdfiumModule, doc: number, page: number, op
   };
   let lines: string[];
   try {
-    // Bounds cover ink, not advances: a word alone measures short by its side bearings, and a
-    // lone space measures nothing. Between two x's, the difference is the true advance.
-    const xx = measure('xx');
-    const advance = (w: string) => Math.max(0, measure(`x${w}x`) - xx);
-    const space = advance(' ') || 0.28 * size * Math.hypot(mx[2], mx[3]);
+    // Bounds cover ink, not advances. A word drawn twice in a row measures one advance more than
+    // once, with no other letter involved (a subset font may lack any letter used as a probe).
+    const advance = (w: string) => Math.max(0, measure(w + w) - measure(w));
+    // The space as the paragraph was printed: a line's width less its words. Subsets often have
+    // no space glyph to measure (Word's draws word gaps as positioning), so this is the only
+    // reliable source, and it is the gap the line editor keeps when it redraws a line.
+    const em = size * Math.hypot(mx[2], mx[3]);
+    let space = 0;
+    let best = 0;
+    for (const l of op.lines) {
+      const text = l.expect.join(' ');
+      const spaces = (text.trim().match(/\s+/g) ?? []).length;
+      if (spaces <= best) continue;
+      const boxes = l.runIds.map((id) => textObjectAt(m, page, id)!).map((o) => boundsOf(m, mem, o)).filter((r): r is PdfRect => !!r);
+      if (!boxes.length) continue;
+      const width = Math.max(...boxes.map((r) => r.right)) - Math.min(...boxes.map((r) => r.left));
+      const words = text.split(/\s+/).filter(Boolean);
+      const inked = words.reduce((sum, w, i) => sum + (i < words.length - 1 ? advance(w) : measure(w)), 0);
+      const gap = (width - inked) / spaces;
+      if (gap > 0.1 * em && gap < 0.8 * em) [space, best] = [gap, spaces];
+    }
+    if (!space) space = 0.25 * em;
     lines = wrapWords(op.text, advance, space, op.right - op.firstLeft, op.right - op.left);
   } finally {
     m.FPDFPageObj_Destroy(probe);
@@ -1047,6 +1066,10 @@ export function planReflow(m: WrappedPdfiumModule, doc: number, page: number, op
   if (lines.length === 1 && !lines[0]) lines = [];
 
   const planText = lines.join(' ');
+  // The letters the font has printed, read once now: the line edits run one after another, and
+  // a letter moved from a lower line to the first would otherwise look unknown by then.
+  const fontName = listTextRuns(m, page).find((r) => r.id === op.lines[0].runIds[0])?.font.name ?? '';
+  const planKnown = knownCharsOf(listTextRuns(m, page))[fontName] ?? '';
   const ops: EditOp[] = [];
   const old = op.lines;
   const last = old[old.length - 1];
@@ -1057,10 +1080,10 @@ export function planReflow(m: WrappedPdfiumModule, doc: number, page: number, op
   for (let j = 0; j < extra; j++) {
     const id = newId();
     ops.push({ type: 'addTextLine', page: op.page, like: last.runIds[0], likeText: last.expect[0], x: op.left, y: lastY - op.leading * (j + 1), id });
-    lineOps.push({ at: count + j, op: { type: 'setLineText', page: op.page, runIds: [count + j], expect: [last.expect[0]], text: lines[old.length + j], planText } });
+    lineOps.push({ at: count + j, op: { type: 'setLineText', page: op.page, runIds: [count + j], expect: [last.expect[0]], text: lines[old.length + j], planText, planKnown } });
   }
   old.forEach((l, i) => {
-    lineOps.push({ at: Math.min(...l.runIds), op: { type: 'setLineText', page: op.page, runIds: l.runIds, expect: l.expect, text: lines[i] ?? '', ...(planText ? { planText } : {}) } });
+    lineOps.push({ at: Math.min(...l.runIds), op: { type: 'setLineText', page: op.page, runIds: l.runIds, expect: l.expect, text: lines[i] ?? '', ...(planText ? { planText, planKnown } : {}) } });
   });
   lineOps.sort((a, b) => b.at - a.at);
   return [...ops, ...lineOps.map((x) => x.op)];

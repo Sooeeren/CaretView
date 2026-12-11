@@ -204,3 +204,38 @@ describe('adding text to the page', () => {
   });
 });
 
+describe('reflow on a real subset font (Word)', () => {
+  const word = new Uint8Array(readFileSync(new URL('./fixtures/real/word.pdf', import.meta.url)));
+  it('keeps the font, the words and the width', () => {
+    const src = openDoc(m, word);
+    const lines = linesOf(src.doc);
+    const body = lines.filter((l) => l.fontSize < 14);
+    expect(body).toHaveLength(2);
+    expect(body[0].font.subset).toBe(true);
+    // Two lines that are two paragraphs in the source: not offered as one.
+    expect(findParagraphs(lines)).toEqual([]);
+    const right = Math.max(...body.map((l) => l.bounds.right));
+    const text = 'The quick brown fox jumps over the lazy cat. A second paragraph keeps the page from being a single line.';
+    apply(src.doc, {
+      type: 'reflowParagraph',
+      page: 0,
+      lines: body.map((l) => ({ runIds: l.runIds, expect: l.runTexts })),
+      text,
+      firstLeft: body[0].baseline.x,
+      left: body[1].baseline.x,
+      right,
+      leading: body[0].baseline.y - body[1].baseline.y,
+    });
+    const after = linesOf(src.doc).filter((l) => l.fontSize < 14);
+    // Word's trailing-space objects aren't part of a line and stay where they were: compare words.
+    expect(after.map((l) => l.text).join(' ').replace(/\s+/g, ' ').trim()).toBe(text);
+    const words = after.filter((l) => l.text.trim());
+    expect(words).toHaveLength(2);
+    for (const l of words) {
+      expect(l.font.name).toBe(body[0].font.name);
+      expect(l.bounds.right).toBeLessThanOrEqual(right + 0.5);
+    }
+    src.close();
+  });
+});
+

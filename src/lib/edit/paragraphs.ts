@@ -55,7 +55,10 @@ export function findParagraphs(lines: TextLine[]): Paragraph[] {
     run = [];
   };
   for (const l of lines) {
-    if (!level(l) || !l.text.trim()) {
+    // Whitespace-only objects (Word writes a line's trailing space as one, in another font) are
+    // invisible: they neither join nor break a paragraph.
+    if (!l.text.trim()) continue;
+    if (!level(l)) {
       flush();
       continue;
     }

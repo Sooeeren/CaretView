@@ -56,6 +56,12 @@ describe('findParagraphs', () => {
     }
   });
 
+  it('steps over whitespace-only lines', () => {
+    const ps = findParagraphs([line('one two', 72, 700), line(' ', 140, 700, { font: { ...line('', 0, 0).font, name: 'Other' } }), line('three four', 72, 686)]);
+    expect(ps).toHaveLength(1);
+    expect(ps[0].text).toBe('one two three four');
+  });
+
   it('leaves single lines and rotated text alone', () => {
     expect(findParagraphs([line('alone', 72, 700)])).toEqual([]);
     expect(findParagraphs([line('a b', 72, 700, { angle: Math.PI / 2 }), line('c d', 72, 686, { angle: Math.PI / 2 })])).toEqual([]);

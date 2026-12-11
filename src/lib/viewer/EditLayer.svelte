@@ -13,6 +13,8 @@
     stamp(kind: 'stamp' | 'datestamp'): Promise<Picture | null>;
     /** Copy a region of a page to the clipboard as a picture. */
     snapshot(page: number, rect: PdfRect): void;
+    /** Duplicate the selection next to it (copy and paste, pictures included). */
+    duplicate(): void;
     flash(message: string): void;
   }
 
@@ -54,6 +56,7 @@
     type Path,
   } from '$lib/edit/geometry';
   import { rectAround } from '$lib/edit/images';
+  import { alignOffsets, distributeOffsets, type AlignMode, type Axis } from '$lib/edit/align';
   import { fitTextBox, measureText, FONT_CSS, TEXT_PAD } from '$lib/edit/textfit';
   import { clickCounter } from './clicks';
   import { tools, rgbCss, tint, INK_SWATCHES } from '$lib/tools.svelte';
@@ -744,13 +747,29 @@
     if (g.length) doc.edit('Change colour', g.map((a) => ({ type: 'updateAnnot' as const, page, id: a.id, changes: { color: rgb } })));
   }
   function groupDuplicate() {
-    const copies = selection.filter((a) => a.spec!.subtype !== 'stamp').map((a) => ({ ...translateSpec(a.spec!, 12, -12), id: newId() }));
-    if (copies.length < selection.length) actions.flash("Pictures can't be duplicated yet");
-    if (!copies.length) return;
-    commit('Duplicate', copies.map((annot) => ({ type: 'addAnnot' as const, annot }))).then(() => {
-      doc.selectedAnnot = null;
-      doc.selectedGroup = { page, ids: copies.map((c) => c.id) };
+    actions.duplicate();
+  }
+  let alignOpen = $state(false);
+  /**
+   * Align or distribute the group as it looks on screen: offsets are worked out in view space
+   * (y flipped to point up), so "left" is left on a rotated page too, then mapped to the page.
+   */
+  function groupArrange(kind: AlignMode | Axis) {
+    const g = selection.filter((a) => a.editable && a.spec && isMovable(a.spec));
+    if (g.length < 2) return;
+    const rects = g.map((a) => {
+      const v = rectToView(specBounds(a.spec!));
+      return { left: v.x, right: v.x + v.width, bottom: -(v.y + v.height), top: -v.y };
     });
+    const offsets = kind === 'horizontal' || kind === 'vertical' ? distributeOffsets(rects, kind) : alignOffsets(rects, kind);
+    const o = toPage({ x: 0, y: 0 });
+    const ops = g.flatMap((a, i) => {
+      const [dx, dyUp] = offsets[i];
+      if (Math.abs(dx) < 1e-3 && Math.abs(dyUp) < 1e-3) return [];
+      const d = toPage({ x: dx, y: -dyUp });
+      return [{ type: 'setAnnot' as const, page, id: a.id, annot: translateSpec(a.spec!, d.x - o.x, d.y - o.y) }];
+    });
+    if (ops.length) doc.edit(kind === 'horizontal' || kind === 'vertical' ? 'Distribute' : 'Align', ops);
   }
   function groupDelete() {
     const g = selection.filter((a) => a.editable);
@@ -1049,8 +1068,21 @@
             <button class="swatch" title={s.name} aria-label={s.name} style:background={rgbCss(s.rgb)} onclick={() => groupColor(s.rgb)}></button>
           {/each}
           <span class="sep"></span>
-          <button title="Duplicate" onclick={groupDuplicate}><Icon name="copy" size={15} /></button>
+          <button title="Align and distribute" class:on={alignOpen} onclick={() => (alignOpen = !alignOpen)}><Icon name="alignLeft" size={15} /></button>
+          <button title="Duplicate (Ctrl+Shift+D)" onclick={groupDuplicate}><Icon name="copy" size={15} /></button>
           <button title="Delete (Del)" onclick={groupDelete}><Icon name="trash" size={15} /></button>
+          {#if alignOpen}
+            <div class="align-row">
+              <button title="Align left edges" onclick={() => groupArrange('left')}><Icon name="alignLeft" size={15} /></button>
+              <button title="Align centres" onclick={() => groupArrange('hcenter')}><Icon name="alignHCenter" size={15} /></button>
+              <button title="Align right edges" onclick={() => groupArrange('right')}><Icon name="alignRight" size={15} /></button>
+              <button title="Align tops" onclick={() => groupArrange('top')}><Icon name="alignTop" size={15} /></button>
+              <button title="Align middles" onclick={() => groupArrange('vcenter')}><Icon name="alignVCenter" size={15} /></button>
+              <button title="Align bottoms" onclick={() => groupArrange('bottom')}><Icon name="alignBottom" size={15} /></button>
+              <button title="Space evenly across" disabled={selection.length < 3} onclick={() => groupArrange('horizontal')}><Icon name="distributeH" size={15} /></button>
+              <button title="Space evenly down" disabled={selection.length < 3} onclick={() => groupArrange('vertical')}><Icon name="distributeV" size={15} /></button>
+            </div>
+          {/if}
         </div>
       {/if}
     {/if}
@@ -1158,6 +1190,23 @@
     box-shadow: var(--shadow);
     pointer-events: auto;
     white-space: nowrap;
+  }
+  .group-tools {
+    flex-wrap: wrap;
+  }
+  .group-tools .align-row {
+    display: flex;
+    gap: 3px;
+    width: 100%;
+    padding-top: 4px;
+    margin-top: 2px;
+    border-top: 1px solid var(--border);
+  }
+  .group-tools button.on {
+    background: var(--active);
+  }
+  .group-tools button:disabled {
+    opacity: 0.4;
   }
   .group-tools .count {
     font-size: 12px;

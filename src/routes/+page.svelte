@@ -917,6 +917,31 @@
     return ok;
   }
 
+  /**
+   * Swap a picture (stamp annotation) for another: the new one fits inside the old one's box,
+   * centred, keeping its own proportions. One undo step.
+   */
+  async function replacePicture(a: AnnotInfo) {
+    const t = active;
+    if (!t || !a.spec?.rect) return;
+    try {
+      const pic = await editActions.pickImage();
+      if (!pic) return;
+      const r = a.spec.rect;
+      const w = r.right - r.left;
+      const h = r.top - r.bottom;
+      const k = Math.min(w / pic.width, h / pic.height);
+      const nw = pic.width * k;
+      const nh = pic.height * k;
+      const cx = (r.left + r.right) / 2;
+      const cy = (r.bottom + r.top) / 2;
+      const rect = { left: cx - nw / 2, right: cx + nw / 2, bottom: cy - nh / 2, top: cy + nh / 2 };
+      await t.doc.edit('Replace picture', { type: 'setAnnot', page: a.page, id: a.id, annot: { ...a.spec, rect, image: pic.image } });
+    } catch (e) {
+      report(e);
+    }
+  }
+
   /** Copy and paste in one go, next to the original. */
   async function duplicateAnnots() {
     const sel = selectedAnnots();
@@ -950,6 +975,7 @@
   }
 
   const editActions: EditActions = {
+    duplicate: () => void duplicateAnnots(),
     author: () => author,
     async pickImage() {
       const [file] = await pickFiles('image');
@@ -1726,6 +1752,9 @@
       items.push(
         { heading: annot.subtype === 'text' ? 'Note' : annot.subtype[0].toUpperCase() + annot.subtype.slice(1) },
         ...(annot.contents.trim() ? [{ label: 'Copy Comment', icon: 'copy', run: () => actions.copy(annot.contents) } as CtxItem] : []),
+        { label: 'Copy', icon: 'copy', kbd: 'Ctrl+C', disabled: !annot.editable, run: () => copyAnnots() },
+        { label: 'Duplicate', icon: 'copy', kbd: 'Ctrl+Shift+D', disabled: !annot.editable, run: duplicateAnnots },
+        ...(annot.subtype === 'stamp' ? [{ label: 'Replace Picture…', icon: 'image', disabled: !annot.editable, run: () => replacePicture(annot) } as CtxItem] : []),
         { label: 'Delete', icon: 'trash', danger: true, kbd: 'Del', disabled: !annot.editable, run: deleteSelectedAnnot },
         { sep: true },
       );

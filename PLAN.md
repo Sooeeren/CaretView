@@ -432,6 +432,9 @@ Each milestone ends with a usable app.
 - Checked in the browser build: editing the title, Remove hidden data on the Word fixture. Attaching is covered by tests (the browser build can't pick files from a script).
 - Done: export the document's text (File → Export → Text as Markdown… / Plain Text…). Lines are joined into paragraphs by their spacing, lines clearly larger than the body text become headings (three levels), bullets and numbered items become list items, and words hyphenated at a line end are joined. Columns and tables come out in line order, not as tables. Pages without text (scans) need OCR first.
 - Checked in the browser build: the Word fixture exports as a heading and two paragraphs.
+- Done: align and distribute (the lasso group's toolbar → align button): left, centre, right, top, middle, bottom, and space evenly across or down (three or more; the outermost stay put). Worked out on screen, so "left" means left on a rotated page too. One undo step. The group's Duplicate now uses copy and paste, so pictures duplicate too.
+- Done: Replace Picture… (right-click a picture): the new picture fits inside the old one's box, centred, keeping its own proportions; note, replies and opacity carry over.
+- Checked in the browser build: align left on two rectangles. Replace Picture needs the file picker, so it's covered by the existing setAnnot image path rather than a click-through.
 
 ---
 

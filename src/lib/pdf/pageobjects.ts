@@ -1,9 +1,9 @@
 // Reading the objects already on a page. Worker-side code: it takes the PDFium module as a
 // parameter and must never be imported from the main thread.
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
-import type { EditOp, FontInfo, LineStyle, PageObjectInfo, PdfRect, RGBA, TextRun } from './protocol';
+import type { EditOp, FontInfo, LineStyle, PageObjectInfo, PdfRect, RGBA, TextRun, TextSpan } from './protocol';
 import { createMem, type WasmMem } from './wasmmem';
-import { outsideWinAnsi, planFont, standardFontFor, type StandardFont } from '../edit/fontplan';
+import { outsideWinAnsi, planFont, standardFontFor, type FontPlan, type StandardFont } from '../edit/fontplan';
 
 const OBJ_TEXT = 1;
 const OBJ_FORM = 5;
@@ -441,66 +441,96 @@ export function applySetLineText(
   }
   // No-break space and soft hyphen can't be encoded in a standard font (PDFium writes 0xFF,
   // drawn as a y with a diaeresis), and pasted web or Word text is full of them.
-  const text = op.text.replace(/ /g, ' ').replace(/­/g, '-');
+  const norm = (t: string) => t.replace(/\u00a0/g, ' ').replace(/\u00ad/g, '-');
+  const text = norm(op.text);
+  // Spans (inline **bold**, *italic*, `code`) are drawn one object each; without, one object.
+  const spans = op.spans?.length ? op.spans.map((sp) => ({ ...sp, text: norm(sp.text) })) : null;
+  if (spans && spans.map((sp) => sp.text).join('') !== text) throw new Error(FAILED);
 
   const fontPtr = m.FPDFTextObj_GetFont(first);
   const font = readFont(m, fontPtr);
   const style = op.style;
-  // Turning off a real bold or italic face needs another font: the closest standard one.
-  const face: FontInfo = { ...font, bold: font.bold && style?.bold !== false, italic: font.italic && style?.italic !== false };
-  const dropFace = face.bold !== font.bold || face.italic !== font.italic;
   const knownChars = known ?? new Set(knownCharsOf(listTextRuns(m, page))[font.name] ?? '');
-  let plan = planFont(face, text, knownChars);
-  if (plan.kind === 'unsupported') throw unsupported(plan.chars);
-  if (dropFace && text !== '') {
-    const bad = outsideWinAnsi(text);
-    if (bad.length) throw unsupported(bad);
-    plan = { kind: 'standard', font: standardFontFor(face) };
-  }
 
   const original = getMatrix(m, mem, first);
   const fill = getColor(mem, (r, g, b, a) => m.FPDFPageObj_GetFillColor(first, r, g, b, a));
   const oldStroke = getColor(mem, (r, g, b, a) => m.FPDFPageObj_GetStrokeColor(first, r, g, b, a));
   const oldMode = m.FPDFTextObj_GetTextRenderMode(first);
+  const oldStrokeWidth = mem.scratch(4, (p) => (m.FPDFPageObj_GetStrokeWidth(first, p) ? mem.f32(p, 1)[0] : 0));
   const raw = rawSize(m, mem, first) || 1;
   const scale = verticalScale(original) || 1;
   // Size on the page, and the factor the edit changes it by.
   const target = style?.fontSize && style.fontSize > 0 ? style.fontSize : raw * scale;
   const k = target / (raw * scale);
   const color: RGBA | null = style?.color ? [...style.color, fill?.[3] ?? 255] : fill;
-
   // Faked styles. The text is laid out upright (the spacing correction measures upright
   // widths) and slanted at the end; bold is drawn by also stroking the outlines in the fill
   // colour, which keeps the line's own font, so it works for any script the font has.
   const slanted = slantOf(original) > SLANTED;
   const matrix = slanted ? upright(original) : original;
-  const slant = style?.italic === undefined ? slanted : style.italic && !face.italic;
   const strokeBold = oldMode === RENDER_FILL_STROKE;
-  let mode = oldMode;
-  let stroke = oldStroke;
-  let strokeWidth = mem.scratch(4, (p) => (m.FPDFPageObj_GetStrokeWidth(first, p) ? mem.f32(p, 1)[0] : 0)) * k;
-  if (style?.bold === false && strokeBold) mode = RENDER_FILL;
-  if (style?.bold === true && !face.bold && !strokeBold && oldMode === RENDER_FILL) {
-    mode = RENDER_FILL_STROKE;
-    stroke = color;
-    strokeWidth = BOLD_STROKE_EM * target;
-  } else if (style?.color && strokeBold && oldStroke && fill && oldStroke.every((v, i) => v === fill[i])) {
-    // A stroke that thickens the fill follows the new colour, or a red line would keep a black rim.
-    stroke = color;
-  }
 
-  const base = { type: 'restoreLine' as const, page: op.page, runTexts: op.expect, runIds: ids, ...(style ? { style } : {}) };
+  // Bold faked by drawing the text twice, a hair apart: the copy goes with the line and the
+  // edit draws it again. PDFium's text reading drops such a copy, so it's never in the line.
+  const bold = fakeBoldCopies(m, mem, page, first, new Set(ids), raw * scale);
+  const lineBold = font.bold || strokeBold || !!bold.shift;
+  const lineItalic = font.italic || slanted;
+
+  /** How one piece is drawn, from its own bold/italic (undefined: as the line is). */
+  const lookOf = (pieceText: string, wantBold: boolean | undefined, wantItalic: boolean | undefined, code: boolean) => {
+    if (code) {
+      // Inline code: Courier, with a real bold or oblique face where the code is meant to be.
+      const std = standardFontFor({ ...font, mono: true, serif: false, bold: wantBold ?? lineBold, italic: wantItalic ?? lineItalic });
+      const bad = outsideWinAnsi(pieceText);
+      if (bad.length) throw unsupported(bad);
+      return { plan: { kind: 'standard', font: std } as FontPlan, face: font, mode: RENDER_FILL, stroke: color, strokeWidth: 0, slant: false, copy: false };
+    }
+    // Turning off a real bold or italic face needs another font: the closest standard one.
+    const face: FontInfo = { ...font, bold: font.bold && wantBold !== false, italic: font.italic && wantItalic !== false };
+    let plan = planFont(face, pieceText, knownChars);
+    if (plan.kind === 'unsupported') throw unsupported(plan.chars);
+    if ((face.bold !== font.bold || face.italic !== font.italic) && pieceText !== '') {
+      const bad = outsideWinAnsi(pieceText);
+      if (bad.length) throw unsupported(bad);
+      plan = { kind: 'standard', font: standardFontFor(face) };
+    }
+    let mode = oldMode;
+    let stroke = oldStroke;
+    let strokeWidth = oldStrokeWidth * k;
+    if (wantBold === false && strokeBold) mode = RENDER_FILL;
+    if (wantBold === true && !face.bold && !strokeBold && !bold.shift && oldMode === RENDER_FILL) {
+      mode = RENDER_FILL_STROKE;
+      stroke = color;
+      strokeWidth = BOLD_STROKE_EM * target;
+    } else if (style?.color && strokeBold && oldStroke && fill && oldStroke.every((v, i) => v === fill[i])) {
+      // A stroke that thickens the fill follows the new colour, or a red line would keep a black rim.
+      stroke = color;
+    }
+    const slant = wantItalic === undefined ? slanted : wantItalic && !face.italic;
+    // Bold turned off: the overprinted copies go with the line and aren't drawn again.
+    return { plan, face, mode, stroke, strokeWidth, slant, copy: !!bold.shift && wantBold !== false };
+  };
+
+  // Every piece's font is settled (or refused) before the page is touched.
+  const pieces = (spans ?? [{ text } as TextSpan]).map((sp) => ({
+    text: sp.text,
+    look: lookOf(sp.text, sp.bold ?? style?.bold, sp.italic ?? style?.italic, !!sp.code),
+  }));
+
+  const base = {
+    type: 'restoreLine' as const,
+    page: op.page,
+    runTexts: op.expect,
+    runIds: ids,
+    ...(style ? { style } : {}),
+    ...(spans ? { spans: op.spans } : {}),
+  };
   // PDFium can read neither character spacing (Tc) nor word spacing (Tw) and has no setter, so
   // a re-created object loses them and shrinks. Measure the original now to put the width back.
   const oldWidth = boundsWidth(m, mem, first);
   const oldText = op.expect[0];
   // On the original: a slanted one measures wider than its upright replacement would.
   const axisAligned = Math.abs(original[1]) < 1e-3 && Math.abs(original[2]) < 1e-3;
-  // Bold faked by drawing the text twice, a hair apart: the copy goes with the line and the
-  // edit draws it again. PDFium's text reading drops such a copy, so it's never in the line.
-  const bold = fakeBoldCopies(m, mem, page, first, new Set(ids), raw * scale);
-  // Bold turned off: the overprinted copies go with the line and aren't drawn again.
-  const boldShift = style?.bold === false ? null : bold.shift;
   const removed = [...ids, ...bold.ids];
   const t = trashObjects(m, page, removed, trash);
   if (text === '') {
@@ -509,18 +539,30 @@ export function applySetLineText(
   }
 
   const at = shifted(ids[0], removed);
-  /** A new object in `fontHandle` with the first run's look, inserted where it was; null if refused. */
-  const place = (fontHandle: number, size: number, mx: number[]): number | null => {
+  /** Objects placed so far, in page order from `at`: taken off again if a later one is refused. */
+  const placed: number[] = [];
+  const fail = (e: Error): never => {
+    for (let n = placed.length - 1; n >= 0; n--) {
+      m.FPDFPage_RemoveObject(page, placed[n]);
+      m.FPDFPageObj_Destroy(placed[n]);
+    }
+    untrash(m, page, t, trash);
+    throw e;
+  };
+
+  type Look = (typeof pieces)[number]['look'];
+  /** A new object in `fontHandle` with the first run's look, inserted next in line; null if refused. */
+  const place = (fontHandle: number, size: number, mx: number[], s: string, look: Look): number | null => {
     const obj = m.FPDFPageObj_CreateTextObj(doc, fontHandle, size);
     if (!obj) return null;
-    setText(m, mem, obj, text);
+    setText(m, mem, obj, s);
     copyMarks(m, mem, doc, first, obj);
     setMatrix(m, mem, obj, mx);
     if (color) m.FPDFPageObj_SetFillColor(obj, ...color);
-    if (stroke) m.FPDFPageObj_SetStrokeColor(obj, ...stroke);
-    if (strokeWidth > 0) m.FPDFPageObj_SetStrokeWidth(obj, strokeWidth);
-    if (mode > 0) m.FPDFTextObj_SetTextRenderMode(obj, mode);
-    if (m.FPDFPage_InsertObjectAtIndex(page, obj, at)) return obj;
+    if (look.stroke) m.FPDFPageObj_SetStrokeColor(obj, ...look.stroke);
+    if (look.strokeWidth > 0) m.FPDFPageObj_SetStrokeWidth(obj, look.strokeWidth);
+    if (look.mode > 0) m.FPDFTextObj_SetTextRenderMode(obj, look.mode);
+    if (m.FPDFPage_InsertObjectAtIndex(page, obj, at + placed.length)) return obj;
     m.FPDFPageObj_Destroy(obj);
     return null;
   };
@@ -551,79 +593,118 @@ export function applySetLineText(
     setMatrix(m, mem, obj, [mx[0] * f, mx[1] * f, mx[2], mx[3], mx[4], mx[5]]);
   };
 
-  let fallback: StandardFont | null = plan.kind === 'standard' ? plan.font : null;
-  let obj: number | null = null;
-  if (plan.kind === 'keep') {
-    // Same font, same matrix; only the font size carries a size change.
-    obj = place(fontPtr, raw * k, matrix);
-    // SetText succeeds even when the font lacks a glyph; only reading the text back shows it.
-    const back = obj !== null ? readText(m, page, obj) : '';
-    if (obj !== null && back !== text) {
-      m.FPDFPage_RemoveObject(page, obj);
-      m.FPDFPageObj_Destroy(obj);
-      obj = null;
-      if (outsideWinAnsi(text).length) {
-        untrash(m, page, t, trash);
-        // Name what the font lost, not every non-Latin character: a font can print a character
-        // PDFium can't encode back (seen with 日 in a Chrome CID subset) while the rest work.
-        const lost = lostChars(text, back);
-        throw unsupported(lost.length ? lost : outsideWinAnsi(text));
+  /** Draw one piece with its origin at (x, y); the object, or a thrown error (page put back). */
+  const drawPiece = (s: string, look: Look, x: number, y: number): number => {
+    const mx = [matrix[0], matrix[1], matrix[2], matrix[3], x, y];
+    let fallback: StandardFont | null = look.plan.kind === 'standard' ? look.plan.font : null;
+    let obj: number | null = null;
+    if (look.plan.kind === 'keep') {
+      // Same font, same matrix; only the font size carries a size change.
+      obj = place(fontPtr, raw * k, mx, s, look);
+      // SetText succeeds even when the font lacks a glyph; only reading the text back shows it.
+      const back = obj !== null ? readText(m, page, obj) : '';
+      if (obj !== null && back !== s) {
+        m.FPDFPage_RemoveObject(page, obj);
+        m.FPDFPageObj_Destroy(obj);
+        obj = null;
+        if (outsideWinAnsi(s).length) {
+          // Name what the font lost, not every non-Latin character: a font can print a character
+          // PDFium can't encode back (seen with 日 in a Chrome CID subset) while the rest work.
+          const lost = lostChars(s, back);
+          fail(unsupported(lost.length ? lost : outsideWinAnsi(s)));
+        }
+        fallback = standardFontFor(look.face);
+      } else if (obj === null) {
+        fail(new Error(FAILED));
       }
-      fallback = standardFontFor(font);
-    } else if (obj === null) {
-      untrash(m, page, t, trash);
-      throw new Error(FAILED);
     }
-  }
-
-  if (obj === null) {
-    // A standard font instead: keep rotation and any horizontal stretch, but move the size
-    // into the font size so the matrix has a unit-length y axis.
-    const std = m.FPDFText_LoadStandardFont(doc, fallback!);
-    obj = std ? place(std, target, [matrix[0] / scale, matrix[1] / scale, matrix[2] / scale, matrix[3] / scale, matrix[4], matrix[5]]) : null;
-    if (std) m.FPDFFont_Close(std);
     if (obj === null) {
-      untrash(m, page, t, trash);
-      throw new Error(FAILED);
+      // A standard font instead: keep rotation and any horizontal stretch, but move the size
+      // into the font size so the matrix has a unit-length y axis.
+      const std = m.FPDFText_LoadStandardFont(doc, fallback!);
+      obj = std ? place(std, target, [mx[0] / scale, mx[1] / scale, mx[2] / scale, mx[3] / scale, x, y], s, look) : null;
+      if (std) m.FPDFFont_Close(std);
+      if (obj === null) return fail(new Error(FAILED));
+      // The standard-font path had no read-back check: PDFium writes a wrong code (0xFF) for
+      // characters it can't encode and still reports success.
+      const back = readText(m, page, obj);
+      if (back !== s) {
+        m.FPDFPage_RemoveObject(page, obj);
+        m.FPDFPageObj_Destroy(obj);
+        const lost = lostChars(s, back);
+        return fail(unsupported(lost.length ? lost : outsideWinAnsi(s).length ? outsideWinAnsi(s) : ['?']));
+      }
+    } else if (!spans) {
+      keepSpacing(obj);
     }
-    // The standard-font path had no read-back check: PDFium writes a wrong code (0xFF) for
-    // characters it can't encode and still reports success.
-    const back = readText(m, page, obj);
-    if (back !== text) {
-      m.FPDFPage_RemoveObject(page, obj);
-      m.FPDFPageObj_Destroy(obj);
-      untrash(m, page, t, trash);
-      const lost = lostChars(text, back);
-      throw unsupported(lost.length ? lost : outsideWinAnsi(text).length ? outsideWinAnsi(text) : ['?']);
-    }
-  } else if (plan.kind === 'keep') {
-    keepSpacing(obj);
-  }
-  if (slant) {
-    const mx = getMatrix(m, mem, obj);
-    setMatrix(m, mem, obj, [mx[0], mx[1], mx[2] + ITALIC_SLANT * mx[0], mx[3] + ITALIC_SLANT * mx[1], mx[4], mx[5]]);
-  }
+    placed.push(obj);
+    return obj;
+  };
 
-  let copy = false;
-  if (boldShift) {
-    // The copy goes right after the line, where undo looks for it (restoreLine.copy).
-    const c = m.FPDFPageObj_CreateTextObj(doc, m.FPDFTextObj_GetFont(obj), rawSize(m, mem, obj) || 1);
-    if (c) {
-      setText(m, mem, c, text);
-      copyMarks(m, mem, doc, obj, c);
+  /** Slant (if the look asks) and add the fake-bold copy right after the object. */
+  const finishPiece = (obj: number, s: string, look: Look) => {
+    if (look.slant) {
       const mx = getMatrix(m, mem, obj);
-      setMatrix(m, mem, c, [mx[0], mx[1], mx[2], mx[3], mx[4] + boldShift[0], mx[5] + boldShift[1]]);
-      if (color) m.FPDFPageObj_SetFillColor(c, ...color);
-      if (stroke) m.FPDFPageObj_SetStrokeColor(c, ...stroke);
-      if (strokeWidth > 0) m.FPDFPageObj_SetStrokeWidth(c, strokeWidth);
-      if (mode > 0) m.FPDFTextObj_SetTextRenderMode(c, mode);
-      copy = m.FPDFPage_InsertObjectAtIndex(page, c, at + 1);
-      if (!copy) m.FPDFPageObj_Destroy(c);
+      setMatrix(m, mem, obj, [mx[0], mx[1], mx[2] + ITALIC_SLANT * mx[0], mx[3] + ITALIC_SLANT * mx[1], mx[4], mx[5]]);
     }
+    if (!look.copy || !bold.shift) return;
+    const c = m.FPDFPageObj_CreateTextObj(doc, m.FPDFTextObj_GetFont(obj), rawSize(m, mem, obj) || 1);
+    if (!c) return;
+    setText(m, mem, c, s);
+    copyMarks(m, mem, doc, obj, c);
+    const mx = getMatrix(m, mem, obj);
+    setMatrix(m, mem, c, [mx[0], mx[1], mx[2], mx[3], mx[4] + bold.shift[0], mx[5] + bold.shift[1]]);
+    if (color) m.FPDFPageObj_SetFillColor(c, ...color);
+    if (look.stroke) m.FPDFPageObj_SetStrokeColor(c, ...look.stroke);
+    if (look.strokeWidth > 0) m.FPDFPageObj_SetStrokeWidth(c, look.strokeWidth);
+    if (look.mode > 0) m.FPDFTextObj_SetTextRenderMode(c, look.mode);
+    if (m.FPDFPage_InsertObjectAtIndex(page, c, at + placed.length)) placed.push(c);
+    else m.FPDFPageObj_Destroy(c);
+  };
+
+  if (!spans) {
+    const obj = drawPiece(text, pieces[0].look, matrix[4], matrix[5]);
+    finishPiece(obj, text, pieces[0].look);
+    m.FPDFPage_GenerateContent(page);
+    // The copy, if any, sits right after the line, where undo looks for it (restoreLine.copy).
+    return { inverse: { ...base, remove: at, ...(placed.length > 1 ? { copy: true } : {}), trash: t.id, at: t.at, expect: readText(m, page, obj) } };
   }
 
+  // Pieces one after the other along the baseline. Spaces at a piece's ends become a gap of the
+  // font's own space instead of a glyph: a subset font often has no space glyph to draw, and
+  // a gap is how producers write word spaces anyway (grouping reads it back as one).
+  const ux = matrix[0] / (Math.hypot(matrix[0], matrix[1]) || 1);
+  const uy = matrix[1] / (Math.hypot(matrix[0], matrix[1]) || 1);
+  const space = mem.scratch(4, (p) => (m.FPDFFont_GetGlyphWidth(fontPtr, 32, raw * k, p) ? mem.f32(p, 1)[0] : 0)) * Math.hypot(matrix[0], matrix[1]);
+  const spaceWidth = space > 0 ? space : 0.278 * target;
+  let pen = 0;
+  for (const piece of pieces) {
+    const lead = piece.text.length - piece.text.trimStart().length;
+    const body = piece.text.trim();
+    pen += lead * spaceWidth;
+    if (body) {
+      const obj = drawPiece(body, piece.look, matrix[4] + pen * ux, matrix[5] + pen * uy);
+      pen += advanceOf(m, page, obj, matrix[4] + pen * ux, matrix[5] + pen * uy, ux, uy);
+      finishPiece(obj, body, piece.look);
+    }
+    pen += (piece.text.length - lead - body.length) * spaceWidth;
+  }
+  if (!placed.length) fail(new Error(FAILED));
   m.FPDFPage_GenerateContent(page);
-  return { inverse: { ...base, remove: at, ...(copy ? { copy: true } : {}), trash: t.id, at: t.at, expect: readText(m, page, obj) } };
+  return {
+    inverse: { ...base, remove: at, count: placed.length, texts: placed.map((o) => readText(m, page, o)), trash: t.id, at: t.at, expect: text },
+  };
+}
+
+/** How far along the baseline (ux, uy) from (x, y) the object's characters advance. */
+function advanceOf(m: WrappedPdfiumModule, page: number, obj: number, x: number, y: number, ux: number, uy: number): number {
+  const boxes = new Map<number, PdfRect>();
+  objectTexts(m, page, boxes);
+  const b = boxes.get(obj);
+  if (!b) return 0;
+  let far = 0;
+  for (const [cx, cy] of [[b.left, b.bottom], [b.right, b.bottom], [b.left, b.top], [b.right, b.top]]) far = Math.max(far, (cx - x) * ux + (cy - y) * uy);
+  return far;
 }
 
 /**
@@ -664,30 +745,43 @@ function fakeBoldCopies(m: WrappedPdfiumModule, mem: WasmMem, page: number, firs
 export function applyRestoreLine(m: WrappedPdfiumModule, page: number, op: RestoreLine, trash: ObjectTrash): { inverse: EditOp } {
   const objs = trash.get(op.trash);
   if (!objs || objs.length !== op.at.length) throw Object.assign(new Error("This edit can't be undone any more"), { code: UNDO_GONE });
-  const obj = op.remove >= 0 ? textObjectAt(m, page, op.remove) : null;
-  if (op.remove >= 0 && (obj === null || readText(m, page, obj) !== op.expect)) throw new Error(STALE);
-  // A fake-bold copy, right after the line. Text reading drops it as an overlap, so it's
-  // recognised by shape: the same width in the same font.
-  const copy = obj !== null && op.copy ? textObjectAt(m, page, op.remove + 1) : null;
   const mem = createMem(m);
-  if (op.copy && (copy === null || m.FPDFTextObj_GetFont(copy) !== m.FPDFTextObj_GetFont(obj!) || Math.abs(boundsWidth(m, mem, copy) - boundsWidth(m, mem, obj!)) > 0.01))
-    throw new Error(STALE);
+  /** The objects the edit inserted, in page order from op.remove. */
+  let made: number[] = [];
+  if (op.remove >= 0 && op.count !== undefined) {
+    // Drawn in spans: every object must still be there and read as it did.
+    for (let k = 0; k < op.count; k++) {
+      const o = textObjectAt(m, page, op.remove + k);
+      if (o === null || readText(m, page, o) !== (op.texts?.[k] ?? '')) throw new Error(STALE);
+      made.push(o);
+    }
+  } else if (op.remove >= 0) {
+    const obj = textObjectAt(m, page, op.remove);
+    if (obj === null || readText(m, page, obj) !== op.expect) throw new Error(STALE);
+    made = [obj];
+    // A fake-bold copy, right after the line. Text reading drops it as an overlap, so it's
+    // recognised by shape: the same width in the same font.
+    if (op.copy) {
+      const copy = textObjectAt(m, page, op.remove + 1);
+      if (copy === null || m.FPDFTextObj_GetFont(copy) !== m.FPDFTextObj_GetFont(obj) || Math.abs(boundsWidth(m, mem, copy) - boundsWidth(m, mem, obj)) > 0.01)
+        throw new Error(STALE);
+      made.push(copy);
+    }
+  }
 
-  // The copy first: it sits after the line, so taking it off leaves the line's index alone.
-  if (copy !== null && !m.FPDFPage_RemoveObject(page, copy)) throw new Error(FAILED);
-  if (obj !== null && !m.FPDFPage_RemoveObject(page, obj)) {
-    if (copy !== null) m.FPDFPage_InsertObjectAtIndex(page, copy, op.remove + 1);
+  // Last first, so the indices before stay valid; put back in order if PDFium refuses one.
+  for (let k = made.length - 1; k >= 0; k--) {
+    if (m.FPDFPage_RemoveObject(page, made[k])) continue;
+    for (let j = k + 1; j < made.length; j++) m.FPDFPage_InsertObjectAtIndex(page, made[j], op.remove + j);
     throw new Error(FAILED);
   }
   try {
     insertAll(m, page, op.at, objs);
   } catch (e) {
-    if (obj !== null) m.FPDFPage_InsertObjectAtIndex(page, obj, op.remove);
-    if (copy !== null) m.FPDFPage_InsertObjectAtIndex(page, copy, op.remove + 1);
+    made.forEach((o, j) => m.FPDFPage_InsertObjectAtIndex(page, o, op.remove + j));
     throw e;
   }
-  if (obj !== null) m.FPDFPageObj_Destroy(obj);
-  if (copy !== null) m.FPDFPageObj_Destroy(copy);
+  for (const o of made) m.FPDFPageObj_Destroy(o);
   trash.delete(op.trash);
   m.FPDFPage_GenerateContent(page);
   return {
@@ -698,6 +792,7 @@ export function applyRestoreLine(m: WrappedPdfiumModule, page: number, op: Resto
       expect: op.runTexts,
       text: op.expect,
       ...(op.style ? { style: op.style } : {}),
+      ...(op.spans ? { spans: op.spans } : {}),
     },
   };
 }

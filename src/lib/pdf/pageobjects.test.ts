@@ -1100,6 +1100,49 @@ describe('edit text: spacing and style', () => {
     });
   });
 
+  it('draws spans one after the other: code in Courier, bold stroked; undo and redo exactly', () => {
+    withBytes(handPdf('BT /F1 20 Tf 72 700 Td (call printf now) Tj ET'), (doc, page, trash) => {
+      const op: EditOp = {
+        type: 'setLineText', page: 0, runIds: [0], expect: ['call printf now'], text: 'call printf now',
+        spans: [{ text: 'call ' }, { text: 'printf', code: true }, { text: ' ' }, { text: 'now', bold: true }],
+      };
+      const shape = () =>
+        listTextRuns(m, page).map((r) => ({ text: r.text, font: r.font.name, bold: !!r.fakeBold, x: r.advance!.left, end: r.advance!.right, space: r.spaceWidth ?? 0 }));
+      const undo = applyLineOp(m, doc, page, op as Extract<EditOp, { type: 'setLineText' }>, trash).inverse;
+      const drawn = shape();
+      expect(drawn.map(({ text, font, bold }) => [text, font, bold])).toEqual([
+        ['call', 'Helvetica', false],
+        ['printf', 'Courier', false],
+        ['now', 'Helvetica', true],
+      ]);
+      expect(drawn[0].x).toBeCloseTo(72, 1);
+      // Each starts one Helvetica space after the last one ends: read back as words again.
+      for (let i = 1; i < drawn.length; i++) expect(drawn[i].x - drawn[i - 1].end).toBeCloseTo(drawn[0].space, 1);
+      expect(undo).toMatchObject({ type: 'restoreLine', remove: 0, count: 3, texts: ['call', 'printf', 'now'] });
+
+      const redo = applyLineOp(m, doc, page, undo as Extract<EditOp, { type: 'restoreLine' }>, trash).inverse;
+      expect(listTextRuns(m, page).map((r) => [r.text, r.font.name])).toEqual([['call printf now', 'Helvetica']]);
+      expect(redo).toMatchObject({ type: 'setLineText', text: 'call printf now', spans: op.spans });
+      applyLineOp(m, doc, page, redo as Extract<EditOp, { type: 'setLineText' }>, trash);
+      expect(shape()).toEqual(drawn);
+    });
+  });
+
+  it('spans keep a slanted line slanted, and refuse characters Courier lacks, changing nothing', () => {
+    withBytes(handPdf('BT /F1 20 Tf 72 700 Td (keep it) Tj ET'), (doc, page, trash) => {
+      applySetLineText(m, doc, page, { type: 'setLineText', page: 0, runIds: [0], expect: ['keep it'], text: 'keep it', spans: [{ text: 'keep ', italic: true }, { text: 'it' }] }, trash);
+      expect(listTextRuns(m, page).map((r) => [r.text, !!r.fakeItalic])).toEqual([['keep', true], ['it', false]]);
+    });
+    withBytes(handPdf('BT /F1 20 Tf 72 700 Td (x) Tj ET'), (doc, page, trash) => {
+      const op = { type: 'setLineText' as const, page: 0, runIds: [0], expect: ['x'], text: 'x ж', spans: [{ text: 'x ' }, { text: 'ж', code: true }] };
+      expect(() => applySetLineText(m, doc, page, op, trash)).toThrow(/can't be used/);
+      expect(listTextRuns(m, page).map((r) => r.text)).toEqual(['x']);
+      // Spans that don't add up to the text are refused too.
+      expect(() => applySetLineText(m, doc, page, { ...op, text: 'y', spans: [{ text: 'x' }] }, trash)).toThrow();
+      expect(listTextRuns(m, page).map((r) => r.text)).toEqual(['x']);
+    });
+  });
+
   it('an edit keeps an existing bold and italic face, and the stroke width of stroked bold', () => {
     withBytes(handPdf('BT /F1 24 Tf 72 700 Td (Strong) Tj ET', 'Helvetica-BoldOblique'), (doc, page, trash) => {
       applySetLineText(m, doc, page, { type: 'setLineText', page: 0, runIds: [0], expect: ['Strong'], text: 'Stronger' }, trash);

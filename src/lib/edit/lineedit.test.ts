@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TextLine } from './textlines';
 import { planLineEdit, wholeLine } from './lineedit';
+import { parseMarkup } from './markup';
 
 /** A line of runs (ids 10, 11, ...) joined by single inferred spaces. */
 function lineOf(...words: string[]): TextLine {
@@ -83,5 +84,25 @@ describe('planLineEdit', () => {
     const l = lineOf('a😀', 'b');
     const e = planLineEdit(l, 'a😁 b');
     expect(e?.text).toBe('a😁');
+  });
+});
+
+describe('planLineEdit with markup', () => {
+  const line = lineOf('The', 'quick', 'brown', 'fox');
+
+  it('styling a word without changing it rewrites just that word, in spans', () => {
+    const { plain, spans } = parseMarkup('The quick **brown** fox');
+    expect(planLineEdit(line, plain, spans)).toEqual({ runIds: [12], expect: ['brown'], text: 'brown', spans: [{ text: 'brown', bold: true }] });
+  });
+
+  it('code typed into a word takes the runs it reaches, spans cut to them', () => {
+    const { plain, spans } = parseMarkup('The `quick()` brown fox');
+    expect(planLineEdit(line, plain, spans)).toEqual({ runIds: [11], expect: ['quick'], text: 'quick()', spans: [{ text: 'quick()', code: true }] });
+  });
+
+  it('plain spans are no spans', () => {
+    const { plain, spans } = parseMarkup('The quick green fox');
+    expect(planLineEdit(line, plain, spans)).toEqual({ runIds: [12], expect: ['brown'], text: 'green' });
+    expect(planLineEdit(line, line.text, parseMarkup(line.text).spans)).toBeNull();
   });
 });

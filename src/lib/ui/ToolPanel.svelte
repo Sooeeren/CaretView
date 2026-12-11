@@ -203,6 +203,7 @@
         <button class="toggle b" class:on={shownBold} aria-pressed={shownBold} title="Bold (Ctrl+B)" disabled={styleOff} onclick={() => restyle({ bold: !shownBold })}>B</button>
         <button class="toggle i" class:on={shownItalic} aria-pressed={shownItalic} title="Italic (Ctrl+I)" disabled={styleOff} onclick={() => restyle({ italic: !shownItalic })}>I</button>
       </div>
+      <p class="hint">While typing in a line, **bold**, *italic* and `code` style part of it.</p>
       {#if linePlan?.kind === 'unsupported'}
         <p class="note">This line's font can't be restyled here</p>
       {:else if linePlan?.kind === 'standard'}

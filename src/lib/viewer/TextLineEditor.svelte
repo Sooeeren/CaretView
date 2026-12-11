@@ -20,12 +20,13 @@
   // text over the page while typing; the PDF changes once, on commit, as one undoable
   // setLineText edit. The old text stays on the page bitmap under a patch of the
   // sampled paper colour.
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import type { DocState } from '$lib/doc.svelte';
   import { pageRectToView, pageToView, type PageGeometry } from '$lib/pdf/coords';
   import type { RGB } from '$lib/pdf/protocol';
   import { outsideWinAnsi, planFont, standardFontFor, type FontPlan } from '$lib/edit/fontplan';
   import { planLineEdit, wholeLine } from '$lib/edit/lineedit';
+  import { escapeMarkup, parseMarkup, styled, toggleMarker } from '$lib/edit/markup';
   import { editedIndex } from '$lib/edit/linestyle';
   import { sampleBackground } from '$lib/edit/pagebg';
   import type { TextLine } from '$lib/edit/textlines';
@@ -59,9 +60,15 @@
     onsaving?: (done: Promise<Saved>) => void;
   } = $props();
 
-  // Fixed for the editor's life: it edits the line as it was when it opened.
+  // Fixed for the editor's life: it edits the line as it was when it opened. The field takes
+  // inline markup (**bold**, *italic*, `code`, see markup.ts), so page text that would read
+  // as markup is shown escaped.
   // svelte-ignore state_referenced_locally
-  let value = $state(initial ?? line.text);
+  const start = escapeMarkup(line.text);
+  // svelte-ignore state_referenced_locally
+  let value = $state(initial === undefined ? start : initial.startsWith(line.text) ? start + initial.slice(line.text.length) : initial);
+  const parsed = $derived(parseMarkup(value));
+  const marked = $derived(styled(parsed.spans));
   // svelte-ignore state_referenced_locally
   const openCache = doc.textLines.get(page);
   // svelte-ignore state_referenced_locally
@@ -72,7 +79,7 @@
   // svelte-ignore state_referenced_locally
   let italic = $state(line.italic);
   const restyled = $derived(bold !== line.bold || italic !== line.italic);
-  const changed = $derived(value !== line.text || restyled);
+  const changed = $derived(value !== start || restyled);
 
   let input: HTMLInputElement;
   let bg = $state<RGB | null>(null);
@@ -94,9 +101,14 @@
   // Cheap (a set lookup per character), so it runs on every keystroke. Turning off the font's
   // own bold or italic face takes a standard font, as the worker does.
   const plan = $derived.by((): FontPlan => {
+    // Code is set in Courier, which only has WinAnsi; the rest goes in the line's font.
+    const code = parsed.spans.filter((sp) => sp.code).map((sp) => sp.text).join('');
+    const rest = parsed.spans.filter((sp) => !sp.code).map((sp) => sp.text).join('');
+    const badCode = outsideWinAnsi(code);
+    if (badCode.length) return { kind: 'unsupported', chars: badCode };
     const face = { ...line.font, bold: line.font.bold && bold, italic: line.font.italic && italic };
-    if (face.bold === line.font.bold && face.italic === line.font.italic) return planFont(line.font, value, known);
-    const bad = outsideWinAnsi(value);
+    if (face.bold === line.font.bold && face.italic === line.font.italic) return planFont(line.font, rest, known);
+    const bad = outsideWinAnsi(rest);
     return bad.length ? { kind: 'unsupported', chars: bad } : { kind: 'standard', font: standardFontFor(face) };
   });
   const note = $derived(
@@ -106,7 +118,9 @@
         ? { text: `Can't use: ${plan.chars.join(' ')}`, danger: true }
         : plan.kind === 'standard'
           ? { text: `Uses ${plan.font} for this line`, danger: false }
-          : null,
+          : marked
+            ? { text: 'Bold, italic and code are applied on Enter', danger: false }
+            : null,
   );
 
   // ---- placement (all PDF -> view maths through coords.ts) ----------------------------
@@ -185,8 +199,8 @@
   function saveOnTeardown() {
     if (!changed) return;
     const fresh = doc.textLines.get(page) === openCache;
-    if (fresh && value.trim() && plan.kind !== 'unsupported') {
-      void doc.edit('Edit text', op(value));
+    if (fresh && parsed.plain.trim() && plan.kind !== 'unsupported') {
+      void doc.edit('Edit text', op());
     } else {
       flash?.('Edit cancelled');
     }
@@ -198,9 +212,10 @@
    * checks each run's text exactly, so `expect` has the runs' own texts (not line.text, which
    * has spaces inferred between runs).
    */
-  const op = (text: string) => {
+  const op = (remove = false) => {
+    const { plain, spans } = remove ? { plain: '', spans: [] } : parsed;
     const style = { ...(bold !== line.bold ? { bold } : {}), ...(italic !== line.italic ? { italic } : {}) };
-    const e = restyled ? wholeLine(line, text) : (planLineEdit(line, text) ?? wholeLine(line, text));
+    const e = restyled ? wholeLine(line, plain, spans) : (planLineEdit(line, plain, spans) ?? wholeLine(line, plain, spans));
     return { type: 'setLineText' as const, page, ...e, ...(restyled ? { style } : {}) };
   };
 
@@ -249,16 +264,16 @@
       }
       return;
     }
-    if (!value.trim()) {
+    if (!parsed.plain.trim()) {
       // Deleting a whole line takes a deliberate second Enter, never a stray click away.
       if (how === 'blur') return cancel();
       if (!armed) return void (armed = true);
-      return void commit('');
+      return void commit(true);
     }
-    void commit(value);
+    void commit(false);
   }
 
-  async function commit(text: string) {
+  async function commit(remove: boolean) {
     finished = true;
     busy = true;
     // Keys typed while the edit is on its way go to the parent (which queues them), not to
@@ -267,9 +282,9 @@
     onsaving?.(new Promise<Saved>((res) => (settle = res)));
     const painted = doc.painted.get(page) ?? 0;
     // doc.edit reports a refusal itself and resolves false.
-    const edit = op(text);
+    const edit = op(remove);
     const ok = await doc.edit('Edit text', edit);
-    saved = { ok, index: ok && text ? editedIndex(edit.runIds) : null };
+    saved = { ok, index: ok && edit.text ? editedIndex(edit.runIds) : null };
     // Refused, or the editor is already gone: nothing to wait for on screen.
     if (!ok || closed) return done();
     paintedAt = painted;
@@ -285,7 +300,15 @@
       e.preventDefault();
       e.stopPropagation();
       if (busy) return;
-      if (e.key.toLowerCase() === 'b') bold = !bold;
+      const isBold = e.key.toLowerCase() === 'b';
+      const from = input.selectionStart ?? 0;
+      const to = input.selectionEnd ?? from;
+      if (to > from) {
+        // A selection: mark just that stretch (**…** or *…*), or unmark it.
+        const t = toggleMarker(value, from, to, isBold ? '**' : '*');
+        value = t.value;
+        void tick().then(() => input.setSelectionRange(t.start, t.end));
+      } else if (isBold) bold = !bold;
       else italic = !italic;
       armed = false;
       return;

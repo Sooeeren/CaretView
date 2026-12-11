@@ -266,9 +266,10 @@ export type EditOp =
    * Replace the text of one line made of the text objects `runIds` (object indices from
    * textRuns; `runIds[0]` is the run the line starts with, and the new text takes its place in
    * the z-order). `expect[i]` is the current text of `runIds[i]` (TextRun.text): if any differs,
-   * the page changed and nothing is done. Empty text removes the line.
+   * the page changed and nothing is done. Empty text removes the line. With `spans` (whose
+   * texts join to `text`), each span is drawn as its own object, one after the other.
    */
-  | { type: 'setLineText'; page: number; runIds: number[]; expect: string[]; text: string; style?: LineStyle }
+  | { type: 'setLineText'; page: number; runIds: number[]; expect: string[]; text: string; style?: LineStyle; spans?: TextSpan[] }
   /** Undo of setLineText (built by the worker, never by the UI). */
   | {
       type: 'restoreLine';
@@ -277,6 +278,14 @@ export type EditOp =
       remove: number;
       /** A fake-bold copy of it sits at remove + 1 and goes too. */
       copy?: boolean;
+      /**
+       * For an edit drawn in spans: how many objects it inserted from `remove` on (copies
+       * included), and the text each reads back as (the stale-page check). `expect` is then
+       * the whole text set, and `spans` the spans, so a redo draws them again.
+       */
+      count?: number;
+      texts?: string[];
+      spans?: TextSpan[];
       /** Worker-side id of the untouched original objects the edit took off the page. */
       trash: number;
       /** Those objects' original indices, ascending; each goes back exactly there. */

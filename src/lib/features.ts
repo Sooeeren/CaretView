@@ -5,7 +5,7 @@
 
 import type { IconName } from './ui/Icon.svelte';
 
-export type Milestone = 'M1' | 'M2' | 'M3' | 'M4' | 'M5' | 'M6' | 'M7' | 'M8';
+export type Milestone = 'M1' | 'M2' | 'M3' | 'M4' | 'M5' | 'M6' | 'M7' | 'M8' | 'M9';
 
 export interface Variant {
   id: string;
@@ -103,7 +103,11 @@ export const CATEGORIES: Category[] = [
     label: 'Content',
     icon: 'editText',
     // Built in M8 (PLAN.md §10), so it has no comingIn. 'E' belongs to the eraser, so this one is X.
-    variants: [{ id: 'edit_text', label: 'Edit Text', icon: 'editText', key: 'X' }],
+    variants: [
+      { id: 'edit_text', label: 'Edit Text', icon: 'editText', key: 'X' },
+      // M9: drag a box to add a link, click one to change or remove it.
+      { id: 'link', label: 'Link', icon: 'link' },
+    ],
   },
   {
     id: 'measure',

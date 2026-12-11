@@ -27,6 +27,20 @@ export interface LinkInfo {
   y?: number;
   /** External link. */
   uri?: string;
+  /** Set for link annotations (not plain-text web addresses): the id to edit or remove it by. */
+  id?: string;
+}
+
+/** A link annotation to create, or one read back for undo. Coordinates are PDF user space. */
+export interface LinkSpec {
+  /** Stored as /NM. */
+  id: string;
+  rect: PdfRect;
+  /** A web address; or else */
+  uri?: string;
+  /** a page index, and optionally the y on it to scroll to. */
+  page?: number;
+  y?: number;
 }
 
 /** Text, geometry and links of one page, loaded lazily for visible pages. */
@@ -306,7 +320,9 @@ export type EditOp =
   /** Delete the objects `ids` (from pageObjects); `kinds` as for transformObjects. */
   | { type: 'deleteObjects'; page: number; ids: number[]; kinds: PageObjectInfo['kind'][] }
   /** Undo of deleteObjects (built by the worker): put the kept objects `trash` back at `at`, ascending. */
-  | { type: 'restoreObjects'; page: number; trash: number; at: number[] };
+  | { type: 'restoreObjects'; page: number; trash: number; at: number[] }
+  /** Remove the link `remove` and/or add `add`, as one step (an edit is both). */
+  | { type: 'setLink'; page: number; remove?: string; add?: LinkSpec };
 
 export type RGBA = [number, number, number, number]; // 0-255
 

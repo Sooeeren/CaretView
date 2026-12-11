@@ -20,6 +20,7 @@
   import PageOverlay, { type OverlayActions } from './PageOverlay.svelte';
   import EditLayer, { type EditActions } from './EditLayer.svelte';
   import ContentLayer from './ContentLayer.svelte';
+  import LinkLayer from './LinkLayer.svelte';
   import A11yText from './A11yText.svelte';
   import FormLayer from './FormLayer.svelte';
   import LinkPreview from './LinkPreview.svelte';
@@ -755,6 +756,7 @@
         <FormLayer {doc} page={i} width={layout.w[i]} {hand} />
         <EditLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={editActions} />
         <ContentLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} flash={editActions.flash} context={overlayActions.context} />
+        <LinkLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} />
       </div>
     {/each}
   </div>

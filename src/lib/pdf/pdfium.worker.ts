@@ -35,6 +35,7 @@ import { outsideWinAnsi } from '../edit/fontplan';
 import { createMem, type WasmMem } from './wasmmem';
 import { docMdp, saveIncremental } from './save';
 import { addPopup, linkReply, popupRect, replyIndices } from './annotlinks';
+import { annotId, applySetLink } from './linkannots';
 import { clearRefs, collectRefs, restoreRefs, type PageRef } from './pagerefs';
 import { missingChars, parseTtf, type Ttf } from './ttf';
 import { createGlyphSource, setUnicodeAppearance, type GlyphSource } from './unicodetext';
@@ -350,7 +351,14 @@ function pageLinks(page: number, textPage: number): LinkInfo[] {
       const target: Partial<LinkInfo> = dest ? destPoint(dest) : m.FPDFLink_GetAction(link) ? actionTarget(m.FPDFLink_GetAction(link)) : {};
       if (target.page === undefined && !target.uri) continue;
       if (target.page !== undefined && target.page < 0) continue; // aimed at a deleted page
-      links.push({ rects: [{ left: Math.min(l, r), bottom: Math.min(b, t), right: Math.max(l, r), top: Math.max(b, t) }], ...target });
+      // The annotation's id, so the Link tool can edit or remove it.
+      const annot = m.FPDFLink_GetAnnot(page, link);
+      let id: string | undefined;
+      if (annot) {
+        id = annotId(m, annot);
+        m.FPDFPage_CloseAnnot(annot);
+      }
+      links.push({ rects: [{ left: Math.min(l, r), bottom: Math.min(b, t), right: Math.max(l, r), top: Math.max(b, t) }], ...target, ...(id && { id }) });
     }
   });
   // Plain-text URLs ("web links") that have no annotation.
@@ -1585,7 +1593,7 @@ type Applied = { inverse: EditOp; pages: number[]; layout?: PageSize[]; content?
 function apply(op: EditOp): Applied {
   const m = M();
   if (op.type === 'setField') changed.forms = true;
-  else if (op.type === 'addAnnot' || op.type === 'removeAnnot' || op.type === 'setAnnot' || op.type === 'updateAnnot') changed.annots = true;
+  else if (op.type === 'addAnnot' || op.type === 'removeAnnot' || op.type === 'setAnnot' || op.type === 'updateAnnot' || op.type === 'setLink') changed.annots = true;
   else changed.pages = true;
   // After page operations every page may have moved: report the new layout.
   const all = () => {
@@ -1757,6 +1765,12 @@ function apply(op: EditOp): Applied {
         }),
       );
       return { inverse: { type: 'setPageBoxes', pages: op.pages, media: old.map((o) => o.media), crop: old.map((o) => o.crop) }, ...all() };
+    }
+    case 'setLink': {
+      checkPages([op.page]);
+      const inv = withPage(op.page, (page) => applySetLink(m, doc, page, op));
+      // Links come with the page's text data, so that is what must be read again.
+      return { inverse: { type: 'setLink', page: op.page, ...inv }, pages: [op.page], content: true };
     }
     case 'setLineText':
     case 'restoreLine': {

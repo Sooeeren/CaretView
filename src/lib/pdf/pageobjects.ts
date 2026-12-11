@@ -4,6 +4,7 @@ import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
 import type { EditOp, FontInfo, LineStyle, PageObjectInfo, PdfRect, RGBA, TextRun, TextSpan } from './protocol';
 import { createMem, type WasmMem } from './wasmmem';
 import { outsideWinAnsi, planFont, standardFontFor, type FontPlan, type StandardFont } from '../edit/fontplan';
+import { wrapWords } from '../edit/paragraphs';
 
 const OBJ_TEXT = 1;
 const OBJ_FORM = 5;
@@ -496,7 +497,8 @@ export function applySetLineText(
     // Turning off a real bold or italic face needs another font: the installed face if there
     // is one, else the closest standard one.
     let face: FontInfo = { ...font, bold: font.bold && wantBold !== false, italic: font.italic && wantItalic !== false };
-    let plan = planFont(face, pieceText, knownChars);
+    // A paragraph edit decides from all its text, so its lines don't end up in different fonts.
+    let plan = planFont(face, !spans && op.planText ? norm(op.planText) : pieceText, knownChars);
     const styleOff = face.bold !== font.bold || face.italic !== font.italic;
     // Turning bold or italic on is faked (outline stroke, slant) unless a real face is installed.
     // A line already faking bold keeps faking it, so its unchanged text looks as before.
@@ -546,6 +548,7 @@ export function applySetLineText(
     runIds: ids,
     ...(style ? { style } : {}),
     ...(spans ? { spans: op.spans } : {}),
+    ...(op.planText ? { planText: op.planText } : {}),
   };
   // PDFium can read neither character spacing (Tc) nor word spacing (Tw) and has no setter, so
   // a re-created object loses them and shrinks. Measure the original now to put the width back.
@@ -860,6 +863,7 @@ export function applyRestoreLine(m: WrappedPdfiumModule, page: number, op: Resto
       text: op.expect,
       ...(op.style ? { style: op.style } : {}),
       ...(op.spans ? { spans: op.spans } : {}),
+      ...(op.planText ? { planText: op.planText } : {}),
     },
   };
 }
@@ -875,6 +879,144 @@ export function applyLineOp(
   fonts?: FontLookup,
 ): { inverse: EditOp } {
   return op.type === 'setLineText' ? applySetLineText(m, doc, page, op, trash, known, fonts) : applyRestoreLine(m, page, op, trash);
+}
+
+// ---- paragraphs ----------------------------------------------------------------------
+//
+// A paragraph edit (reflowParagraph) is planned here as ordinary line ops: setLineText for each
+// existing line (empty for the ones no longer needed), and for extra lines first an addTextLine
+// that copies the last line's look, then a setLineText on it. Every font decision, fallback and
+// spacing fix stays in applySetLineText; this only decides what each line says.
+
+type AddTextLine = Extract<EditOp, { type: 'addTextLine' }>;
+type RemoveTextLine = Extract<EditOp, { type: 'removeTextLine' }>;
+type ReflowParagraph = Extract<EditOp, { type: 'reflowParagraph' }>;
+const LINE_ID_KEY = 'CaretViewId';
+
+/** Whether any of the object's marks carries `id` (an object can carry an old one copied along). */
+function carriesId(m: WrappedPdfiumModule, mem: WasmMem, obj: number, id: string): boolean {
+  for (let i = 0, n = m.FPDFPageObj_CountMarks(obj); i < n; i++) {
+    const mk = m.FPDFPageObj_GetMark(obj, i);
+    if (wideOut(m, mem, (b, l, o) => m.FPDFPageObjMark_GetParamStringValue(mk, LINE_ID_KEY, b, l, o)) === id) return true;
+  }
+  return false;
+}
+
+export function applyAddTextLine(m: WrappedPdfiumModule, doc: number, page: number, op: AddTextLine): { inverse: EditOp } {
+  const mem = createMem(m);
+  const like = textObjectAt(m, page, op.like);
+  if (like === null || readText(m, page, like) !== op.likeText) throw new Error(STALE);
+  const obj = m.FPDFPageObj_CreateTextObj(doc, m.FPDFTextObj_GetFont(like), rawSize(m, mem, like) || 1);
+  if (!obj) throw new Error(FAILED);
+  setText(m, mem, obj, op.likeText);
+  copyMarks(m, mem, doc, like, obj);
+  const mx = getMatrix(m, mem, like);
+  setMatrix(m, mem, obj, [mx[0], mx[1], mx[2], mx[3], op.x, op.y]);
+  const fill = getColor(mem, (r, g, b, a) => m.FPDFPageObj_GetFillColor(like, r, g, b, a));
+  const stroke = getColor(mem, (r, g, b, a) => m.FPDFPageObj_GetStrokeColor(like, r, g, b, a));
+  if (fill) m.FPDFPageObj_SetFillColor(obj, ...fill);
+  if (stroke) m.FPDFPageObj_SetStrokeColor(obj, ...stroke);
+  const sw = mem.scratch(4, (p) => (m.FPDFPageObj_GetStrokeWidth(like, p) ? mem.f32(p, 1)[0] : 0));
+  if (sw > 0) m.FPDFPageObj_SetStrokeWidth(obj, sw);
+  const mode = m.FPDFTextObj_GetTextRenderMode(like);
+  if (mode > 0) m.FPDFTextObj_SetTextRenderMode(obj, mode);
+  const mk = m.FPDFPageObj_AddMark(obj, 'Span');
+  if (mk) m.FPDFPageObjMark_SetStringParam(doc, obj, mk, LINE_ID_KEY, op.id);
+  m.FPDFPage_InsertObject(page, obj);
+  if (readText(m, page, obj) !== op.likeText) {
+    m.FPDFPage_RemoveObject(page, obj);
+    m.FPDFPageObj_Destroy(obj);
+    throw new Error(FAILED);
+  }
+  m.FPDFPage_GenerateContent(page);
+  return { inverse: { ...op, type: 'removeTextLine' } };
+}
+
+export function applyRemoveTextLine(m: WrappedPdfiumModule, page: number, op: RemoveTextLine): { inverse: EditOp } {
+  const mem = createMem(m);
+  let removed = 0;
+  for (let i = m.FPDFPage_CountObjects(page) - 1; i >= 0; i--) {
+    const obj = m.FPDFPage_GetObject(page, i);
+    if (!carriesId(m, mem, obj, op.id) || !m.FPDFPage_RemoveObject(page, obj)) continue;
+    m.FPDFPageObj_Destroy(obj);
+    removed++;
+  }
+  if (!removed) throw new Error(STALE);
+  m.FPDFPage_GenerateContent(page);
+  return { inverse: { ...op, type: 'addTextLine' } };
+}
+
+/**
+ * The line ops that redraw a paragraph with `op.text`, in the order they must run: added lines
+ * first (appended after every object), then each line's new text from the highest object
+ * index down, so no edit moves the objects a later one names. Throws, changing nothing, when
+ * the page no longer matches or the lines' objects interleave.
+ */
+export function planReflow(m: WrappedPdfiumModule, doc: number, page: number, op: ReflowParagraph, newId: () => string): EditOp[] {
+  const mem = createMem(m);
+  if (op.lines.length < 1 || !(op.leading > 0) || !(op.right > op.left)) throw new Error(FAILED);
+  const texts = objectTexts(m, page);
+  for (const l of op.lines) {
+    if (!l.runIds.length || l.runIds.length !== l.expect.length) throw new Error(STALE);
+    l.runIds.forEach((id, k) => {
+      const o = textObjectAt(m, page, id);
+      if (o === null || (texts.get(o) ?? '') !== l.expect[k]) throw new Error(STALE);
+    });
+  }
+  // Each line's objects must form a block of indices apart from the others' (they almost
+  // always do: producers write a paragraph line by line).
+  const spans = op.lines.map((l) => [Math.min(...l.runIds), Math.max(...l.runIds)]).sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < spans.length; i++)
+    if (spans[i][0] <= spans[i - 1][1]) throw new Error("This paragraph's lines are stored mixed together, so it can't be re-wrapped. Edit its lines one at a time.");
+
+  // Measure words in the first line's font, size and stretch, the way the edit will draw them.
+  const first = textObjectAt(m, page, op.lines[0].runIds[0])!;
+  const font = m.FPDFTextObj_GetFont(first);
+  const size = rawSize(m, mem, first) || 1;
+  const mx = getMatrix(m, mem, first);
+  const probe = m.FPDFPageObj_CreateTextObj(doc, font, size);
+  if (!probe) throw new Error(FAILED);
+  const widths = new Map<string, number>();
+  const measure = (s: string) => {
+    let w = widths.get(s);
+    if (w !== undefined) return w;
+    setText(m, mem, probe, s);
+    setMatrix(m, mem, probe, [mx[0], mx[1], mx[2], mx[3], 0, 0]);
+    w = boundsWidth(m, mem, probe);
+    widths.set(s, w);
+    return w;
+  };
+  let lines: string[];
+  try {
+    // Bounds cover ink, not advances: a word alone measures short by its side bearings, and a
+    // lone space measures nothing. Between two x's, the difference is the true advance.
+    const xx = measure('xx');
+    const advance = (w: string) => Math.max(0, measure(`x${w}x`) - xx);
+    const space = advance(' ') || 0.28 * size * Math.hypot(mx[2], mx[3]);
+    lines = wrapWords(op.text, advance, space, op.right - op.firstLeft, op.right - op.left);
+  } finally {
+    m.FPDFPageObj_Destroy(probe);
+  }
+  if (lines.length === 1 && !lines[0]) lines = [];
+
+  const planText = lines.join(' ');
+  const ops: EditOp[] = [];
+  const old = op.lines;
+  const last = old[old.length - 1];
+  const lastY = getMatrix(m, mem, textObjectAt(m, page, last.runIds[0])!)[5];
+  const extra = Math.max(0, lines.length - old.length);
+  const count = m.FPDFPage_CountObjects(page);
+  const lineOps: { at: number; op: EditOp }[] = [];
+  for (let j = 0; j < extra; j++) {
+    const id = newId();
+    ops.push({ type: 'addTextLine', page: op.page, like: last.runIds[0], likeText: last.expect[0], x: op.left, y: lastY - op.leading * (j + 1), id });
+    lineOps.push({ at: count + j, op: { type: 'setLineText', page: op.page, runIds: [count + j], expect: [last.expect[0]], text: lines[old.length + j], planText } });
+  }
+  old.forEach((l, i) => {
+    lineOps.push({ at: Math.min(...l.runIds), op: { type: 'setLineText', page: op.page, runIds: l.runIds, expect: l.expect, text: lines[i] ?? '', ...(planText ? { planText } : {}) } });
+  });
+  lineOps.sort((a, b) => b.at - a.at);
+  return [...ops, ...lineOps.map((x) => x.op)];
 }
 
 // ---- images and drawings ---------------------------------------------------------------

@@ -47,7 +47,7 @@ import { missingChars, parseTtf, type Ttf } from './ttf';
 import { createGlyphSource, setUnicodeAppearance, type GlyphSource } from './unicodetext';
 import plexUrl from './fonts/IBMPlexSans-Regular.ttf?url';
 import { assembleText, findAll, type FindOptions } from './text';
-import { applyLineOp, applyObjectOp, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
+import { applyAddTextLine, applyLineOp, applyRemoveTextLine, planReflow, applyObjectOp, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
 
 const FPDF_ANNOT = 0x01;
 const FPDF_LCD_TEXT = 0x02;
@@ -1697,6 +1697,27 @@ function textCounts(pages: number[]): number[] {
 
 type Applied = { inverse: EditOp; pages: number[]; layout?: PageSize[]; content?: boolean };
 
+/**
+ * Ops on one page applied in order as one step. If one fails, those already applied are taken
+ * back (newest first), so the page is as it was. The inverse undoes them newest first.
+ */
+function applyBatch(page: number, ops: EditOp[]): Applied {
+  const inverses: EditOp[] = [];
+  try {
+    for (const o of ops) inverses.push(apply(o).inverse);
+  } catch (e) {
+    for (let i = inverses.length - 1; i >= 0; i--) {
+      try {
+        apply(inverses[i]);
+      } catch {
+        // Nothing more can be done for this one; the rest still go back.
+      }
+    }
+    throw e;
+  }
+  return { inverse: { type: 'batch', page, ops: inverses.reverse() }, pages: [page], content: true };
+}
+
 function apply(op: EditOp): Applied {
   const m = M();
   if (op.type === 'setField') changed.forms = true;
@@ -1948,6 +1969,20 @@ function apply(op: EditOp): Applied {
       for (const p of op.pages) textCache.delete(p);
       const inverse: EditOp = { ...op, type: adding ? 'removePageStamps' : 'addPageStamps' };
       return { inverse, pages: op.pages, content: true };
+    }
+    case 'reflowParagraph': {
+      checkPages([op.page]);
+      // Planned against the page as it is now, then applied as ordinary line ops.
+      return applyBatch(op.page, withPage(op.page, (page) => planReflow(m, doc, page, op, () => crypto.randomUUID())));
+    }
+    case 'batch':
+      checkPages([op.page]);
+      return applyBatch(op.page, op.ops);
+    case 'addTextLine':
+    case 'removeTextLine': {
+      const { inverse } = withPage(op.page, (page) => (op.type === 'addTextLine' ? applyAddTextLine(m, doc, page, op) : applyRemoveTextLine(m, page, op)));
+      textCache.delete(op.page);
+      return { inverse, pages: [op.page], content: true };
     }
     case 'setLineText':
     case 'restoreLine': {

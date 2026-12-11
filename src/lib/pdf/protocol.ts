@@ -294,8 +294,10 @@ export type EditOp =
    * the z-order). `expect[i]` is the current text of `runIds[i]` (TextRun.text): if any differs,
    * the page changed and nothing is done. Empty text removes the line. With `spans` (whose
    * texts join to `text`), each span is drawn as its own object, one after the other.
+   * `planText` (a paragraph edit) picks the font from all of the paragraph's text instead of
+   * this line's, so every line of it falls back to the same font or none does.
    */
-  | { type: 'setLineText'; page: number; runIds: number[]; expect: string[]; text: string; style?: LineStyle; spans?: TextSpan[] }
+  | { type: 'setLineText'; page: number; runIds: number[]; expect: string[]; text: string; style?: LineStyle; spans?: TextSpan[]; planText?: string }
   /** Undo of setLineText (built by the worker, never by the UI). */
   | {
       type: 'restoreLine';
@@ -322,7 +324,33 @@ export type EditOp =
       runIds: number[];
       runTexts: string[];
       style?: LineStyle;
+      planText?: string;
     }
+  /**
+   * Re-wrap a paragraph (paragraphs.ts): its lines (runIds and their texts, as in setLineText,
+   * top to bottom) are redrawn with `text` wrapped from `firstLeft` (first line) and `left`
+   * (the rest) to `right`, `leading` apart. Lines it no longer needs go; extra ones are added
+   * below in the last line's look. The worker turns it into a batch of line ops.
+   */
+  | {
+      type: 'reflowParagraph';
+      page: number;
+      lines: { runIds: number[]; expect: string[] }[];
+      text: string;
+      firstLeft: number;
+      left: number;
+      right: number;
+      leading: number;
+    }
+  /** Several ops on one page applied in order as one; the inverse of a reflow. */
+  | { type: 'batch'; page: number; ops: EditOp[] }
+  /**
+   * A new text object in the look of the object `like` (whose text is `likeText`), reading
+   * `likeText`, with its baseline start at (x, y); marked with `id`. A paragraph edit then sets
+   * its text with setLineText. Its inverse removes what carries `id`.
+   */
+  | { type: 'addTextLine'; page: number; like: number; likeText: string; x: number; y: number; id: string }
+  | { type: 'removeTextLine'; page: number; like: number; likeText: string; x: number; y: number; id: string }
   /**
    * Move and resize the objects `ids` (from pageObjects) together, so the box `from` becomes
    * `to`. `kinds[i]` is the kind pageObjects listed for `ids[i]`: if the page no longer has

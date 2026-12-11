@@ -430,6 +430,8 @@ export type ToWorker =
   | { type: 'loadSource'; reqId: number; data: ArrayBuffer }
   /** Copy pages into a new PDF and return its bytes (extract, split). */
   | { type: 'extract'; reqId: number; pages: number[] }
+  /** A new PDF with the pages laid out `cols` × `rows` per sheet, in `order` (-1: a blank). */
+  | { type: 'impose'; reqId: number; order: number[]; cols: number; rows: number; width: number; height: number }
   /** The box around everything drawn on each page (for trimming margins); null if blank. */
   | { type: 'contentBoxes'; reqId: number; pages: number[] }
   /** A whole page as an encoded picture, for printing and image export. */

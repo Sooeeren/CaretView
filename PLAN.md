@@ -426,6 +426,8 @@ Each milestone ends with a usable app.
 - Checked in the browser build: text watermark, preview against result, undo.
 - Done: page numbers, headers and footers, and Bates numbers (Document → Page Numbers, Headers and Bates…), which also covers §2.7's "Page numbers and headers". Six positions along the top and bottom edges, each a template with {page}, {pages}, {label}, {date}, {file} and {bates} (prefix, start, digits, suffix; it counts on across the chosen pages). Drawn as page content in a standard font, marked as Header or Footer artifacts with our id, along the shown edges of rotated pages; one undo step.
 - Checked in the browser build: Bates number on the Word fixture.
+- Done: 2 and 4 pages per sheet and booklets (Document → Pages → Save … per Sheet / Save as Booklet…), saved as a new PDF on A4 or Letter (whichever the document uses). Booklets are in saddle-stitch order, padded with blanks to a multiple of four. Annotations aren't carried onto the sheets (PDFium's ImportNPagesToOne draws page content only): flatten first to keep them.
+- Not yet checked by hand: printing a booklet double-sided.
 
 ---
 

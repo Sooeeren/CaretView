@@ -12,6 +12,7 @@
   import { drawStamp, pictureFromBlob, pictureFromCanvas, pictureFromDataUrl, rectAround, rgbaOf, STAMPS, today, type Picture } from '$lib/edit/images';
   import { signatures } from '$lib/edit/library.svelte';
   import { clipboardText, copied, copyObjects, nextPaste } from '$lib/edit/clipboard';
+  import { bookletOrder, layoutGrid, PAPER, type Layout } from '$lib/edit/imposition';
   import { pageRectToView } from '$lib/pdf/coords';
   import About from '$lib/about/About.svelte';
   import Preferences from '$lib/ui/Preferences.svelte';
@@ -1093,6 +1094,29 @@
     }
   }
 
+  /** Save a copy with 2 or 4 pages per sheet, or as a booklet (M9). */
+  async function imposePages(layout: Layout) {
+    const t = active;
+    if (!t) return;
+    if (!(await confirmUnprotectedCopy(t))) return;
+    try {
+      await t.history.idle();
+      const count = t.doc.pages.length;
+      const order = layout === 'booklet' ? bookletOrder(count) : [...Array(count).keys()];
+      const { cols, rows, landscape } = layoutGrid(layout);
+      // The document's own paper: Letter if its first page is Letter-wide, otherwise A4.
+      const p0 = t.doc.pages[0];
+      const paper = p0 && Math.abs(Math.min(p0.width, p0.height) - 612) < 4 ? PAPER.letter : PAPER.a4;
+      const [w, h] = landscape ? [paper.height, paper.width] : [paper.width, paper.height];
+      const data = await t.engine.impose(order, cols, rows, w, h);
+      const suffix = layout === 'booklet' ? 'booklet' : `${cols * rows} per sheet`;
+      const path = await savePdfAs(data, `${baseName(t)} (${suffix}).pdf`, null);
+      if (path !== null) flash(layout === 'booklet' ? 'Booklet saved: print double-sided, flip on the short edge, fold' : 'Saved');
+    } catch (e) {
+      report(e);
+    }
+  }
+
   async function splitDocument() {
     const t = active;
     if (!t) return;
@@ -1297,6 +1321,9 @@
     delete_page: () => pageOp('Delete page', { type: 'deletePages', pages: [page] }),
     duplicate_page: () => pageOp('Duplicate page', { type: 'duplicatePages', pages: [page] }),
     extract_page: () => extractPages([page]),
+    nup_two: () => imposePages('two'),
+    nup_four: () => imposePages('four'),
+    booklet: () => imposePages('booklet'),
     split: () => hasDoc && splitDocument(),
     trim_margins: async () => {
       const t = active;
@@ -1551,6 +1578,10 @@
             { sep: true },
             { id: 'extract_page', label: 'Extract This Page…', disabled: !hasDoc },
             { id: 'split', label: 'Split Document…', disabled: !hasDoc || pages.length < 2 },
+            { sep: true },
+            { id: 'nup_two', label: 'Save 2 Pages per Sheet…', disabled: !hasDoc || pages.length < 2 },
+            { id: 'nup_four', label: 'Save 4 Pages per Sheet…', disabled: !hasDoc || pages.length < 2 },
+            { id: 'booklet', label: 'Save as Booklet…', disabled: !hasDoc || pages.length < 2 },
 
           ],
         },

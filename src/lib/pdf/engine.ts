@@ -205,6 +205,11 @@ export class PdfEngine {
   }
 
   /** Copy pages into a new PDF (for extracting and splitting). */
+  /** A new PDF with several pages per sheet (see the worker's impose). */
+  impose(order: number[], cols: number, rows: number, width: number, height: number): Promise<ArrayBuffer> {
+    return this.request<ArrayBuffer>((reqId) => ({ type: 'impose', reqId, order, cols, rows, width, height })).promise;
+  }
+
   extract(pages: number[]): Promise<ArrayBuffer> {
     return this.request<ArrayBuffer>((reqId) => ({ type: 'extract', reqId, pages })).promise;
   }

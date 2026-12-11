@@ -1513,6 +1513,39 @@ function extract(pages: number[]): ArrayBuffer {
   }
 }
 
+/**
+ * Several pages per sheet, as a new document: the pages are copied in `order` (blanks the
+ * size of the first page), then PDFium draws each group of cols × rows onto one sheet.
+ * Annotations aren't carried onto the sheets; flatten first to keep them.
+ */
+function impose(order: number[], cols: number, rows: number, width: number, height: number): ArrayBuffer {
+  const m = M();
+  const tmp = m.FPDF_CreateNewDocument();
+  let out = 0;
+  try {
+    const first = scratch(8, (p) => (m.FPDF_GetPageSizeByIndexF(doc, 0, p) ? [...f32(p, 2)] : [612, 792]));
+    let n = 0;
+    for (let i = 0; i < order.length; ) {
+      if (order[i] < 0) {
+        m.FPDF_ClosePage(m.FPDFPage_New(tmp, n++, first[0], first[1]));
+        i++;
+        continue;
+      }
+      // Copy runs of real pages in one call.
+      const run: number[] = [];
+      while (i < order.length && order[i] >= 0) run.push(order[i++]);
+      importPages(tmp, doc, run, n);
+      n += run.length;
+    }
+    out = m.FPDF_ImportNPagesToOne(tmp, width, height, cols, rows);
+    if (!out) throw new Error("Couldn't lay out the pages");
+    return saveDoc(out);
+  } finally {
+    if (out) m.FPDF_CloseDocument(out);
+    m.FPDF_CloseDocument(tmp);
+  }
+}
+
 function loadSource(bytes: Uint8Array): { id: number; pages: number } {
   const m = M();
   const ptr = malloc(bytes.length);
@@ -2082,6 +2115,12 @@ function handle(msg: ToWorker) {
     case 'extract':
       now(msg.reqId, () => {
         const data = extract(msg.pages);
+        post({ type: 'saved', reqId: msg.reqId, data }, [data]);
+      });
+      break;
+    case 'impose':
+      now(msg.reqId, () => {
+        const data = impose(msg.order, msg.cols, msg.rows, msg.width, msg.height);
         post({ type: 'saved', reqId: msg.reqId, data }, [data]);
       });
       break;

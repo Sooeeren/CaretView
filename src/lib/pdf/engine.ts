@@ -85,6 +85,7 @@ export class PdfEngine {
         case 'saved': return p.resolve(msg.data);
         case 'source': return p.resolve({ id: msg.id, pages: msg.pages });
         case 'rects': return p.resolve(msg.rects);
+        case 'counts': return p.resolve(msg.counts);
         case 'image': return p.resolve({ blob: msg.blob, width: msg.width, height: msg.height });
         case 'error':
           if (msg.code === 'password') return p.reject(new PasswordError(msg.message));
@@ -244,6 +245,11 @@ export class PdfEngine {
   /** The box around each page's visible content (null for blank pages). */
   contentBoxes(pages: number[]): Promise<(PdfRect | null)[]> {
     return this.request<(PdfRect | null)[]>((reqId) => ({ type: 'contentBoxes', reqId, pages })).promise;
+  }
+
+  /** How many characters of text each page has; 0 means it needs OCR to be searchable. */
+  textCounts(pages: number[]): Promise<number[]> {
+    return this.request<number[]>((reqId) => ({ type: 'textCounts', reqId, pages })).promise;
   }
 
   /**

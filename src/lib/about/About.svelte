@@ -133,6 +133,7 @@
         <li><strong>EmbedPDF</strong> PDFium WebAssembly build <span class="muted">MIT</span></li>
         <li><strong>Tauri</strong> app shell <span class="muted">MIT / Apache-2.0</span></li>
         <li><strong>Svelte</strong> and SvelteKit <span class="muted">MIT</span></li>
+        <li><strong>Tesseract</strong> and <strong>tesseract.js</strong>, with their trained language data, for Recognize Text <span class="muted">Apache-2.0</span></li>
         <li><strong>IBM Plex Sans</strong>, for text boxes in other scripts <span class="muted">SIL Open Font License 1.1</span></li>
       </ul>
     </section>

@@ -147,7 +147,7 @@ These rules decide the trade-offs further down.
 | Your page bookmarks | Ctrl+D marks the page you're on. Marked pages get a ribbon in the thumbnails and a list at the top of the Outline panel. Kept in the app, not the PDF | P1 |
 | Edit bookmarks | Add, rename and drag bookmarks in the outline panel | P1 |
 | Export pages as images | PNG or JPEG at a chosen DPI | P1 |
-| OCR | `tesseract.js` (WASM) adds an invisible text layer to scanned pages so they can be searched and highlighted | P2 |
+| OCR ✅ | Tools → Recognize Text (OCR). `tesseract.js` (WASM) adds an invisible text layer to scanned pages so they can be searched, selected and highlighted (see "Notes on OCR" below) | P2 |
 | True redaction | Permanently removes the content under a box, not just covers it. Needs research (see §8) | P2 |
 | Compare two PDFs | A visual diff overlay that tints changed pixels | P2 |
 | Password open | Open encrypted PDFs (PDFium already supports this) | P1 |
@@ -334,7 +334,7 @@ Each milestone ends with a usable app.
 | **M4** ✅ | Text, images, signatures | Text box, typewriter, sticky notes, image insert, signatures, stamps, callouts | A paper form can be filled in and signed in under a minute |
 | **M5** ✅ | Shapes and pages | Shapes, snapping, page organizer, insert/extract/merge/split, crop | 3 PDFs can be merged and reordered without leaving the app |
 | **M6** 🚧 | Forms and polish | AcroForm fill and flatten, tabs, command palette, settings, file association, recent files, themes, night reading, presentation mode | Ready for daily use as the default PDF app |
-| **M7** | Extras | OCR, measuring, compare, read aloud, reading ruler, split view, redaction research, history timeline | Picked from based on what turns out most useful |
+| **M7** 🚧 | Extras | OCR ✅, measuring, compare, read aloud, reading ruler, split view, redaction research, history timeline | Picked from based on what turns out most useful |
 | **M8** ✅ | Edit page content | Edit the words already on a page, restyle a line, move, resize and delete images and drawings (§10). All built; checked on Word and Chrome PDFs (Japanese included) and rotated pages. LaTeX, LibreOffice, a real signed PDF, Edge and Acrobat are still to check | A sentence in a Word-made PDF can be reworded and saved, and it looks the same in Edge and Acrobat |
 | **M9** 🚧 | Document editing tools | Everything in §2.11, built in this order: links, copy and paste, find and replace, watermark, paragraph reflow, then the rest. Also the planned drag-to-crop, headers and page numbers, field creation and redaction | Each tool works in the desktop app and its result looks the same in Edge |
 
@@ -413,6 +413,16 @@ Each milestone ends with a usable app.
 - Still to check in the desktop app: moving a clean and a changed tab, closing windows, reopening last session's tabs, and the jump list after installing.
 - Still to do (so M6 is in progress, not ticked): night reading, presentation mode and the other items still declared as *M6* in `src/routes/+page.svelte` (hidden in the menus until built).
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
+
+**Notes on OCR (M7, done):**
+
+- Tools → Recognize Text (OCR)…, also in the command palette. It offers the pages without text (or the current page, or a range; pages that already have text are always skipped, so text is never doubled) and the languages to read: English, German, French, Spanish, Italian, Portuguese and Dutch are bundled (the accurate `best_int` models, about 13 MB). The computer's language is ticked along with English the first time.
+- Each page is drawn at 300 dpi by the PDF worker (capped at 40 megapixels) and read by tesseract.js in one or two Web Workers of its own (LSTM engine, `user_defined_dpi` 300). Its worker, engine (SIMD build, or the plain one where wasm SIMD is missing) and models are copied from `node_modules` to `static/ocr/` by `scripts/copy-ocr.ts` before dev, build, check and test, so nothing is fetched at run time.
+- The words are laid over the page as invisible text (render mode 3), one text object per word, stretched to the word's box on the scan and sized from the line's height, with a space after each word but the last on a line (`src/lib/ocr/layout.ts`, `src/lib/pdf/ocrtext.ts`). Helvetica for WinAnsi text, the bundled Plex as an embedded CID font for other letters. Each object carries our id in a `/Span` mark (not `/Artifact`, which screen readers skip), so the run is one undo step that removes exactly its objects. Very low-confidence words without letters or digits (specks, rules, photos) are dropped.
+- Stop keeps the pages already read and adds those.
+- Tested end to end in Vitest (`ocrtext.test.ts`): a Word page rasterised to a scan reads back word for word, search hits cover the printed words, the page renders identically, the text survives save and reopen, undo removes every object, and the same on a scan stored sideways with /Rotate 90. Checked in the browser build: OCR on a two-page scan, search, undo, redo; no request leaves the app.
+- Not done yet: automatic straightening of skewed scans (deskew, listed under M9), detecting pages scanned upside down, languages beyond the bundled seven, and redoing OCR on pages that already have a text layer.
+- The search panel now searches again when a page's text changes (OCR, Edit Text, watermarks, their undo); before, its list went stale until the query changed.
 
 **M9 still to build** (tick off here as each one lands):
 

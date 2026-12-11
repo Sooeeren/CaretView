@@ -38,6 +38,7 @@ import { addPopup, linkReply, popupRect, replyIndices } from './annotlinks';
 import { annotId, applySetLink } from './linkannots';
 import { addWatermark, removeWatermark } from './watermark';
 import { addPageStamps } from './pagestamp';
+import { addOcrText } from './ocrtext';
 import { resizeDocument } from './resize';
 import { faceKey } from '../edit/sysfonts';
 import { addAttachment, getMeta, listAttachments, readAttachment, removeAttachment, scriptCount, setMeta } from './docdata';
@@ -1665,6 +1666,45 @@ function checkPages(pages: number[], count = M().FPDF_GetPageCount(doc)) {
     if (!Number.isInteger(p) || p < 0 || p >= count) throw new Error("That page isn't in the document any more");
 }
 
+/**
+ * Fonts for OCR text: Helvetica for what WinAnsi can encode (nothing embedded, since the text is
+ * invisible), the bundled Plex as a Unicode (CID) font for the rest, so Polish or Czech words
+ * keep every letter. Plex is embedded once per document, like an installed font.
+ */
+function ocrFonts() {
+  const m = M();
+  let helv = 0;
+  return {
+    fontFor(text: string): number {
+      if (outsideWinAnsi(text).length && plex) {
+        const key = faceKey('IBMPlexSans', false, false);
+        if (!fontBytes.has(key)) fontBytes.set(key, plex.bytes);
+        const f = installedFont('IBMPlexSans', false, false);
+        if (f) return f;
+      }
+      return (helv ||= m.FPDFText_LoadStandardFont(doc, 'Helvetica'));
+    },
+    close() {
+      if (helv) m.FPDFFont_Close(helv);
+    },
+  };
+}
+
+/** Characters on each page, as PDFium extracts them (generated spaces and breaks included). */
+function textCounts(pages: number[]): number[] {
+  const m = M();
+  return pages.map((p) =>
+    withPage(p, (page) => {
+      const tp = m.FPDFText_LoadPage(page);
+      try {
+        return tp ? Math.max(0, m.FPDFText_CountChars(tp)) : 0;
+      } finally {
+        if (tp) m.FPDFText_ClosePage(tp);
+      }
+    }),
+  );
+}
+
 type Applied = { inverse: EditOp; pages: number[]; layout?: PageSize[]; content?: boolean };
 
 function apply(op: EditOp): Applied {
@@ -1867,6 +1907,28 @@ function apply(op: EditOp): Applied {
       // Text watermarks are text: search must read these pages again.
       for (const p of op.pages) textCache.delete(p);
       const inverse: EditOp = { type: adding ? 'removeWatermark' : 'addWatermark', pages: op.pages, spec: op.spec };
+      return { inverse, pages: op.pages, content: true };
+    }
+    case 'addOcrText':
+    case 'removeOcrText': {
+      checkPages(op.pages);
+      if (op.words.length !== op.pages.length) throw new Error("The recognised words don't match the pages");
+      const adding = op.type === 'addOcrText';
+      const done: number[] = [];
+      const fonts = ocrFonts();
+      try {
+        op.pages.forEach((p, i) => {
+          withPage(p, (page) => (adding ? addOcrText(m, doc, page, op.id, op.words[i], fonts.fontFor) : removeWatermark(m, page, op.id)));
+          done.push(p);
+        });
+      } catch (e) {
+        if (adding) for (const p of done) withPage(p, (page) => removeWatermark(m, page, op.id));
+        throw e;
+      } finally {
+        fonts.close();
+      }
+      for (const p of op.pages) textCache.delete(p);
+      const inverse: EditOp = { ...op, type: adding ? 'removeOcrText' : 'addOcrText' };
       return { inverse, pages: op.pages, content: true };
     }
     case 'addAttachment':
@@ -2217,6 +2279,9 @@ function handle(msg: ToWorker) {
       break;
     case 'contentBoxes':
       now(msg.reqId, () => post({ type: 'rects', reqId: msg.reqId, rects: msg.pages.map(contentBox) }));
+      break;
+    case 'textCounts':
+      now(msg.reqId, () => post({ type: 'counts', reqId: msg.reqId, counts: textCounts(msg.pages) }));
       break;
   }
 }

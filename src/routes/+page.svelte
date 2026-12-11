@@ -20,6 +20,8 @@
   import SetupAssistant from '$lib/ui/SetupAssistant.svelte';
   import PrintDialog from '$lib/ui/PrintDialog.svelte';
   import WatermarkDialog from '$lib/ui/WatermarkDialog.svelte';
+  import OcrDialog from '$lib/ui/OcrDialog.svelte';
+  import { OcrCancelled, recognizePages, type OcrProgress } from '$lib/ocr/ocr';
   import PageTextDialog from '$lib/ui/PageTextDialog.svelte';
   import PropertiesDialog from '$lib/ui/PropertiesDialog.svelte';
   import RecentPreview from '$lib/ui/RecentPreview.svelte';
@@ -113,6 +115,7 @@
   let setupOpen = $state(localStorage.getItem('pdfreader.setupDone') !== '1');
   let printOpen = $state(false);
   let watermarkOpen = $state(false);
+  let ocrOpen = $state(false);
   let pageTextOpen = $state(false);
   let propsOpen = $state(false);
   let paletteOpen = $state(false);
@@ -853,6 +856,42 @@
     return ok;
   }
 
+  /**
+   * Recognize Text: read the pages, then add every page's words as one undo step. A stopped
+   * run keeps the pages it finished, so a long document isn't lost to a late Stop.
+   */
+  async function runOcr(list: number[], langs: string[], progress: (p: OcrProgress) => void, signal: AbortSignal): Promise<void> {
+    const t = active;
+    if (!t) return;
+    const d = t.doc;
+    // Asked before reading, not after minutes of work: signed documents warn first.
+    if (!(await d.allowContentEdit())) return;
+    let result;
+    let stopped = false;
+    try {
+      result = await recognizePages(t.engine, list, langs, progress, signal);
+    } catch (e) {
+      if (!(e instanceof OcrCancelled)) throw e;
+      result = e.partial;
+      stopped = true;
+    }
+    if (!result.pages.length) {
+      if (stopped) return;
+      throw new Error(list.length === 1 ? 'No text was found on the page' : 'No text was found on these pages');
+    }
+    const n = result.pages.length;
+    const ok = await d.edit(n === 1 ? 'Recognize text' : `Recognize text on ${n} pages`, {
+      type: 'addOcrText',
+      id: crypto.randomUUID(),
+      pages: result.pages,
+      words: result.words,
+    });
+    if (!ok) throw new Error('The text couldn’t be added');
+    const found = result.words.reduce((s, w) => s + w.length, 0);
+    const pagesMsg = n === 1 ? `page ${pageLabel(pages, result.pages[0])}` : `${n} pages`;
+    flash(stopped ? `Stopped: text added to ${pagesMsg}` : `Recognized ${found.toLocaleString()} words on ${pagesMsg}`);
+  }
+
   async function addPageText(style: Omit<PageStampStyle, 'id'>, list: number[], texts: Partial<Record<Slot, string>>[]): Promise<boolean> {
     const d = doc;
     if (!(await d.allowContentEdit())) return false;
@@ -1287,7 +1326,7 @@
         await t.doc.ensureTextLines(p);
         all.push(t.doc.textLines.get(p)?.lines ?? []);
       }
-      if (!all.some((l) => l.length)) return flash('This document has no text to export (a scan needs OCR first)');
+      if (!all.some((l) => l.length)) return flash('This document has no text yet: use Tools → Recognize Text (OCR) first');
       const text = exportText(all, { markdown });
       if (await saveText(text, `${baseName(t)}.${markdown ? 'md' : 'txt'}`, markdown ? 'md' : 'txt', markdown ? 'Markdown' : 'Text')) flash('Exported');
     } catch (e) {
@@ -1424,6 +1463,7 @@
     setup: () => (setupOpen = true),
     print: () => hasDoc && (printOpen = true),
     add_watermark: () => hasDoc && (watermarkOpen = true),
+    recognize_text: () => hasDoc && (ocrOpen = true),
     page_text: () => hasDoc && (pageTextOpen = true),
     properties: () => hasDoc && (propsOpen = true),
     nav_back: () => navigate(-1),
@@ -1624,7 +1664,7 @@
         { sep: true },
         { heading: 'More' },
         { id: 'palette', label: 'Command Palette…', kbd: 'Ctrl+K' },
-        soon('Recognize Text (OCR)', 'M7'),
+        { id: 'recognize_text', label: 'Recognize Text (OCR)…', disabled: !hasDoc },
         soon('Compare Two PDFs', 'M7'),
         soon('Read Aloud', 'M7'),
         soon('Redact', 'M7'),
@@ -1872,7 +1912,7 @@
   );
 
   function onKey(e: KeyboardEvent) {
-    if (dialog || paletteOpen || prefsOpen || printOpen || setupOpen || watermarkOpen || pageTextOpen || propsOpen) return;
+    if (dialog || paletteOpen || prefsOpen || printOpen || setupOpen || watermarkOpen || ocrOpen || pageTextOpen || propsOpen) return;
     const typing = isTextField(e.target);
     if (e.key === 'F4') return (e.preventDefault(), command('toggle_panel'));
     if (e.key === 'F3') return (e.preventDefault(), command(e.shiftKey ? 'find_prev' : 'find_next'));
@@ -2223,6 +2263,14 @@
     pageSize={pages[page] ?? { width: 612, height: 792 }}
     pickImage={() => editActions.pickImage()}
     onapply={addWatermark}
+  />
+  <OcrDialog
+    bind:open={ocrOpen}
+    count={pages.length}
+    current={page}
+    currentLabel={pageLabel(pages, page)}
+    textCounts={() => active!.engine.textCounts([...pages.keys()])}
+    onrun={runOcr}
   />
   <PrintDialog bind:open={printOpen} engine={active?.engine ?? null} count={pages.length} current={page} currentLabel={pageLabel(pages, page)} />
   <Preferences bind:open={prefsOpen} {theme} ontheme={setTheme} {accent} onaccent={setAccent} {accountName} {dark} />

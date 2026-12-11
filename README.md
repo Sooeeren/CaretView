@@ -272,4 +272,6 @@ the setup commands, the architecture rules and how commits credit the model.
 ## License
 
 [MIT](LICENSE) © Sooeeren. Text boxes use [IBM Plex Sans](https://github.com/IBM/plex)
-(SIL Open Font License).
+(SIL Open Font License). Recognize Text uses [Tesseract](https://github.com/tesseract-ocr/tesseract)
+through [tesseract.js](https://github.com/naptha/tesseract.js), with their language data
+(Apache-2.0).

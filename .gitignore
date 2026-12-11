@@ -14,3 +14,6 @@ vite.config.ts.timestamp-*
 
 # Test PDFs are generated: node samples/make-test-pdf.mjs samples/test-300-pages.pdf
 /samples/*.pdf
+
+# Copied from node_modules by scripts/copy-ocr.ts before dev/build/check/test
+/static/ocr

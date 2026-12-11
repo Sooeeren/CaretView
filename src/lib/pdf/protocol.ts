@@ -3,6 +3,7 @@
 
 import type { PageRef } from './pagerefs';
 import type { WatermarkSpec } from './watermark';
+import type { OcrWord } from '../ocr/layout';
 import type { PageStampStyle } from './pagestamp';
 import type { Slot } from '../edit/pagetext';
 import type { AttachmentInfo, MetaKey } from './docdata';
@@ -337,6 +338,12 @@ export type EditOp =
   /** Draw a watermark on pages as page content (watermark.ts); its inverse removes it by id. */
   | { type: 'addWatermark'; pages: number[]; spec: WatermarkSpec }
   | { type: 'removeWatermark'; pages: number[]; spec: WatermarkSpec }
+  /**
+   * OCR's invisible text layer (ocrtext.ts): words[i] goes on pages[i]. The words travel with
+   * the op so redo doesn't recognise the pages again; the inverse removes the layer by id.
+   */
+  | { type: 'addOcrText'; id: string; pages: number[]; words: OcrWord[][] }
+  | { type: 'removeOcrText'; id: string; pages: number[]; words: OcrWord[][] }
   /** Page numbers, headers, footers, Bates numbers (pagestamp.ts): texts[i] goes on pages[i]. */
   | { type: 'addPageStamps'; pages: number[]; style: PageStampStyle; texts: Partial<Record<Slot, string>>[] }
   | { type: 'removePageStamps'; pages: number[]; style: PageStampStyle; texts: Partial<Record<Slot, string>>[] }
@@ -454,6 +461,8 @@ export type ToWorker =
   | { type: 'resize'; reqId: number; width: number; height: number }
   /** The box around everything drawn on each page (for trimming margins); null if blank. */
   | { type: 'contentBoxes'; reqId: number; pages: number[] }
+  /** How many characters of text each page has (0 for a scan without a text layer). */
+  | { type: 'textCounts'; reqId: number; pages: number[] }
   /** A whole page as an encoded picture, for printing and image export. */
   | { type: 'pageImage'; reqId: number; page: number; scale: number; annots: boolean; format: 'image/png' | 'image/jpeg'; quality?: number };
 
@@ -480,6 +489,7 @@ export type FromWorker =
   | { type: 'applied'; reqId: number; inverse: EditOp; pages: number[]; layout?: PageSize[]; content?: boolean }
   | { type: 'source'; reqId: number; id: number; pages: number }
   | { type: 'rects'; reqId: number; rects: (PdfRect | null)[] }
+  | { type: 'counts'; reqId: number; counts: number[] }
   | { type: 'saved'; reqId: number; data: ArrayBuffer }
   | ({ type: 'saveMode'; reqId: number } & SaveMode)
   | { type: 'image'; reqId: number; blob: Blob; width: number; height: number }

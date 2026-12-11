@@ -414,6 +414,25 @@ Each milestone ends with a usable app.
 - Still to do (so M6 is in progress, not ticked): night reading, presentation mode and the other items still declared as *M6* in `src/routes/+page.svelte` (hidden in the menus until built).
 - Checked in the desktop debug build: saving in place with several tabs, and reopening from recent files.
 
+**M9 still to build** (tick off here as each one lands):
+
+- [ ] Paragraph reflow: edit a whole paragraph and re-wrap its lines
+- [ ] More text styling for page text: colour, size, underline, strikethrough
+- [ ] Add new text to the page itself (not as an annotation)
+- [ ] Format painter: copy one annotation's style onto others
+- [ ] Bulleted and numbered lists in text boxes
+- [ ] Group and lock annotations
+- [ ] Table of contents page made from the outline
+- [ ] Shrink file size (recompress images, drop unused objects)
+- [ ] Markdown to PDF
+- [ ] Straighten scanned pages (deskew)
+- [ ] Drag-to-crop pages
+- [ ] Create form fields
+- [ ] Redaction (removes the content underneath, not just covers it)
+- [ ] Check by hand in the desktop app: printing a booklet double-sided, Replace Picture, Ctrl+V pasting annotations
+
+Done so far: links, copy and paste, find and replace, watermarks, page numbers/headers/Bates, 2 or 4 pages per sheet and booklets, document properties and attachments, remove hidden data, text export, align and distribute, replace picture, resize to A4 or Letter.
+
 **Notes on M9 (in progress):**
 
 - Done: links (Content → Link). Drag a box (or click for a line-sized one), type a web address or a page ("12", "p. 12", "page iv"); click an existing link to change or remove it. Each is one undo step (`setLink`: remove and/or add). Links are borderless `/Link` annotations with a URI or GoTo/XYZ action (`src/lib/pdf/linkannots.ts`). Changing a link from another app rewrites it, so its border style and quad points aren't kept. Plain-text web addresses are shown but can't be edited, since they aren't annotations.

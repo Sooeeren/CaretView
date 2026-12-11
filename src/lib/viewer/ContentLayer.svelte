@@ -27,6 +27,8 @@
   import { tools } from '$lib/tools.svelte';
   import type { OverlayActions } from './PageOverlay.svelte';
   import TextLineEditor, { type Saved } from './TextLineEditor.svelte';
+  import ParagraphEditor from './ParagraphEditor.svelte';
+  import { findParagraphs, paragraphOf, type Paragraph } from '$lib/edit/paragraphs';
   import type { LineActions } from '$lib/doc.svelte';
   import type { LineStyle } from '$lib/pdf/protocol';
   import { planFont } from '$lib/edit/fontplan';
@@ -156,6 +158,10 @@
    */
   // Raw: the line is cached data, not something to deep-proxy on every open.
   let editing = $state.raw<{ line: TextLine; initial: string } | null>(null);
+  /** The open paragraph editor (Edit Paragraph), the same way. */
+  let editingPara = $state.raw<{ para: Paragraph } | null>(null);
+  // Paragraphs are inferred for level text on upright pages only (paragraphs.ts).
+  const paragraphs = $derived(geo && geo.rotation === 0 ? findParagraphs(lines) : []);
 
   // While an edit on this page is with the worker (and until the page's lines are read
   // again), every line object on hand is stale: its runIds and texts describe the page
@@ -173,7 +179,10 @@
   $effect(() => () => (gone = true));
 
   $effect(() => {
-    if (!active || !geo) editing = null;
+    if (!active || !geo) {
+      editing = null;
+      editingPara = null;
+    }
   });
 
   /**
@@ -399,7 +408,33 @@
     open(l, l.text);
   }
 
-  const actions: LineActions = { restyle, open: openLine };
+  /** Free space under a paragraph's last line before the next text that shares its columns. */
+  function roomBelow(p: Paragraph): number {
+    const last = p.lines[p.lines.length - 1];
+    let room = Infinity;
+    for (const l of lines) {
+      if (p.lines.includes(l) || l.bounds.top >= last.baseline.y) continue;
+      if (l.bounds.right <= p.left || l.bounds.left >= p.right) continue;
+      // The next line can start a leading below the last; any closer is already "taken".
+      room = Math.min(room, last.baseline.y - l.bounds.top - (p.leading - p.lines[0].fontSize));
+    }
+    return Math.max(0, room);
+  }
+
+  /** "Edit Paragraph": open the paragraph editor on the paragraph holding this line. */
+  function openParagraph(runIds: number[]) {
+    if (!active || settling || editing || editingPara) return;
+    const para = paragraphOf(paragraphs, runIds[0]);
+    if (!para) return;
+    select(undefined);
+    const show = () => {
+      if (!gone && active) editingPara = { para };
+    };
+    if (doc.signatures && !doc.contentEditWarned) void confirmed().then((ok) => ok && show());
+    else show();
+  }
+
+  const actions: LineActions = { restyle, open: openLine, openParagraph, hasParagraph: (runIds) => !!paragraphOf(paragraphs, runIds[0]) };
   $effect(() => {
     if (!active) return;
     const d = doc;
@@ -672,6 +707,8 @@
       if (objectAt(objects, at)?.hasText) flash?.("This text is inside an embedded graphic and can't be edited yet");
       return;
     }
+    // Shift+double-click edits the whole paragraph the line is in.
+    if (e.shiftKey && paragraphOf(paragraphs, l.runIds[0])) return openParagraph(l.runIds);
     pick(l, at);
     open(l, l.text);
   }
@@ -727,7 +764,20 @@
   onpointerleave={() => (hover = null)}
 >
   {#if active && geo}
-    {#if editing}
+    {#if editingPara}
+      {@const ep = editingPara}
+      <ParagraphEditor
+        para={ep.para}
+        room={roomBelow(ep.para)}
+        {page}
+        {scale}
+        {geo}
+        {doc}
+        {flash}
+        onclose={() => editingPara === ep && (editingPara = null)}
+        onsaving={onSaving}
+      />
+    {:else if editing}
       {@const ed = editing}
       <TextLineEditor
         line={ed.line}

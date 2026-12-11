@@ -24,6 +24,10 @@ export interface LineActions {
   restyle(style: LineStyle, runIds: number[]): Promise<void>;
   /** Select this line and open the inline editor on it. */
   open(runIds: number[]): void;
+  /** Whether the line is part of a paragraph of two or more lines (paragraphs.ts). */
+  hasParagraph(runIds: number[]): boolean;
+  /** Open the paragraph editor on the paragraph holding this line. */
+  openParagraph(runIds: number[]): void;
 }
 
 export class DocState {

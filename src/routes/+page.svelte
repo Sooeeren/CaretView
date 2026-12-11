@@ -1798,7 +1798,10 @@
     if (line) {
       // Only the Edit Text tool's layer reports a line, so its page has the open action.
       const runIds = [...line.runIds];
-      items.push({ label: 'Edit This Text', icon: 'editText', run: () => doc.lineActions.get(hit.page)?.open(runIds) }, { sep: true });
+      items.push({ label: 'Edit This Text', icon: 'editText', run: () => doc.lineActions.get(hit.page)?.open(runIds) });
+      if (doc.lineActions.get(hit.page)?.hasParagraph(runIds))
+        items.push({ label: 'Edit Paragraph', icon: 'editText', kbd: 'Shift+Double-click', run: () => doc.lineActions.get(hit.page)?.openParagraph(runIds) });
+      items.push({ sep: true });
     }
     if (hasText) {
       items.push(

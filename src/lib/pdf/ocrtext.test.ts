@@ -9,8 +9,8 @@ import { deflateSync } from 'node:zlib';
 import { createWorker, type Worker } from 'tesseract.js';
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
 import { heap, loadPdfium, openDoc, renderPage, saveDoc, scratch, withWide } from './testkit';
-import { addOcrText } from './ocrtext';
-import { removeWatermark } from './watermark';
+import { addOcrText, bodyTextCount } from './ocrtext';
+import { addWatermark, removeWatermark } from './watermark';
 import { layoutWords, type OcrWord, type TessPage } from '../ocr/layout';
 import type { PageGeometry, Rotation } from './coords';
 
@@ -268,4 +268,22 @@ describe('OCR text layer', () => {
     m.FPDF_CloseDocument(doc);
     m.pdfium.wasmExports.free(ptr);
   });
+
+  it('counts our own watermark on a scan as no text, so it can still be read', async () => {
+    const src = openDoc(m, new Uint8Array(word));
+    const srcPage = m.FPDF_LoadPage(src.doc, 0);
+    expect(bodyTextCount(m, srcPage)).toBeGreaterThan(0);
+    const doc = scanOf(srcPage);
+    const page = m.FPDF_LoadPage(doc, 0);
+    addWatermark(m, doc, page, { id: 'wm', text: 'DRAFT', color: [200, 0, 0], opacity: 0.3, scale: 0.8, angle: 45 });
+    expect(pageText(page)).toContain('DRAFT');
+    expect(bodyTextCount(m, page)).toBe(0);
+    const words = await ocr(page);
+    addOcrText(m, doc, page, 'ocr', words, helvetica(doc));
+    expect(bodyTextCount(m, page)).toBe(words.length);
+    m.FPDF_ClosePage(page);
+    m.FPDF_CloseDocument(doc);
+    m.FPDF_ClosePage(srcPage);
+    src.close();
+  }, 60_000);
 });

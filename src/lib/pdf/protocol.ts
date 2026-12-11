@@ -461,7 +461,7 @@ export type ToWorker =
   | { type: 'resize'; reqId: number; width: number; height: number }
   /** The box around everything drawn on each page (for trimming margins); null if blank. */
   | { type: 'contentBoxes'; reqId: number; pages: number[] }
-  /** How many characters of text each page has (0 for a scan without a text layer). */
+  /** How many body text objects each page has (0 for a scan without a text layer). */
   | { type: 'textCounts'; reqId: number; pages: number[] }
   /** A whole page as an encoded picture, for printing and image export. */
   | { type: 'pageImage'; reqId: number; page: number; scale: number; annots: boolean; format: 'image/png' | 'image/jpeg'; quality?: number };

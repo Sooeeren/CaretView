@@ -247,7 +247,7 @@ export class PdfEngine {
     return this.request<(PdfRect | null)[]>((reqId) => ({ type: 'contentBoxes', reqId, pages })).promise;
   }
 
-  /** How many characters of text each page has; 0 means it needs OCR to be searchable. */
+  /** How many body text objects each page has (artifacts left out); 0 means it needs OCR to be searchable. */
   textCounts(pages: number[]): Promise<number[]> {
     return this.request<number[]>((reqId) => ({ type: 'textCounts', reqId, pages })).promise;
   }

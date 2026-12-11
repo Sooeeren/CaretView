@@ -1463,7 +1463,11 @@
     setup: () => (setupOpen = true),
     print: () => hasDoc && (printOpen = true),
     add_watermark: () => hasDoc && (watermarkOpen = true),
-    recognize_text: () => hasDoc && (ocrOpen = true),
+    recognize_text: () => {
+      if (!hasDoc) return;
+      if (!active?.doc.canEditContent) return flash('This document doesn’t allow changes, so its text can’t be recognized');
+      ocrOpen = true;
+    },
     page_text: () => hasDoc && (pageTextOpen = true),
     properties: () => hasDoc && (propsOpen = true),
     nav_back: () => navigate(-1),
@@ -1664,7 +1668,8 @@
         { sep: true },
         { heading: 'More' },
         { id: 'palette', label: 'Command Palette…', kbd: 'Ctrl+K' },
-        { id: 'recognize_text', label: 'Recognize Text (OCR)…', disabled: !hasDoc },
+        // OCR adds page content, which a document that doesn't allow modifying forbids.
+        { id: 'recognize_text', label: 'Recognize Text (OCR)…', disabled: !hasDoc || !active?.doc.canEditContent },
         soon('Compare Two PDFs', 'M7'),
         soon('Read Aloud', 'M7'),
         soon('Redact', 'M7'),

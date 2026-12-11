@@ -9,6 +9,7 @@ import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
 import type { OcrWord } from '../ocr/layout';
 import { createMem } from './wasmmem';
 import { bounds } from './watermark';
+import { markName } from './pageobjects';
 
 const MARK = 'Span';
 const ID_KEY = 'CaretViewId'; // the key watermark.ts's removeWatermark looks for
@@ -65,4 +66,32 @@ export function addOcrText(
   }
   if (added) m.FPDFPage_GenerateContent(page);
   return added;
+}
+
+const TEXT = 1; // FPDF_PAGEOBJ_TEXT
+const FORM = 5; // FPDF_PAGEOBJ_FORM
+
+/**
+ * How many text objects on the page are body text, inside form XObjects too. Text marked as an
+ * artifact doesn't count: our own watermarks, page numbers and Bates numbers (and Acrobat's) are
+ * stamped over scans too, and must not make a scan look as if it had already been read.
+ */
+export function bodyTextCount(m: WrappedPdfiumModule, page: number): number {
+  const mem = createMem(m);
+  const artifact = (obj: number) => {
+    for (let i = 0, n = m.FPDFPageObj_CountMarks(obj); i < n; i++) if (markName(m, mem, m.FPDFPageObj_GetMark(obj, i)) === 'Artifact') return true;
+    return false;
+  };
+  const count = (obj: number, depth: number): number => {
+    if (artifact(obj)) return 0;
+    const type = m.FPDFPageObj_GetType(obj);
+    if (type === TEXT) return 1;
+    if (type !== FORM || depth > 8) return 0;
+    let n = 0;
+    for (let i = 0, k = m.FPDFFormObj_CountObjects(obj); i < k; i++) n += count(m.FPDFFormObj_GetObject(obj, i), depth + 1);
+    return n;
+  };
+  let n = 0;
+  for (let i = 0, k = m.FPDFPage_CountObjects(page); i < k; i++) n += count(m.FPDFPage_GetObject(page, i), 0);
+  return n;
 }

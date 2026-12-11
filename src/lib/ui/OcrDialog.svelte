@@ -17,7 +17,7 @@
     count: number;
     current: number;
     currentLabel: string;
-    /** Characters of text on each page. */
+    /** Body text objects on each page (0: a scan without text). */
     textCounts: () => Promise<number[]>;
     /** Read the pages and add their text; throws with a message for the user. */
     onrun: (pages: number[], langs: string[], progress: (p: OcrProgress) => void, signal: AbortSignal) => Promise<void>;

@@ -38,7 +38,7 @@ import { addPopup, linkReply, popupRect, replyIndices } from './annotlinks';
 import { annotId, applySetLink } from './linkannots';
 import { addWatermark, removeWatermark } from './watermark';
 import { addPageStamps } from './pagestamp';
-import { addOcrText } from './ocrtext';
+import { addOcrText, bodyTextCount } from './ocrtext';
 import { resizeDocument } from './resize';
 import { faceKey } from '../edit/sysfonts';
 import { addAttachment, getMeta, listAttachments, readAttachment, removeAttachment, scriptCount, setMeta } from './docdata';
@@ -1690,19 +1690,9 @@ function ocrFonts() {
   };
 }
 
-/** Characters on each page, as PDFium extracts them (generated spaces and breaks included). */
+/** Body text objects on each page (artifacts such as our watermarks and page numbers left out). */
 function textCounts(pages: number[]): number[] {
-  const m = M();
-  return pages.map((p) =>
-    withPage(p, (page) => {
-      const tp = m.FPDFText_LoadPage(page);
-      try {
-        return tp ? Math.max(0, m.FPDFText_CountChars(tp)) : 0;
-      } finally {
-        if (tp) m.FPDFText_ClosePage(tp);
-      }
-    }),
-  );
+  return pages.map((p) => withPage(p, (page) => bodyTextCount(M(), page)));
 }
 
 type Applied = { inverse: EditOp; pages: number[]; layout?: PageSize[]; content?: boolean };

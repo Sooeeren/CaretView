@@ -365,7 +365,7 @@ function wideOut(m: WrappedPdfiumModule, mem: WasmMem, call: (buf: number, len: 
   });
 }
 
-const markName = (m: WrappedPdfiumModule, mem: WasmMem, mark: number): string | null =>
+export const markName = (m: WrappedPdfiumModule, mem: WasmMem, mark: number): string | null =>
   wideOut(m, mem, (b, l, o) => m.FPDFPageObjMark_GetName(mark, b, l, o));
 
 /** Why this object can't be re-created without losing something, or null if it can. */

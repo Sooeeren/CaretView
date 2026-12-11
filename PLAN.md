@@ -430,6 +430,8 @@ Each milestone ends with a usable app.
 - Not yet checked by hand: printing a booklet double-sided.
 - Done: Document Properties (File menu), which also covers §2.9's "Properties": edit title, author, subject and keywords; attach files, save them out, remove them; and "Remove hidden data", which clears the Info metadata and every attachment in one undo step. Limits, said in the dialog: the XMP copy of the metadata and document scripts can't be removed with PDFium's calls. Old revisions go anyway, since saving rewrites the file (except signed PDFs, saved as an update).
 - Checked in the browser build: editing the title, Remove hidden data on the Word fixture. Attaching is covered by tests (the browser build can't pick files from a script).
+- Done: export the document's text (File → Export → Text as Markdown… / Plain Text…). Lines are joined into paragraphs by their spacing, lines clearly larger than the body text become headings (three levels), bullets and numbered items become list items, and words hyphenated at a line end are joined. Columns and tables come out in line order, not as tables. Pages without text (scans) need OCR first.
+- Checked in the browser build: the Word fixture exports as a heading and two paragraphs.
 
 ---
 

@@ -13,6 +13,7 @@
   import { signatures } from '$lib/edit/library.svelte';
   import { clipboardText, copied, copyObjects, nextPaste } from '$lib/edit/clipboard';
   import { bookletOrder, layoutGrid, PAPER, type Layout } from '$lib/edit/imposition';
+  import { exportText } from '$lib/edit/textexport';
   import { pageRectToView } from '$lib/pdf/coords';
   import About from '$lib/about/About.svelte';
   import Preferences from '$lib/ui/Preferences.svelte';
@@ -1234,6 +1235,24 @@
     }
   }
 
+  /** The document's own text as Markdown or plain text (M9). */
+  async function exportDocText(markdown: boolean) {
+    const t = active;
+    if (!t) return;
+    try {
+      const all: TextLine[][] = [];
+      for (let p = 0; p < t.doc.pages.length; p++) {
+        await t.doc.ensureTextLines(p);
+        all.push(t.doc.textLines.get(p)?.lines ?? []);
+      }
+      if (!all.some((l) => l.length)) return flash('This document has no text to export (a scan needs OCR first)');
+      const text = exportText(all, { markdown });
+      if (await saveText(text, `${baseName(t)}.${markdown ? 'md' : 'txt'}`, markdown ? 'md' : 'txt', markdown ? 'Markdown' : 'Text')) flash('Exported');
+    } catch (e) {
+      report(e);
+    }
+  }
+
   async function exportHighlights() {
     const t = active;
     if (!t) return;
@@ -1299,6 +1318,8 @@
     next_tab: () => stepTab(1),
     prev_tab: () => stepTab(-1),
     export_highlights: exportHighlights,
+    export_markdown: () => exportDocText(true),
+    export_plaintext: () => exportDocText(false),
     export_anki: exportAnki,
     exit: () => closeAllWindows(),
     move_to_window: moveTabToWindow,
@@ -1448,6 +1469,8 @@
           label: 'Export',
           disabled: !hasDoc,
           submenu: [
+            { id: 'export_markdown', label: 'Text as Markdown…' },
+            { id: 'export_plaintext', label: 'Text as Plain Text…' },
             { id: 'export_highlights', label: 'Highlights and Notes to Markdown…' },
             { id: 'export_anki', label: 'Highlights as Anki Flashcards…' },
             { id: 'flatten', label: 'Flattened PDF…' },

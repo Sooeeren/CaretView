@@ -171,6 +171,33 @@ These rules decide the trade-offs further down.
 | Edit history timeline | Scrub back through the session's edits visually | P2 |
 | **About page** | See §5 | P0 |
 
+### 2.11 Document editing tools (M9)
+
+| Feature | Notes | Pri |
+|---|---|---|
+| Links | Add, edit and remove links to a web address or a page. Saved as `/Link` annotations | P1 |
+| Copy and paste objects | Copy annotations, pictures and shapes, then paste on another page or in another tab. Also Duplicate | P1 |
+| Find and replace | Replace words in the page's own text across the document, with a preview of every hit first. One undo step | P1 |
+| Watermark | Text or an image on all pages or a range, with opacity, size and angle. Written as page content | P1 |
+| Paragraph reflow | Edit Text works on a whole paragraph, and lines re-wrap within its width | P1 |
+| More text styling | Colour, size, letter and line spacing, underline and strikethrough for page text | P1 |
+| Add page text | A new paragraph that becomes page content rather than a text-box annotation | P2 |
+| Format painter | Copy the style of one piece of text or object and apply it to another | P2 |
+| Lists | Bullets and numbering when editing a block of text | P2 |
+| Align and distribute | Line up or evenly space several selected objects | P1 |
+| Replace image | Swap a picture for another, keeping its place and size | P1 |
+| Group and lock | Lock objects so they can't be moved by accident | P2 |
+| Bates numbering | Numbers like ABC-000123 on every page, with prefix, suffix, start and digits | P2 |
+| Page size | Convert pages between sizes (A4, Letter, …), scaling the content to fit | P1 |
+| Booklet and N-up | 2 or 4 pages per sheet, or booklet order for printing, as a new document | P2 |
+| Table of contents page | A clickable contents page built from the bookmarks | P2 |
+| Attachments | Add files to the PDF, list and save the ones inside it | P1 |
+| Shrink file size | Downsample large images and drop unused objects when saving a copy | P1 |
+| Remove hidden data | Strip metadata, JavaScript, hidden layers and old revisions before sharing | P1 |
+| Export text | Save the document as Markdown or plain text, keeping headings and lists | P1 |
+| Markdown to PDF | Create a new PDF from Markdown, using the same inline formatting as Edit Text | P2 |
+| Straighten scans | Detect the tilt of scanned pages and rotate them straight | P2 |
+
 ---
 
 ## 3. Architecture for editing
@@ -309,6 +336,7 @@ Each milestone ends with a usable app.
 | **M6** 🚧 | Forms and polish | AcroForm fill and flatten, tabs, command palette, settings, file association, recent files, themes, night reading, presentation mode | Ready for daily use as the default PDF app |
 | **M7** | Extras | OCR, measuring, compare, read aloud, reading ruler, split view, redaction research, history timeline | Picked from based on what turns out most useful |
 | **M8** ✅ | Edit page content | Edit the words already on a page, restyle a line, move, resize and delete images and drawings (§10). All built; checked on Word and Chrome PDFs (Japanese included) and rotated pages. LaTeX, LibreOffice, a real signed PDF, Edge and Acrobat are still to check | A sentence in a Word-made PDF can be reworded and saved, and it looks the same in Edge and Acrobat |
+| **M9** 🚧 | Document editing tools | Everything in §2.11, built in this order: links, copy and paste, find and replace, watermark, paragraph reflow, then the rest. Also the planned drag-to-crop, headers and page numbers, field creation and redaction | Each tool works in the desktop app and its result looks the same in Edge |
 
 **Only shipped features appear in the interface** (see §4). Planned tools stay declared in `src/lib/features.ts` with a `comingIn` milestone and planned menu items stay declared in `src/routes/+page.svelte` with a badge, but neither is shown until it ships. `features.ts` is the source of truth for the tools.
 

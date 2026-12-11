@@ -422,6 +422,8 @@ Each milestone ends with a usable app.
 - Checked in the browser build: copy, paste from the menu, duplicate, the Comments panel count. Still to check in the desktop app: Ctrl+V's paste event.
 - Done: find and replace in the page text (Search panel, the pen button opens the Replace row). It lists every line it would change first, with a tick box each, then makes the chosen changes as one undo step through Edit Text's line edits. Matching follows the search options; with Match case off a capitalised or all-caps match keeps its case. Matches that run across two lines can't be replaced and are counted. Asks Edit Text's experimental notice first.
 - Checked in the browser build: replace on the Word fixture, its spacing, undo.
+- Done: watermarks (Document → Add Watermark…). Text in a standard font, or a picture, with colour, opacity, size (share of the band across the page), angle and "behind the content", on all, the current or chosen pages, with a live preview. Drawn as page content marked `/Artifact` with Subtype `/Watermark` as Acrobat does, plus our id, so undo removes exactly those objects (`src/lib/pdf/watermark.ts`). Rotated pages get it upright as seen. A picture's opacity goes into its own alpha. There is no "remove watermarks" for watermarks made by other apps yet.
+- Checked in the browser build: text watermark, preview against result, undo.
 
 ---
 

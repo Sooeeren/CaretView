@@ -36,6 +36,7 @@ import { createMem, type WasmMem } from './wasmmem';
 import { docMdp, saveIncremental } from './save';
 import { addPopup, linkReply, popupRect, replyIndices } from './annotlinks';
 import { annotId, applySetLink } from './linkannots';
+import { addWatermark, removeWatermark } from './watermark';
 import { clearRefs, collectRefs, restoreRefs, type PageRef } from './pagerefs';
 import { missingChars, parseTtf, type Ttf } from './ttf';
 import { createGlyphSource, setUnicodeAppearance, type GlyphSource } from './unicodetext';
@@ -1771,6 +1772,26 @@ function apply(op: EditOp): Applied {
       const inv = withPage(op.page, (page) => applySetLink(m, doc, page, op));
       // Links come with the page's text data, so that is what must be read again.
       return { inverse: { type: 'setLink', page: op.page, ...inv }, pages: [op.page], content: true };
+    }
+    case 'addWatermark':
+    case 'removeWatermark': {
+      checkPages(op.pages);
+      const adding = op.type === 'addWatermark';
+      const done: number[] = [];
+      try {
+        for (const p of op.pages) {
+          withPage(p, (page) => (adding ? addWatermark(m, doc, page, op.spec) : removeWatermark(m, page, op.spec.id)));
+          done.push(p);
+        }
+      } catch (e) {
+        // Take back what was already drawn, so a failure halfway leaves no partial watermark.
+        if (adding) for (const p of done) withPage(p, (page) => removeWatermark(m, page, op.spec.id));
+        throw e;
+      }
+      // Text watermarks are text: search must read these pages again.
+      for (const p of op.pages) textCache.delete(p);
+      const inverse: EditOp = { type: adding ? 'removeWatermark' : 'addWatermark', pages: op.pages, spec: op.spec };
+      return { inverse, pages: op.pages, content: true };
     }
     case 'setLineText':
     case 'restoreLine': {

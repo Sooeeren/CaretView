@@ -179,3 +179,24 @@ export function loadSignatures(): string[] {
 export function saveSignatures(list: string[]) {
   localStorage.setItem(SIG_KEY, JSON.stringify(list.slice(0, MAX_SIGNATURES)));
 }
+
+/** A picture's pixels (RGBA), scaled down so neither side exceeds `maxSide`. */
+export async function rgbaOf(pic: Picture, maxSide = 1600): Promise<{ pixels: Uint8Array; width: number; height: number }> {
+  const img = pic.image;
+  if (img.kind === 'rgba' && Math.max(img.width, img.height) <= maxSide) return { pixels: img.pixels, width: img.width, height: img.height };
+  const source =
+    img.kind === 'rgba'
+      ? await createImageBitmap(new ImageData(new Uint8ClampedArray(img.pixels), img.width, img.height))
+      : await createImageBitmap(new Blob([img.bytes as BlobPart], { type: img.kind === 'png' ? 'image/png' : 'image/jpeg' }));
+  try {
+    const k = Math.min(1, maxSide / Math.max(source.width, source.height));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(source.width * k));
+    c.height = Math.max(1, Math.round(source.height * k));
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(source, 0, 0, c.width, c.height);
+    return { pixels: new Uint8Array(ctx.getImageData(0, 0, c.width, c.height).data.buffer), width: c.width, height: c.height };
+  } finally {
+    source.close();
+  }
+}

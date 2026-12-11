@@ -2,6 +2,7 @@
 // types they carry. Everything here must survive structured cloning.
 
 import type { PageRef } from './pagerefs';
+import type { WatermarkSpec } from './watermark';
 import type { PageGeometry } from './coords';
 
 export interface PageSize {
@@ -322,7 +323,10 @@ export type EditOp =
   /** Undo of deleteObjects (built by the worker): put the kept objects `trash` back at `at`, ascending. */
   | { type: 'restoreObjects'; page: number; trash: number; at: number[] }
   /** Remove the link `remove` and/or add `add`, as one step (an edit is both). */
-  | { type: 'setLink'; page: number; remove?: string; add?: LinkSpec };
+  | { type: 'setLink'; page: number; remove?: string; add?: LinkSpec }
+  /** Draw a watermark on pages as page content (watermark.ts); its inverse removes it by id. */
+  | { type: 'addWatermark'; pages: number[]; spec: WatermarkSpec }
+  | { type: 'removeWatermark'; pages: number[]; spec: WatermarkSpec };
 
 export type RGBA = [number, number, number, number]; // 0-255
 

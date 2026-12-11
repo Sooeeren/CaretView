@@ -9,7 +9,7 @@
   import type { EditActions } from '$lib/viewer/EditLayer.svelte';
   import SignaturePad from '$lib/ui/SignaturePad.svelte';
   import PageOrganizer from '$lib/ui/PageOrganizer.svelte';
-  import { drawStamp, pictureFromBlob, pictureFromCanvas, pictureFromDataUrl, rectAround, STAMPS, today, type Picture } from '$lib/edit/images';
+  import { drawStamp, pictureFromBlob, pictureFromCanvas, pictureFromDataUrl, rectAround, rgbaOf, STAMPS, today, type Picture } from '$lib/edit/images';
   import { signatures } from '$lib/edit/library.svelte';
   import { clipboardText, copied, copyObjects, nextPaste } from '$lib/edit/clipboard';
   import { pageRectToView } from '$lib/pdf/coords';
@@ -17,6 +17,7 @@
   import Preferences from '$lib/ui/Preferences.svelte';
   import SetupAssistant from '$lib/ui/SetupAssistant.svelte';
   import PrintDialog from '$lib/ui/PrintDialog.svelte';
+  import WatermarkDialog from '$lib/ui/WatermarkDialog.svelte';
   import RecentPreview from '$lib/ui/RecentPreview.svelte';
   import ContextMenu from '$lib/ui/ContextMenu.svelte';
   import { showContextMenu, type CtxItem } from '$lib/ui/menustate.svelte';
@@ -48,6 +49,7 @@
   import { CancelledError, PasswordError } from '$lib/pdf/engine';
   import type { SaveMark } from '$lib/edit/history';
   import type { AnnotInfo, AnnotSpec, EditOp, LinkInfo, PageSize, PdfRect, RGB } from '$lib/pdf/protocol';
+  import type { WatermarkSpec } from '$lib/pdf/watermark';
   import type { TextLine } from '$lib/edit/textlines';
   import { lineRects, quadsFromRects } from '$lib/pdf/text';
   import {
@@ -104,6 +106,7 @@
   // The setup assistant shows once, on first launch; Help › Setup Assistant… reopens it.
   let setupOpen = $state(localStorage.getItem('pdfreader.setupDone') !== '1');
   let printOpen = $state(false);
+  let watermarkOpen = $state(false);
   let paletteOpen = $state(false);
   let recent = $state(loadRecent());
   function setRecent(list: string[]) {
@@ -831,6 +834,17 @@
     doc.edit(`Delete ${a.subtype}`, { type: 'removeAnnot', page: a.page, id: a.id });
   }
 
+  // ---- watermark (M9) ---------------------------------------------------------------------------
+
+  async function addWatermark(spec: Omit<WatermarkSpec, 'id'>, list: number[], picture: Picture | null): Promise<boolean> {
+    const d = doc;
+    if (!(await d.allowContentEdit())) return false;
+    const full: WatermarkSpec = { ...spec, id: crypto.randomUUID(), ...(picture ? { image: await rgbaOf(picture) } : {}) };
+    const ok = await d.edit(list.length === 1 ? 'Add watermark' : `Add watermark to ${list.length} pages`, { type: 'addWatermark', pages: list, spec: full });
+    if (ok) flash(list.length === 1 ? 'Watermark added' : `Watermark added to ${list.length} pages`);
+    return ok;
+  }
+
   // ---- copy and paste of annotations (M9) -------------------------------------------------------
 
   /** Whether there are copied annotations to paste (for the menu). */
@@ -1298,6 +1312,7 @@
     preferences: () => (prefsOpen = true),
     setup: () => (setupOpen = true),
     print: () => hasDoc && (printOpen = true),
+    add_watermark: () => hasDoc && (watermarkOpen = true),
     nav_back: () => navigate(-1),
     nav_forward: () => navigate(1),
     fill_form: async () => {
@@ -1540,6 +1555,8 @@
           ],
         },
         { sep: true },
+        { id: 'add_watermark', label: 'Add Watermark…', disabled: !hasDoc },
+        { sep: true },
         { id: 'bookmark_page', label: 'Bookmark This Page', kbd: 'Ctrl+D', disabled: !hasDoc, checked: !!active?.marks.includes(page) },
         soon('Edit Bookmarks', 'M6'),
         soon('Annotation Layers', 'M6'),
@@ -1730,7 +1747,7 @@
   );
 
   function onKey(e: KeyboardEvent) {
-    if (dialog || paletteOpen || prefsOpen || printOpen || setupOpen) return;
+    if (dialog || paletteOpen || prefsOpen || printOpen || setupOpen || watermarkOpen) return;
     const typing = isTextField(e.target);
     if (e.key === 'F4') return (e.preventDefault(), command('toggle_panel'));
     if (e.key === 'F3') return (e.preventDefault(), command(e.shiftKey ? 'find_prev' : 'find_next'));
@@ -2064,6 +2081,15 @@
   />
 
   <About bind:open={aboutOpen} />
+  <WatermarkDialog
+    bind:open={watermarkOpen}
+    count={pages.length}
+    current={page}
+    currentLabel={pageLabel(pages, page)}
+    pageSize={pages[page] ?? { width: 612, height: 792 }}
+    pickImage={() => editActions.pickImage()}
+    onapply={addWatermark}
+  />
   <PrintDialog bind:open={printOpen} engine={active?.engine ?? null} count={pages.length} current={page} currentLabel={pageLabel(pages, page)} />
   <Preferences bind:open={prefsOpen} {theme} ontheme={setTheme} {accent} onaccent={setAccent} {accountName} {dark} />
   <SetupAssistant bind:open={setupOpen} {theme} ontheme={setTheme} {accent} onaccent={setAccent} {accountName} {dark} onopenfile={openDialog} />

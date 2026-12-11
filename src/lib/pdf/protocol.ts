@@ -89,6 +89,18 @@ export interface TextRun {
   fontSize: number;
   font: FontInfo;
   color: RGB;
+  /**
+   * Union of the characters' advance boxes (PDFium's loose char boxes): where the text really
+   * starts and ends along the baseline, side bearings included. The gap between two runs is
+   * measured on these; outline bounds would count a wide side bearing ("1", "l") as a space.
+   */
+  advance?: PdfRect;
+  /** Width of the font's own space at this size on the page, in points (0 or absent: unknown). */
+  spaceWidth?: number;
+  /** Bold drawn by stroking the glyph outlines as well as filling them (render mode 2). */
+  fakeBold?: boolean;
+  /** Italic drawn by slanting an upright font through the object matrix. */
+  fakeItalic?: boolean;
 }
 
 /**
@@ -289,10 +301,28 @@ export type EditOp =
 
 export type RGBA = [number, number, number, number]; // 0-255
 
-/** Style changes for an edited line. `fontSize` is the size on the page, in points. */
+/**
+ * Style changes for an edited line. `fontSize` is the size on the page, in points. `bold` and
+ * `italic` turn the style on or off for the whole line: on is drawn in the line's own font
+ * (stroked outlines, a slant), off a real bold or italic face needs a standard font.
+ */
 export interface LineStyle {
   color?: RGB;
   fontSize?: number;
+  bold?: boolean;
+  italic?: boolean;
+}
+
+/**
+ * A stretch of an edited line in one look. Text set with spans is drawn as one object per span,
+ * one after the other along the baseline. `code` is set in Courier (inline code typed as
+ * `backticks`); `bold` and `italic` as for LineStyle, absent meaning "as the line is".
+ */
+export interface TextSpan {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  code?: boolean;
 }
 
 /** Ops that change the number, order or size of pages. */

@@ -24,7 +24,8 @@
   import type { DocState } from '$lib/doc.svelte';
   import { pageRectToView, pageToView, type PageGeometry } from '$lib/pdf/coords';
   import type { RGB } from '$lib/pdf/protocol';
-  import { planFont } from '$lib/edit/fontplan';
+  import { outsideWinAnsi, planFont, standardFontFor, type FontPlan } from '$lib/edit/fontplan';
+  import { planLineEdit, wholeLine } from '$lib/edit/lineedit';
   import { editedIndex } from '$lib/edit/linestyle';
   import { sampleBackground } from '$lib/edit/pagebg';
   import type { TextLine } from '$lib/edit/textlines';
@@ -65,6 +66,13 @@
   const openCache = doc.textLines.get(page);
   // svelte-ignore state_referenced_locally
   const known = openCache?.knownChars.get(line.font.name) ?? new Set<string>();
+  // Bold and italic for the whole line (Ctrl+B, Ctrl+I), applied with the text on commit.
+  // svelte-ignore state_referenced_locally
+  let bold = $state(line.bold);
+  // svelte-ignore state_referenced_locally
+  let italic = $state(line.italic);
+  const restyled = $derived(bold !== line.bold || italic !== line.italic);
+  const changed = $derived(value !== line.text || restyled);
 
   let input: HTMLInputElement;
   let bg = $state<RGB | null>(null);
@@ -83,8 +91,14 @@
   /** Close once the page bitmap with the edit is on screen (else the old text flashes back). */
   let paintedAt = $state<number | null>(null);
 
-  // Cheap (a set lookup per character), so it runs on every keystroke.
-  const plan = $derived(planFont(line.font, value, known));
+  // Cheap (a set lookup per character), so it runs on every keystroke. Turning off the font's
+  // own bold or italic face takes a standard font, as the worker does.
+  const plan = $derived.by((): FontPlan => {
+    const face = { ...line.font, bold: line.font.bold && bold, italic: line.font.italic && italic };
+    if (face.bold === line.font.bold && face.italic === line.font.italic) return planFont(line.font, value, known);
+    const bad = outsideWinAnsi(value);
+    return bad.length ? { kind: 'unsupported', chars: bad } : { kind: 'standard', font: standardFontFor(face) };
+  });
   const note = $derived(
     armed
       ? { text: 'Press Enter again to delete this line', danger: false }
@@ -109,7 +123,7 @@
   const size = $derived(line.fontSize * scale);
   const f = $derived(line.font);
   const family = $derived(f.serif ? "'Times New Roman', serif" : f.mono ? "'Courier New', monospace" : 'Arial, Helvetica, sans-serif');
-  const cssFont = $derived(`${f.italic ? 'italic ' : ''}${f.bold ? 'bold ' : ''}${size}px ${family}`);
+  const cssFont = $derived(`${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${size}px ${family}`);
   // Where the baseline sits in a line-height: 1 box, as a share of the font size (from the
   // fonts' ascent and descent). Lets the input sit on the PDF's baseline instead of centring.
   const ascent = $derived(f.mono ? 0.77 : 0.84);
@@ -169,7 +183,7 @@
    * the one it was read from; a change that can't be saved is reported, never dropped silently.
    */
   function saveOnTeardown() {
-    if (value === line.text) return;
+    if (!changed) return;
     const fresh = doc.textLines.get(page) === openCache;
     if (fresh && value.trim() && plan.kind !== 'unsupported') {
       void doc.edit('Edit text', op(value));
@@ -178,21 +192,23 @@
     }
   }
 
-  const op = (text: string) => ({
-    type: 'setLineText' as const,
-    page,
-    runIds: [...line.runIds],
-    // The worker checks each run's text exactly, so send the runs' own texts (not
-    // line.text, which has spaces inferred between runs).
-    expect: [...line.runTexts],
-    text,
-  });
+  /**
+   * The edit for `text`. Only the runs whose words changed are rewritten, so the rest of the
+   * line keeps its exact spacing; a bold or italic change restyles the whole line. The worker
+   * checks each run's text exactly, so `expect` has the runs' own texts (not line.text, which
+   * has spaces inferred between runs).
+   */
+  const op = (text: string) => {
+    const style = { ...(bold !== line.bold ? { bold } : {}), ...(italic !== line.italic ? { italic } : {}) };
+    const e = restyled ? wholeLine(line, text) : (planLineEdit(line, text) ?? wholeLine(line, text));
+    return { type: 'setLineText' as const, page, ...e, ...(restyled ? { style } : {}) };
+  };
 
   // Something else changed the page (an undo, another edit): this line may be gone.
   $effect(() => {
     if (busy || doc.textLines.get(page) === openCache) return;
     // The typed text was meant for the old page; say so rather than dropping it silently.
-    if (!finished && value !== line.text) flash?.('Edit cancelled: the page changed');
+    if (!finished && changed) flash?.('Edit cancelled: the page changed');
     cancel();
   });
 
@@ -224,7 +240,7 @@
 
   function submit(how: 'enter' | 'blur') {
     if (finished) return;
-    if (value === line.text) return cancel();
+    if (!changed) return cancel();
     if (plan.kind === 'unsupported') {
       // Nothing this font can show would come out right: never save it.
       if (how === 'blur') {
@@ -251,8 +267,9 @@
     onsaving?.(new Promise<Saved>((res) => (settle = res)));
     const painted = doc.painted.get(page) ?? 0;
     // doc.edit reports a refusal itself and resolves false.
-    const ok = await doc.edit('Edit text', op(text));
-    saved = { ok, index: ok && text ? editedIndex(line.runIds) : null };
+    const edit = op(text);
+    const ok = await doc.edit('Edit text', edit);
+    saved = { ok, index: ok && text ? editedIndex(edit.runIds) : null };
     // Refused, or the editor is already gone: nothing to wait for on screen.
     if (!ok || closed) return done();
     paintedAt = painted;
@@ -262,6 +279,17 @@
 
   function onKey(e: KeyboardEvent) {
     if (e.isComposing) return;
+    const mod = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey;
+    if (mod && (e.key === 'b' || e.key === 'B' || e.key === 'i' || e.key === 'I')) {
+      // Never the app's shortcuts or the WebView's own (Ctrl+I opens nothing useful here).
+      e.preventDefault();
+      e.stopPropagation();
+      if (busy) return;
+      if (e.key.toLowerCase() === 'b') bold = !bold;
+      else italic = !italic;
+      armed = false;
+      return;
+    }
     if (e.key === 'Enter') {
       e.preventDefault();
       submit('enter');
@@ -312,8 +340,8 @@
     style:width="{width}px"
     style:font-family={family}
     style:font-size="{size}px"
-    style:font-weight={f.bold ? 'bold' : 'normal'}
-    style:font-style={f.italic ? 'italic' : 'normal'}
+    style:font-weight={bold ? 'bold' : 'normal'}
+    style:font-style={italic ? 'italic' : 'normal'}
     style:color={rgb(line.color)}
     style:background={bg ? rgb(bg) : 'transparent'}
   />

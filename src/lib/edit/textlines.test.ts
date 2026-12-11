@@ -187,3 +187,56 @@ describe('lineAt', () => {
     expect(lineAt([line], 300, 133)).toBeUndefined();
   });
 });
+
+describe('groupRuns: spaces between runs', () => {
+  /** A run with an advance box `adv` wide from x, and an outline box inset by `bearing`. */
+  function adv(text: string, x: number, width: number, bearing: number, o: Partial<TextRun> = {}): TextRun {
+    return run(text, x + bearing, 700, width - 2 * bearing, {
+      baseline: { x, y: 700 },
+      advance: { left: x, bottom: 698, right: x + width, top: 708 },
+      ...o,
+    });
+  }
+
+  it('touching advance boxes are no space, however far apart the outlines', () => {
+    // 10 pt text, outlines 3 pt (0.3 em) apart: the old rule read that as a space.
+    const [l] = groupRuns([adv('Hel', 100, 15, 1.5), adv('lo', 115, 8, 1.5)]);
+    expect(l.text).toBe('Hello');
+  });
+
+  it("a gap of half the font's own space or more is a space", () => {
+    const o = { spaceWidth: 6 }; // Courier-like: a wide space
+    expect(groupRuns([adv('a', 100, 6, 0, o), adv('b', 108, 6, 0, o)])[0].text).toBe('ab'); // 2 < 3
+    expect(groupRuns([adv('a', 100, 6, 0, o), adv('b', 109.5, 6, 0, o)])[0].text).toBe('a b'); // 3.5 >= 3
+  });
+
+  it('without a known space width, an eighth of an em is the line', () => {
+    expect(groupRuns([adv('a', 100, 6, 0), adv('b', 107, 6, 0)])[0].text).toBe('ab'); // 1 pt = 0.1 em
+    expect(groupRuns([adv('a', 100, 6, 0), adv('b', 108, 6, 0)])[0].text).toBe('a b'); // 2 pt = 0.2 em
+  });
+
+  it('records where each run sits in the text, copies with their run', () => {
+    const a = adv('Hello', 100, 25, 0, { spaceWidth: 2.8 });
+    const copy = adv('Hello', 100.3, 25, 0, { spaceWidth: 2.8 });
+    const b = adv('world', 128, 25, 0, { spaceWidth: 2.8 });
+    const [l] = groupRuns([a, copy, b]);
+    expect(l.text).toBe('Hello world');
+    expect(l.parts.map((p) => [l.text.slice(p.start, p.end), p.runs.map((i) => l.runIds[i]).sort((x, y) => x - y)])).toEqual([
+      ['Hello', [a.id, copy.id]],
+      ['world', [b.id]],
+    ]);
+  });
+
+  it('keeps faked bold and italic apart from upright text, and reports the look', () => {
+    const plain = adv('plain', 100, 25, 0);
+    const slanted = adv('slant', 126, 25, 0, { fakeItalic: true });
+    const lines = groupRuns([plain, slanted]);
+    expect(lines).toHaveLength(2);
+    expect(lines.map((l) => [l.text, l.bold, l.italic])).toEqual([
+      ['plain', false, false],
+      ['slant', false, true],
+    ]);
+    const bold = groupRuns([run('B', 100, 700, 8, { font: { ...FONT, bold: true } })])[0];
+    expect(bold.bold).toBe(true);
+  });
+});

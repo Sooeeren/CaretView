@@ -90,6 +90,10 @@
   // Raw: compared by identity when the change lands.
   let wantSize = $state.raw<number | null>(null);
   let wantColor = $state.raw<RGB | null>(null);
+  let wantBold = $state<boolean | null>(null);
+  let wantItalic = $state<boolean | null>(null);
+  const shownBold = $derived(wantBold ?? line?.bold ?? false);
+  const shownItalic = $derived(wantItalic ?? line?.italic ?? false);
   const shownSize = $derived(wantSize ?? (line ? roundSize(line.fontSize) : 0));
   const shownColor = $derived(wantColor ?? line?.color ?? null);
 
@@ -104,6 +108,8 @@
       held = null;
       wantSize = null;
       wantColor = null;
+      wantBold = null;
+      wantItalic = null;
     });
   });
 
@@ -113,8 +119,12 @@
     if (!acts || !target || styleOff) return;
     const size = style.fontSize ?? null;
     const color = style.color ?? null;
+    const b = style.bold ?? null;
+    const it = style.italic ?? null;
     if (size !== null) wantSize = size;
     if (color) wantColor = color;
+    if (b !== null) wantBold = b;
+    if (it !== null) wantItalic = it;
     held = target;
     busy++;
     const g = gen;
@@ -123,6 +133,8 @@
       busy--;
       if (size !== null && wantSize === size) wantSize = null;
       if (color && wantColor === color) wantColor = null;
+      if (b !== null && wantBold === b) wantBold = null;
+      if (it !== null && wantItalic === it) wantItalic = null;
     });
   }
 
@@ -185,6 +197,11 @@
           <span>pt</span>
         </label>
         <button class="toggle" title="Larger" aria-label="Larger" disabled={styleOff || shownSize >= SIZE_MAX} onclick={() => step(1)}>+</button>
+      </div>
+      <h3 id="line-style">Style</h3>
+      <div class="stepper" role="group" aria-labelledby="line-style">
+        <button class="toggle b" class:on={shownBold} aria-pressed={shownBold} title="Bold (Ctrl+B)" disabled={styleOff} onclick={() => restyle({ bold: !shownBold })}>B</button>
+        <button class="toggle i" class:on={shownItalic} aria-pressed={shownItalic} title="Italic (Ctrl+I)" disabled={styleOff} onclick={() => restyle({ italic: !shownItalic })}>I</button>
       </div>
       {#if linePlan?.kind === 'unsupported'}
         <p class="note">This line's font can't be restyled here</p>

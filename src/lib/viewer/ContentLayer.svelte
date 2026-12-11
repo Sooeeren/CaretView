@@ -650,6 +650,11 @@
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedObj && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       deleteSelected();
+    } else if (active && selected && !editing && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && /^[bi]$/i.test(e.key)) {
+      // Ctrl+B / Ctrl+I toggle the selected line's bold or italic, as the panel's B and I do.
+      e.preventDefault();
+      const l = selected;
+      void restyle(e.key.toLowerCase() === 'b' ? { bold: !l.bold } : { italic: !l.italic }, [...l.runIds]);
     }
   }
 

@@ -7,7 +7,36 @@ import { outsideWinAnsi, planFont, standardFontFor, type StandardFont } from '..
 
 const OBJ_TEXT = 1;
 const OBJ_FORM = 5;
+const RENDER_FILL = 0;
+const RENDER_FILL_STROKE = 2;
 const RENDER_INVISIBLE = 3;
+/** Slant of a faked italic: 12 degrees, about what oblique standard fonts use. */
+const ITALIC_SLANT = Math.tan((12 * Math.PI) / 180);
+/** Outline stroke of a faked bold, as a share of the size on the page. */
+const BOLD_STROKE_EM = 0.03;
+/** A y axis leaning at least this much (cosine to the x axis, about 6 degrees) is a slant. */
+const SLANTED = 0.1;
+
+// Weight and slant are often only in the name, abbreviated: Arial-BoldMT, MinionPro-It,
+// NimbusRomNo9L-Medi (URW's bold Times), and TeX's CMBX10 (bold), CMTI10 (italic), CMSL10.
+const BOLD_NAME = /bold|black|heavy|semibold|demi|[-,](bd|medi|blk|sb)\b|\bcmbx|\bcmb\d|\bsfbx|\blmroman\d*-dunh/i;
+const ITALIC_NAME = /italic|oblique|slanted|kursiv|[-,](it|ital|obl|sl)\b|\bcm(ti|sl|mi|bxti|bxsl)\d|\bsf(ti|sl)\d/i;
+
+/** Cosine of the angle between the matrix's x and y axes: 0 upright, more when slanted. */
+export function slantOf(mx: number[]): number {
+  const nx = Math.hypot(mx[0], mx[1]);
+  const ny = Math.hypot(mx[2], mx[3]);
+  return nx && ny ? (mx[0] * mx[2] + mx[1] * mx[3]) / (nx * ny) : 0;
+}
+
+/**
+ * The matrix's scale across the baseline: its area over the length of its x axis. Unlike the
+ * length of the y axis, a slant (faked italic) doesn't change it.
+ */
+export function verticalScale(mx: number[]): number {
+  const nx = Math.hypot(mx[0], mx[1]);
+  return nx ? Math.abs(mx[0] * mx[3] - mx[1] * mx[2]) / nx : Math.hypot(mx[2], mx[3]);
+}
 
 // Font descriptor flags from the PDF spec (table "Font flags").
 const FLAG_FIXED_PITCH = 1;
@@ -34,14 +63,18 @@ function readFont(m: WrappedPdfiumModule, font: number): FontInfo {
   // Times and Courier would otherwise look sans and proportional. PDFium maps them to a
   // substitute family named "... Serif" / "... Fixed", so the name and family are checked too.
   const label = `${name} ${family}`;
+  // The descriptor's /FontWeight and /ItalicAngle: some producers set only these, with a
+  // neutral name and no flags. Weight is -1 when absent.
+  const weight = m.FPDFFont_GetWeight(font);
+  const angle = mem.scratch(4, (p) => (m.FPDFFont_GetItalicAngle(font, p) ? new Int32Array(mem.u32(p, 1).buffer, p, 1)[0] : 0));
   return {
     name,
     family,
     flags,
     embedded: !!m.FPDFFont_GetIsEmbedded(font),
     subset: /^[A-Z]{6}\+/.test(name),
-    bold: (flags & FLAG_FORCE_BOLD) !== 0 || /bold|black|heavy/i.test(name),
-    italic: (flags & FLAG_ITALIC) !== 0 || /italic|oblique/i.test(name),
+    bold: (flags & FLAG_FORCE_BOLD) !== 0 || weight >= 600 || BOLD_NAME.test(name),
+    italic: (flags & FLAG_ITALIC) !== 0 || Math.abs(angle) >= 4 || ITALIC_NAME.test(name),
     serif: (flags & FLAG_SERIF) !== 0 || (/times|serif|georgia|garamond|palatino|minion|cambria/i.test(label) && !/sans/i.test(label)),
     mono: (flags & FLAG_FIXED_PITCH) !== 0 || /courier|mono|consolas|fixed/i.test(label),
   };
@@ -52,7 +85,7 @@ function readFont(m: WrappedPdfiumModule, font: number): FontInfo {
  * breaks PDFium infers between two objects are left out: they belong to the layout, not the
  * object, and change with whatever is next to it.
  */
-function objectTexts(m: WrappedPdfiumModule, page: number): Map<number, string> {
+function objectTexts(m: WrappedPdfiumModule, page: number, boxes?: Map<number, PdfRect>): Map<number, string> {
   const out = new Map<number, string>();
   const tp = m.FPDFText_LoadPage(page);
   const mem = createMem(m);
@@ -73,6 +106,7 @@ function objectTexts(m: WrappedPdfiumModule, page: number): Map<number, string> 
       if (!obj) continue;
       const inside = obj === last && !(held.trim() === '' && held && kerningGap(m, mem, tp, obj, lastIndex, i));
       out.set(obj, (out.get(obj) ?? '') + (inside ? held : '') + ch);
+      if (boxes) growBox(m, mem, tp, i, obj, boxes);
       last = obj;
       lastIndex = i;
       held = '';
@@ -81,6 +115,21 @@ function objectTexts(m: WrappedPdfiumModule, page: number): Map<number, string> 
     m.FPDFText_ClosePage(tp);
   }
   return out;
+}
+
+/** Add character `i`'s advance box (left, top, right, bottom floats) to its object's box. */
+function growBox(m: WrappedPdfiumModule, mem: WasmMem, tp: number, i: number, obj: number, boxes: Map<number, PdfRect>) {
+  mem.scratch(16, (p) => {
+    if (!m.FPDFText_GetLooseCharBox(tp, i, p)) return;
+    const [l, t, r, b] = mem.f32(p, 4);
+    const left = Math.min(l, r), right = Math.max(l, r), bottom = Math.min(t, b), top = Math.max(t, b);
+    const have = boxes.get(obj);
+    if (!have) return void boxes.set(obj, { left, bottom, right, top });
+    have.left = Math.min(have.left, left);
+    have.right = Math.max(have.right, right);
+    have.bottom = Math.min(have.bottom, bottom);
+    have.top = Math.max(have.top, top);
+  });
 }
 
 /**
@@ -111,7 +160,8 @@ function kerningGap(m: WrappedPdfiumModule, mem: WasmMem, tp: number, obj: numbe
 export function listTextRuns(m: WrappedPdfiumModule, page: number): TextRun[] {
   const mem = createMem(m);
   const runs: TextRun[] = [];
-  const texts = objectTexts(m, page);
+  const boxes = new Map<number, PdfRect>();
+  const texts = objectTexts(m, page, boxes);
   const count = m.FPDFPage_CountObjects(page);
   for (let id = 0; id < count; id++) {
     const obj = m.FPDFPage_GetObject(page, id);
@@ -129,15 +179,19 @@ export function listTextRuns(m: WrappedPdfiumModule, page: number): TextRun[] {
     const matrix = mem.scratch(24, (p) => (m.FPDFPageObj_GetMatrix(obj, p) ? [...mem.f32(p, 6)] : [1, 0, 0, 1, 0, 0]));
     const rawSize = mem.scratch(4, (p) => (m.FPDFTextObj_GetFontSize(obj, p) ? mem.f32(p, 1)[0] : 0));
     // Many PDFs set `/F1 1 Tf` and scale through the matrix, so the size on the page is the
-    // font size times the matrix's vertical scale. hypot(c, d) is the length of the y axis
-    // vector, which stays correct under rotation (unlike using d alone).
-    const fontSize = rawSize * Math.hypot(matrix[2], matrix[3]);
+    // font size times the matrix's vertical scale (correct under rotation and slant alike).
+    const fontSize = rawSize * verticalScale(matrix);
     const color = mem.scratch(16, (p) => {
       if (!m.FPDFPageObj_GetFillColor(obj, p, p + 4, p + 8, p + 12)) return [0, 0, 0] as [number, number, number];
       const u = mem.u32(p, 3);
       return [u[0], u[1], u[2]] as [number, number, number];
     });
     const fontPtr = m.FPDFTextObj_GetFont(obj);
+    // The space glyph's advance at this size, along the baseline. Subset fonts often have no
+    // space at all; then it's left unknown and grouping falls back to a share of the size.
+    const space = mem.scratch(4, (p) => (rawSize > 0 && m.FPDFFont_GetGlyphWidth(fontPtr, 32, rawSize, p) ? mem.f32(p, 1)[0] : 0));
+    const spaceWidth = space > 0 ? space * Math.hypot(matrix[0], matrix[1]) : 0;
+    const advance = boxes.get(obj);
 
     runs.push({
       id,
@@ -148,6 +202,10 @@ export function listTextRuns(m: WrappedPdfiumModule, page: number): TextRun[] {
       fontSize,
       font: readFont(m, fontPtr),
       color,
+      ...(advance ? { advance } : {}),
+      ...(spaceWidth > 0 ? { spaceWidth } : {}),
+      ...(m.FPDFTextObj_GetTextRenderMode(obj) === RENDER_FILL_STROKE ? { fakeBold: true } : {}),
+      ...(slantOf(matrix) > SLANTED ? { fakeItalic: true } : {}),
     });
   }
   return runs;
@@ -236,6 +294,14 @@ const getColor = (mem: WasmMem, get: (r: number, g: number, b: number, a: number
 
 const rawSize = (m: WrappedPdfiumModule, mem: WasmMem, obj: number): number =>
   mem.scratch(4, (p) => (m.FPDFTextObj_GetFontSize(obj, p) ? mem.f32(p, 1)[0] : 0));
+
+/** The matrix with its y axis stood up straight again (a faked slant taken out). */
+function upright(mx: number[]): number[] {
+  const n2 = mx[0] * mx[0] + mx[1] * mx[1];
+  if (!n2) return mx;
+  const along = (mx[0] * mx[2] + mx[1] * mx[3]) / n2;
+  return [mx[0], mx[1], mx[2] - along * mx[0], mx[3] - along * mx[1], mx[4], mx[5]];
+}
 
 /** Where the object at `id` ends up once the objects at `removed` are gone. */
 const shifted = (id: number, removed: number[]) => id - removed.filter((r) => r < id).length;
@@ -379,32 +445,62 @@ export function applySetLineText(
 
   const fontPtr = m.FPDFTextObj_GetFont(first);
   const font = readFont(m, fontPtr);
-  const knownChars = known ?? new Set(knownCharsOf(listTextRuns(m, page))[font.name] ?? '');
-  const plan = planFont(font, text, knownChars);
-  if (plan.kind === 'unsupported') throw unsupported(plan.chars);
-
-  const matrix = getMatrix(m, mem, first);
-  const fill = getColor(mem, (r, g, b, a) => m.FPDFPageObj_GetFillColor(first, r, g, b, a));
-  const stroke = getColor(mem, (r, g, b, a) => m.FPDFPageObj_GetStrokeColor(first, r, g, b, a));
-  const mode = m.FPDFTextObj_GetTextRenderMode(first);
-  const raw = rawSize(m, mem, first) || 1;
-  const scale = Math.hypot(matrix[2], matrix[3]) || 1;
   const style = op.style;
+  // Turning off a real bold or italic face needs another font: the closest standard one.
+  const face: FontInfo = { ...font, bold: font.bold && style?.bold !== false, italic: font.italic && style?.italic !== false };
+  const dropFace = face.bold !== font.bold || face.italic !== font.italic;
+  const knownChars = known ?? new Set(knownCharsOf(listTextRuns(m, page))[font.name] ?? '');
+  let plan = planFont(face, text, knownChars);
+  if (plan.kind === 'unsupported') throw unsupported(plan.chars);
+  if (dropFace && text !== '') {
+    const bad = outsideWinAnsi(text);
+    if (bad.length) throw unsupported(bad);
+    plan = { kind: 'standard', font: standardFontFor(face) };
+  }
+
+  const original = getMatrix(m, mem, first);
+  const fill = getColor(mem, (r, g, b, a) => m.FPDFPageObj_GetFillColor(first, r, g, b, a));
+  const oldStroke = getColor(mem, (r, g, b, a) => m.FPDFPageObj_GetStrokeColor(first, r, g, b, a));
+  const oldMode = m.FPDFTextObj_GetTextRenderMode(first);
+  const raw = rawSize(m, mem, first) || 1;
+  const scale = verticalScale(original) || 1;
   // Size on the page, and the factor the edit changes it by.
   const target = style?.fontSize && style.fontSize > 0 ? style.fontSize : raw * scale;
   const k = target / (raw * scale);
   const color: RGBA | null = style?.color ? [...style.color, fill?.[3] ?? 255] : fill;
+
+  // Faked styles. The text is laid out upright (the spacing correction measures upright
+  // widths) and slanted at the end; bold is drawn by also stroking the outlines in the fill
+  // colour, which keeps the line's own font, so it works for any script the font has.
+  const slanted = slantOf(original) > SLANTED;
+  const matrix = slanted ? upright(original) : original;
+  const slant = style?.italic === undefined ? slanted : style.italic && !face.italic;
+  const strokeBold = oldMode === RENDER_FILL_STROKE;
+  let mode = oldMode;
+  let stroke = oldStroke;
+  let strokeWidth = mem.scratch(4, (p) => (m.FPDFPageObj_GetStrokeWidth(first, p) ? mem.f32(p, 1)[0] : 0)) * k;
+  if (style?.bold === false && strokeBold) mode = RENDER_FILL;
+  if (style?.bold === true && !face.bold && !strokeBold && oldMode === RENDER_FILL) {
+    mode = RENDER_FILL_STROKE;
+    stroke = color;
+    strokeWidth = BOLD_STROKE_EM * target;
+  } else if (style?.color && strokeBold && oldStroke && fill && oldStroke.every((v, i) => v === fill[i])) {
+    // A stroke that thickens the fill follows the new colour, or a red line would keep a black rim.
+    stroke = color;
+  }
 
   const base = { type: 'restoreLine' as const, page: op.page, runTexts: op.expect, runIds: ids, ...(style ? { style } : {}) };
   // PDFium can read neither character spacing (Tc) nor word spacing (Tw) and has no setter, so
   // a re-created object loses them and shrinks. Measure the original now to put the width back.
   const oldWidth = boundsWidth(m, mem, first);
   const oldText = op.expect[0];
-  const axisAligned = Math.abs(matrix[1]) < 1e-3 && Math.abs(matrix[2]) < 1e-3;
+  // On the original: a slanted one measures wider than its upright replacement would.
+  const axisAligned = Math.abs(original[1]) < 1e-3 && Math.abs(original[2]) < 1e-3;
   // Bold faked by drawing the text twice, a hair apart: the copy goes with the line and the
   // edit draws it again. PDFium's text reading drops such a copy, so it's never in the line.
   const bold = fakeBoldCopies(m, mem, page, first, new Set(ids), raw * scale);
-  const boldShift = bold.shift;
+  // Bold turned off: the overprinted copies go with the line and aren't drawn again.
+  const boldShift = style?.bold === false ? null : bold.shift;
   const removed = [...ids, ...bold.ids];
   const t = trashObjects(m, page, removed, trash);
   if (text === '') {
@@ -422,6 +518,7 @@ export function applySetLineText(
     setMatrix(m, mem, obj, mx);
     if (color) m.FPDFPageObj_SetFillColor(obj, ...color);
     if (stroke) m.FPDFPageObj_SetStrokeColor(obj, ...stroke);
+    if (strokeWidth > 0) m.FPDFPageObj_SetStrokeWidth(obj, strokeWidth);
     if (mode > 0) m.FPDFTextObj_SetTextRenderMode(obj, mode);
     if (m.FPDFPage_InsertObjectAtIndex(page, obj, at)) return obj;
     m.FPDFPageObj_Destroy(obj);
@@ -502,6 +599,10 @@ export function applySetLineText(
   } else if (plan.kind === 'keep') {
     keepSpacing(obj);
   }
+  if (slant) {
+    const mx = getMatrix(m, mem, obj);
+    setMatrix(m, mem, obj, [mx[0], mx[1], mx[2] + ITALIC_SLANT * mx[0], mx[3] + ITALIC_SLANT * mx[1], mx[4], mx[5]]);
+  }
 
   let copy = false;
   if (boldShift) {
@@ -514,6 +615,7 @@ export function applySetLineText(
       setMatrix(m, mem, c, [mx[0], mx[1], mx[2], mx[3], mx[4] + boldShift[0], mx[5] + boldShift[1]]);
       if (color) m.FPDFPageObj_SetFillColor(c, ...color);
       if (stroke) m.FPDFPageObj_SetStrokeColor(c, ...stroke);
+      if (strokeWidth > 0) m.FPDFPageObj_SetStrokeWidth(c, strokeWidth);
       if (mode > 0) m.FPDFTextObj_SetTextRenderMode(c, mode);
       copy = m.FPDFPage_InsertObjectAtIndex(page, c, at + 1);
       if (!copy) m.FPDFPageObj_Destroy(c);

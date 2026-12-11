@@ -16,6 +16,15 @@ export interface TextLine {
   fontSize: number;
   font: FontInfo;
   color: RGB;
+  /** The look on the page: the font's own weight and slant, or a faked one (TextRun). */
+  bold: boolean;
+  italic: boolean;
+  /**
+   * Where each shown run's text sits in `text`, in reading order, with the indices (into
+   * runIds) of the runs it stands for: its own and any fake-bold or shadow copy of it. Lets an
+   * edit rewrite only the runs it touches (lineedit.ts), so the rest keep their exact place.
+   */
+  parts: { start: number; end: number; runs: number[] }[];
 }
 
 // Producers often emit one text object per word or per kerning chunk, so the
@@ -24,7 +33,12 @@ const SIZE_TOLERANCE = 0.01; // relative
 const ANGLE_TOLERANCE = 0.01; // radians
 const BASELINE_TOLERANCE = 0.2; // of font size, perpendicular to the baseline
 const SPLIT_GAP_EM = 0.6; // this much empty space or more starts a new line
-const SPACE_GAP_EM = 0.15; // a gap this wide reads as a space
+// A gap between two runs reads as a space when it is at least half the font's own space, the
+// rule objectTexts uses inside one object. Measured between advance boxes, so side bearings
+// don't count: between outlines "1" and "1" are 0.3 em apart in Helvetica with no gap at all.
+const SPACE_SHARE = 0.5;
+const SPACE_GAP_EM = 0.125; // half a typical space, when the font's own is unknown
+const OUTLINE_GAP_EM = 0.15; // the same, between outlines, for runs without advance boxes
 const DUPLICATE_EM = 0.1; // same text this close to another run is a fake-bold or shadow copy
 // Chinese and Japanese put no spaces between words, so a gap between two such characters is
 // layout, not a space. Inventing one would also add a character the subset font lacks,
@@ -98,6 +112,8 @@ export function groupRuns(runs: TextRun[]): TextLine[] {
         Math.abs(f.fontSize - run.fontSize) > SIZE_TOLERANCE * f.fontSize ||
         angleDiff(f.angle, run.angle) > ANGLE_TOLERANCE ||
         !sameColor(f.color, run.color) ||
+        !!f.fakeBold !== !!run.fakeBold ||
+        !!f.fakeItalic !== !!run.fakeItalic ||
         // Offset measured in the line's own frame so rotated text works too.
         Math.abs(-run.baseline.x * o.uy + run.baseline.y * o.ux - o.d) > BASELINE_TOLERANCE * f.fontSize
       ) continue;
@@ -120,19 +136,33 @@ export function groupRuns(runs: TextRun[]): TextLine[] {
   return lines;
 }
 
+/** Whether the gap from `prev` to `next` (both in `first`'s font) is a word space. */
+function isSpace(first: TextRun, prevFar: number, near: number, advanced: boolean): boolean {
+  const gap = near - prevFar;
+  if (!advanced) return gap >= OUTLINE_GAP_EM * first.fontSize;
+  const space = first.spaceWidth && first.spaceWidth > 0 ? SPACE_SHARE * first.spaceWidth : SPACE_GAP_EM * first.fontSize;
+  return gap >= space;
+}
+
 function finish(o: Open): TextLine {
   const { first, runs, ux, uy } = o;
   const bounds = { ...first.bounds };
   let text = first.text;
-  let prevFar = project(first.bounds, ux, uy)[1];
+  // Gaps between advance boxes when every run has one; mixing in outlines would mislead.
+  const advanced = runs.every((r) => r.advance);
+  const extent = (r: TextRun) => project(advanced ? r.advance! : r.bounds, ux, uy);
+  let prevFar = extent(first)[1];
+  const parts: TextLine['parts'] = [{ start: 0, end: text.length, runs: [0] }];
   // Fake bold and drop shadows draw the same text twice, a hair apart. Showing both would read
   // "TitleTitle"; the copy still belongs to the line (its id stays in runIds, so an edit
   // removes it) but adds no text.
   const shown: TextRun[] = [first];
   for (let i = 1; i < runs.length; i++) {
     const r = runs[i];
-    const [near, far] = project(r.bounds, ux, uy);
-    if (shown.some((s) => s.text === r.text && Math.hypot(s.baseline.x - r.baseline.x, s.baseline.y - r.baseline.y) <= DUPLICATE_EM * first.fontSize)) {
+    const [near, far] = extent(r);
+    const twin = shown.findIndex((s) => s.text === r.text && Math.hypot(s.baseline.x - r.baseline.x, s.baseline.y - r.baseline.y) <= DUPLICATE_EM * first.fontSize);
+    if (twin >= 0) {
+      parts[twin].runs.push(i);
       prevFar = Math.max(prevFar, far);
       bounds.left = Math.min(bounds.left, r.bounds.left);
       bounds.bottom = Math.min(bounds.bottom, r.bounds.bottom);
@@ -141,10 +171,10 @@ function finish(o: Open): TextLine {
       continue;
     }
     shown.push(r);
-    const gap = (near - prevFar) / first.fontSize;
     // Spaces are often not drawn at all, only left as a gap between objects.
     const cjk = NO_SPACE_SCRIPT.test(text.slice(-1)) && NO_SPACE_SCRIPT.test(r.text.charAt(0));
-    if (gap >= SPACE_GAP_EM && !cjk && !/\s$/.test(text) && !/^\s/.test(r.text)) text += ' ';
+    if (isSpace(first, prevFar, near, advanced) && !cjk && !/\s$/.test(text) && !/^\s/.test(r.text)) text += ' ';
+    parts.push({ start: text.length, end: text.length + r.text.length, runs: [i] });
     text += r.text;
     prevFar = Math.max(prevFar, far);
     bounds.left = Math.min(bounds.left, r.bounds.left);
@@ -161,7 +191,10 @@ function finish(o: Open): TextLine {
     angle: first.angle,
     fontSize: first.fontSize,
     font: first.font,
-    color: first.color
+    color: first.color,
+    bold: first.font.bold || !!first.fakeBold,
+    italic: first.font.italic || !!first.fakeItalic,
+    parts
   };
   topId.set(line, Math.max(...line.runIds));
   return line;

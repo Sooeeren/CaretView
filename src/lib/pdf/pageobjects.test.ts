@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
-import { heap, loadPdfium, makeObjectDoc, makeTextDoc, openDoc, saveDoc, scratch } from './testkit';
+import { heap, loadPdfium, makeObjectDoc, makeTextDoc, openDoc, renderPage, saveDoc, scratch } from './testkit';
 import { applyLineOp, applyObjectOp, applySetLineText, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectOp } from './pageobjects';
 import type { EditOp, PageObjectInfo, PdfRect, TextRun } from './protocol';
 import { History } from '../edit/history';
+import { groupRuns } from '../edit/textlines';
 
 const SUBSET = new Uint8Array(readFileSync(new URL('./fixtures/subset.pdf', import.meta.url)));
 
@@ -966,5 +967,149 @@ describe('docSafety', () => {
   it('counts signatures, treating an unreadable count as none', () => {
     expect(docSafety(stub(0xffffffff, 2), 0).signatures).toBe(2);
     expect(docSafety(stub(0xffffffff, -1), 0).signatures).toBe(0);
+  });
+});
+
+describe('edit text: spacing and style', () => {
+  type Trash = Map<number, number[]>;
+
+  /** Open bytes, run fn on page 0 with a fresh trash, clean up. */
+  function withBytes<T>(bytes: Uint8Array, fn: (doc: number, page: number, trash: Trash) => T): T {
+    const re = openDoc(m, bytes);
+    const page = m.FPDF_LoadPage(re.doc, 0);
+    const trash: Trash = new Map();
+    try {
+      return fn(re.doc, page, trash);
+    } finally {
+      emptyObjectTrash(m, trash);
+      m.FPDF_ClosePage(page);
+      re.close();
+    }
+  }
+
+  const lineOf = (page: number) => groupRuns(listTextRuns(m, page));
+  const firstText = (page: number) => {
+    const n = m.FPDFPage_CountObjects(page);
+    for (let i = 0; i < n; i++) if (m.FPDFPageObj_GetType(m.FPDFPage_GetObject(page, i)) === 1) return m.FPDFPage_GetObject(page, i);
+    throw new Error('no text');
+  };
+  const ink = (page: number) => {
+    const px = renderPage(m, page, 612, 792);
+    let n = 0;
+    for (let i = 0; i < px.length; i += 4) if (px[i] < 128) n++;
+    return n;
+  };
+
+  it('reads no space between two objects that touch, however wide the side bearings', () => {
+    // Helvetica's "1" is 0.556 em wide with 0.3 em of side bearing between two of them: as
+    // outlines they look a word apart. The second starts exactly where the first one ends.
+    const touching = handPdf('BT /F1 20 Tf 72 700 Td (1) Tj ET BT /F1 20 Tf 83.12 700 Td (1) Tj ET');
+    expect(withBytes(touching, (_d, page) => lineOf(page).map((l) => l.text))).toEqual(['11']);
+    // Measured between outlines, as before, the same two read as "1 1": the reported bug.
+    const outlines = withBytes(touching, (_d, page) => groupRuns(listTextRuns(m, page).map(({ advance: _a, ...r }) => r)));
+    expect(outlines.map((l) => l.text)).toEqual(['1 1']);
+    // A real space (0.278 em) between them still reads as one.
+    const spaced = handPdf('BT /F1 20 Tf 72 700 Td (1) Tj ET BT /F1 20 Tf 88.68 700 Td (1) Tj ET');
+    expect(withBytes(spaced, (_d, page) => lineOf(page).map((l) => l.text))).toEqual(['1 1']);
+  });
+
+  it('a restyle of a line in two touching objects writes no space into it', () => {
+    const bytes = handPdf('BT /F1 20 Tf 72 700 Td (Hel) Tj ET BT /F1 20 Tf 87 700 Td (lo) Tj ET');
+    withBytes(bytes, (doc, page, trash) => {
+      const [l] = lineOf(page);
+      expect(l.text).toBe('Hello');
+      applySetLineText(m, doc, page, { type: 'setLineText', page: 0, runIds: l.runIds, expect: l.runTexts, text: l.text, style: { color: [255, 0, 0] } }, trash);
+      expect(lineOf(page).map((x) => x.text)).toEqual(['Hello']);
+    });
+  });
+
+  it('reads bold and italic from the font descriptor when the name says nothing', () => {
+    const bytes = pdfOf([
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Font /Subtype /TrueType /BaseFont /Neutral /Encoding /WinAnsiEncoding /FontDescriptor 6 0 R >>',
+      stream('BT /F1 20 Tf 72 700 Td (Plain) Tj ET'),
+      '<< /Type /FontDescriptor /FontName /Neutral /Flags 32 /FontBBox [0 -200 1000 900] /ItalicAngle -12 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 165 >>',
+    ]);
+    const [run] = withBytes(bytes, (_d, page) => listTextRuns(m, page));
+    expect(run.font.bold).toBe(true);
+    expect(run.font.italic).toBe(true);
+  });
+
+  it('reads weight and slant from abbreviated and TeX font names', () => {
+    for (const [name, bold, italic] of [
+      ['CMBX10', true, false],
+      ['CMTI10', false, true],
+      ['CMR10', false, false],
+      ['NimbusRomNo9L-Medi', true, false],
+      ['MinionPro-It', false, true],
+      ['Arial-BoldItalicMT', true, true],
+    ] as const) {
+      const [run] = withBytes(handPdf('BT /F1 20 Tf 72 700 Td (Abc) Tj ET', name), (_d, page) => listTextRuns(m, page));
+      expect([name, run.font.bold, run.font.italic]).toEqual([name, bold, italic]);
+    }
+  });
+
+  it('bold on draws the line stroked in its own font; undo and bold off take it away', () => {
+    withBytes(handPdf('BT /F1 24 Tf 72 700 Td (Plain words) Tj ET'), (doc, page, trash) => {
+      const before = ink(page);
+      const op: EditOp = { type: 'setLineText', page: 0, runIds: [0], expect: ['Plain words'], text: 'Plain words', style: { bold: true } };
+      const undo = applySetLineText(m, doc, page, op as Extract<EditOp, { type: 'setLineText' }>, trash).inverse;
+      const [run] = listTextRuns(m, page);
+      expect(run.font.name).toBe('Helvetica');
+      expect(run.fakeBold).toBe(true);
+      expect(groupRuns([run])[0].bold).toBe(true);
+      const bolder = ink(page);
+      // Visibly heavier, but not a blob (the stroke width is in the page's units).
+      expect(bolder).toBeGreaterThan(before * 1.15);
+      expect(bolder).toBeLessThan(before * 2);
+      applyLineOp(m, doc, page, undo as Extract<EditOp, { type: 'restoreLine' }>, trash);
+      expect(listTextRuns(m, page)[0].fakeBold).toBeUndefined();
+      // And off again on the faked bold.
+      applySetLineText(m, doc, page, op as Extract<EditOp, { type: 'setLineText' }>, trash);
+      applySetLineText(m, doc, page, { type: 'setLineText', page: 0, runIds: [0], expect: ['Plain words'], text: 'Plain words', style: { bold: false } }, trash);
+      expect(listTextRuns(m, page)[0].fakeBold).toBeUndefined();
+      expect(ink(page)).toBeLessThan(before * 1.05);
+    });
+  });
+
+  it('italic on slants the line without changing its size; off stands it up again', () => {
+    withBytes(handPdf('BT /F1 24 Tf 72 700 Td (Plain) Tj ET'), (doc, page, trash) => {
+      applySetLineText(m, doc, page, { type: 'setLineText', page: 0, runIds: [0], expect: ['Plain'], text: 'Plain', style: { italic: true } }, trash);
+      const [run] = listTextRuns(m, page);
+      expect(run.fakeItalic).toBe(true);
+      expect(run.fontSize).toBeCloseTo(24, 3);
+      expect(run.baseline.x).toBeCloseTo(72, 3);
+      // An edit that doesn't mention italic keeps it.
+      applySetLineText(m, doc, page, { type: 'setLineText', page: 0, runIds: [0], expect: ['Plain'], text: 'Plainer' }, trash);
+      expect(listTextRuns(m, page)[0].fakeItalic).toBe(true);
+      applySetLineText(m, doc, page, { type: 'setLineText', page: 0, runIds: [0], expect: ['Plainer'], text: 'Plainer', style: { italic: false } }, trash);
+      const [up] = listTextRuns(m, page);
+      expect(up.fakeItalic).toBeUndefined();
+      expect(up.fontSize).toBeCloseTo(24, 3);
+    });
+  });
+
+  it('turning off a real bold or italic face uses the regular standard font', () => {
+    withBytes(handPdf('BT /F1 24 Tf 72 700 Td (Strong) Tj ET', 'Times-BoldItalic'), (doc, page, trash) => {
+      applySetLineText(m, doc, page, { type: 'setLineText', page: 0, runIds: [0], expect: ['Strong'], text: 'Strong', style: { bold: false } }, trash);
+      expect(listTextRuns(m, page)[0].font).toMatchObject({ bold: false, italic: true, serif: true });
+      applySetLineText(m, doc, page, { type: 'setLineText', page: 0, runIds: [0], expect: ['Strong'], text: 'Strong', style: { italic: false } }, trash);
+      expect(listTextRuns(m, page)[0].font).toMatchObject({ name: 'Times-Roman', bold: false, italic: false });
+    });
+  });
+
+  it('an edit keeps an existing bold and italic face, and the stroke width of stroked bold', () => {
+    withBytes(handPdf('BT /F1 24 Tf 72 700 Td (Strong) Tj ET', 'Helvetica-BoldOblique'), (doc, page, trash) => {
+      applySetLineText(m, doc, page, { type: 'setLineText', page: 0, runIds: [0], expect: ['Strong'], text: 'Stronger' }, trash);
+      expect(listTextRuns(m, page)[0].font).toMatchObject({ bold: true, italic: true });
+    });
+    withBytes(handPdf('1.5 w BT 2 Tr /F1 24 Tf 72 700 Td (Heavy) Tj ET'), (doc, page, trash) => {
+      applySetLineText(m, doc, page, { type: 'setLineText', page: 0, runIds: [0], expect: ['Heavy'], text: 'Heavier' }, trash);
+      const obj = firstText(page);
+      expect(m.FPDFTextObj_GetTextRenderMode(obj)).toBe(2);
+      expect(scratch(m, 4, (p) => (m.FPDFPageObj_GetStrokeWidth(obj, p), new Float32Array(heap(m).buffer, p, 1)[0]))).toBeCloseTo(1.5, 3);
+    });
   });
 });

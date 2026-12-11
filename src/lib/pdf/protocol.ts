@@ -4,6 +4,7 @@
 import type { PageRef } from './pagerefs';
 import type { WatermarkSpec } from './watermark';
 import type { OcrWord } from '../ocr/layout';
+import type { StandardFont } from '../edit/fontplan';
 import type { PageStampStyle } from './pagestamp';
 import type { Slot } from '../edit/pagetext';
 import type { AttachmentInfo, MetaKey } from './docdata';
@@ -351,6 +352,13 @@ export type EditOp =
    */
   | { type: 'addTextLine'; page: number; like: number; likeText: string; x: number; y: number; id: string }
   | { type: 'removeTextLine'; page: number; like: number; likeText: string; x: number; y: number; id: string }
+  /**
+   * New text on the page itself (Edit Text: double-click an empty spot), as one text object with
+   * its baseline start at (x, y), level as the page is shown. `font` is a standard font; text it
+   * can't encode is written in the bundled Plex, embedded. Marked with `id`; the inverse removes it.
+   */
+  | { type: 'addPageText'; page: number; x: number; y: number; text: string; font: StandardFont; size: number; color: RGB; id: string }
+  | { type: 'removePageText'; page: number; x: number; y: number; text: string; font: StandardFont; size: number; color: RGB; id: string }
   /**
    * Move and resize the objects `ids` (from pageObjects) together, so the box `from` becomes
    * `to`. `kinds[i]` is the kind pageObjects listed for `ids[i]`: if the page no longer has

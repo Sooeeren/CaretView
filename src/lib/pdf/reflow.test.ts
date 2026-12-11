@@ -3,7 +3,9 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { WrappedPdfiumModule } from '@embedpdf/pdfium';
 import { loadPdfium, makeTextDoc, openDoc, saveDoc } from './testkit';
-import { applyAddTextLine, applyLineOp, applyRemoveTextLine, emptyObjectTrash, listTextRuns, planReflow, type ObjectTrash } from './pageobjects';
+import { applyAddPageText, applyAddTextLine, applyLineOp, applyRemovePageText, applyRemoveTextLine, emptyObjectTrash, listTextRuns, planReflow, type ObjectTrash } from './pageobjects';
+import { readFileSync } from 'node:fs';
+import { heap } from './testkit';
 import type { EditOp } from './protocol';
 import { groupRuns, type TextLine } from '../edit/textlines';
 import { findParagraphs, type Paragraph } from '../edit/paragraphs';
@@ -14,6 +16,19 @@ beforeAll(async () => {
 });
 
 const trash: ObjectTrash = new Map();
+
+/** The bundled Plex loaded into `doc` as a CID font (its bytes stay allocated for the test run). */
+const plexBytes = readFileSync(new URL('./fonts/IBMPlexSans-Regular.ttf', import.meta.url));
+const unicodeFonts = new Map<number, number>();
+function unicode(doc: number): number {
+  let f = unicodeFonts.get(doc);
+  if (f) return f;
+  const ptr = m.pdfium.wasmExports.malloc(plexBytes.length);
+  heap(m).set(plexBytes, ptr);
+  f = m.FPDFText_LoadFont(doc, ptr, plexBytes.length, 2, true);
+  unicodeFonts.set(doc, f);
+  return f;
+}
 afterEach(() => emptyObjectTrash(m, trash));
 
 /** Apply one op the way the worker's apply() would; returns its inverse. */
@@ -23,6 +38,8 @@ function apply(doc: number, op: EditOp): EditOp {
     if (op.type === 'batch') return batch(doc, op.ops);
     if (op.type === 'reflowParagraph') return batch(doc, planReflow(m, doc, page, op, () => crypto.randomUUID()));
     if (op.type === 'addTextLine') return applyAddTextLine(m, doc, page, op).inverse;
+    if (op.type === 'addPageText') return applyAddPageText(m, doc, page, op, () => unicode(doc)).inverse;
+    if (op.type === 'removePageText') return applyRemovePageText(m, page, op).inverse;
     if (op.type === 'removeTextLine') return applyRemoveTextLine(m, page, op).inverse;
     if (op.type === 'setLineText' || op.type === 'restoreLine') return applyLineOp(m, doc, page, op, trash).inverse;
     throw new Error(`not handled here: ${op.type}`);
@@ -133,3 +150,57 @@ describe('paragraph reflow', () => {
     m.FPDF_CloseDocument(doc);
   });
 });
+
+describe('adding text to the page', () => {
+  const add = (text: string, over: Partial<Extract<EditOp, { type: 'addPageText' }>> = {}): EditOp => ({
+    type: 'addPageText',
+    page: 0,
+    x: 100,
+    y: 500,
+    text,
+    font: 'Times-Roman',
+    size: 14,
+    color: [0, 0, 200],
+    id: crypto.randomUUID(),
+    ...over,
+  });
+
+  it('writes a line that Edit Text can then change, and undo removes it', () => {
+    const doc = paragraphDoc();
+    apply(doc, add('Added by hand'));
+    const line = linesOf(doc).find((l) => l.text === 'Added by hand')!;
+    expect(line).toBeDefined();
+    expect(line.baseline.x).toBeCloseTo(100, 1);
+    expect(line.baseline.y).toBeCloseTo(500, 1);
+    expect(line.fontSize).toBeCloseTo(14, 1);
+    expect(line.color).toEqual([0, 0, 200]);
+    expect(line.font.serif).toBe(true);
+    // It is ordinary page text: the line editor changes it.
+    apply(doc, { type: 'setLineText', page: 0, runIds: line.runIds, expect: line.runTexts, text: 'Changed by hand' });
+    expect(linesOf(doc).some((l) => l.text === 'Changed by hand')).toBe(true);
+    m.FPDF_CloseDocument(doc);
+
+    const doc2 = paragraphDoc();
+    const inv2 = apply(doc2, add('Gone again'));
+    apply(doc2, inv2);
+    expect(linesOf(doc2).some((l) => l.text === 'Gone again')).toBe(false);
+    // Redo puts it back.
+    apply(doc2, { ...inv2, type: 'addPageText' } as EditOp);
+    expect(linesOf(doc2).some((l) => l.text === 'Gone again')).toBe(true);
+    m.FPDF_CloseDocument(doc2);
+  });
+
+  it('runs level as shown on a rotated page, and writes other scripts in the Unicode font', () => {
+    const doc = paragraphDoc();
+    const page = m.FPDF_LoadPage(doc, 0);
+    m.FPDFPage_SetRotation(page, 1);
+    m.FPDF_ClosePage(page);
+    apply(doc, add('Zażółć gęślą jaźń'));
+    const line = linesOf(doc).find((l) => l.text === 'Zażółć gęślą jaźń')!;
+    expect(line).toBeDefined();
+    // /Rotate 90 shows user-space up as screen right: level text runs up the user-space page.
+    expect(line.angle).toBeCloseTo(Math.PI / 2, 2);
+    m.FPDF_CloseDocument(doc);
+  });
+});
+

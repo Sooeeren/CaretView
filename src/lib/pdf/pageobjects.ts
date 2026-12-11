@@ -946,6 +946,53 @@ export function applyRemoveTextLine(m: WrappedPdfiumModule, page: number, op: Re
   return { inverse: { ...op, type: 'addTextLine' } };
 }
 
+type AddPageText = Extract<EditOp, { type: 'addPageText' }>;
+type RemovePageText = Extract<EditOp, { type: 'removePageText' }>;
+
+/**
+ * Write new text on the page. `unicodeFont` gives the embedded Unicode font for text the standard
+ * font can't encode (null when there is none); its handle belongs to the caller.
+ */
+export function applyAddPageText(m: WrappedPdfiumModule, doc: number, page: number, op: AddPageText, unicodeFont: () => number | null): { inverse: EditOp } {
+  const mem = createMem(m);
+  const text = op.text.replace(/\u00a0/g, ' ');
+  if (!text.trim() || !(op.size > 0)) throw new Error(FAILED);
+  const wide = outsideWinAnsi(text).length > 0;
+  const uni = wide ? unicodeFont() : 0;
+  if (wide && !uni) throw unsupported(outsideWinAnsi(text));
+  const std = wide ? 0 : m.FPDFText_LoadStandardFont(doc, op.font);
+  try {
+    const obj = m.FPDFPageObj_CreateTextObj(doc, uni || std, op.size);
+    if (!obj) throw new Error(FAILED);
+    setText(m, mem, obj, text);
+    // /Rotate turns the page clockwise on screen: turn the text with it so it reads level.
+    const r = (m.FPDFPage_GetRotation(page) & 3) * (Math.PI / 2);
+    const c = Math.round(Math.cos(r));
+    const s = Math.round(Math.sin(r));
+    setMatrix(m, mem, obj, [c, s, -s, c, op.x, op.y]);
+    m.FPDFPageObj_SetFillColor(obj, op.color[0], op.color[1], op.color[2], 255);
+    const mk = m.FPDFPageObj_AddMark(obj, 'Span');
+    if (mk) m.FPDFPageObjMark_SetStringParam(doc, obj, mk, LINE_ID_KEY, op.id);
+    m.FPDFPage_InsertObject(page, obj);
+    const back = readText(m, page, obj);
+    if (back !== text) {
+      m.FPDFPage_RemoveObject(page, obj);
+      m.FPDFPageObj_Destroy(obj);
+      const lost = lostChars(text, back);
+      throw unsupported(lost.length ? lost : ['?']);
+    }
+    m.FPDFPage_GenerateContent(page);
+    return { inverse: { ...op, type: 'removePageText' } };
+  } finally {
+    if (std) m.FPDFFont_Close(std);
+  }
+}
+
+export function applyRemovePageText(m: WrappedPdfiumModule, page: number, op: RemovePageText): { inverse: EditOp } {
+  applyRemoveTextLine(m, page, { type: 'removeTextLine', page: op.page, like: -1, likeText: '', x: op.x, y: op.y, id: op.id });
+  return { inverse: { ...op, type: 'addPageText' } };
+}
+
 /**
  * The line ops that redraw a paragraph with `op.text`, in the order they must run: added lines
  * first (appended after every object), then each line's new text from the highest object

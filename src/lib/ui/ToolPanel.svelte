@@ -60,7 +60,7 @@
     datestamp: "Click to stamp today's date.",
     note: 'Click to add a sticky note.',
     callout: 'Press at what to point at, then drag to where the text goes.',
-    edit_text: 'Click a line of text to restyle it, then type or double-click to change its words. Click an image or drawing to move it.',
+    edit_text: 'Click a line of text to restyle it, then type or double-click to change its words. Shift+double-click edits a whole paragraph. Double-click an empty spot to add text. Click an image or drawing to move it.',
   };
   const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48];
   const font = $derived(tools.opt('font'));

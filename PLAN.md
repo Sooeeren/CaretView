@@ -430,7 +430,7 @@ Each milestone ends with a usable app.
 
 - [x] Paragraph reflow: edit a whole paragraph and re-wrap its lines
 - [ ] More text styling for page text: colour, size, underline, strikethrough
-- [ ] Add new text to the page itself (not as an annotation)
+- [x] Add new text to the page itself (not as an annotation)
 - [ ] Format painter: copy one annotation's style onto others
 - [ ] Bulleted and numbered lists in text boxes
 - [ ] Group and lock annotations
@@ -443,12 +443,13 @@ Each milestone ends with a usable app.
 - [ ] Redaction (removes the content underneath, not just covers it)
 - [ ] Check by hand in the desktop app: printing a booklet double-sided, Replace Picture, Ctrl+V pasting annotations
 
-Done so far: paragraph reflow, links, copy and paste, find and replace, watermarks, page numbers/headers/Bates, 2 or 4 pages per sheet and booklets, document properties and attachments, remove hidden data, text export, align and distribute, replace picture, resize to A4 or Letter.
+Done so far: paragraph reflow, new page text, links, copy and paste, find and replace, watermarks, page numbers/headers/Bates, 2 or 4 pages per sheet and booklets, document properties and attachments, remove hidden data, text export, align and distribute, replace picture, resize to A4 or Letter.
 
 **Notes on M9 (in progress):**
 
 - Done: paragraph reflow (Edit Text → right-click a line → Edit Paragraph, or Shift+double-click). Paragraphs are inferred (`src/lib/edit/paragraphs.ts`): consecutive level lines of one font, size, colour and style at a steady leading, sharing a left edge (the first may be indented up to 4 em); a list item starts its own. The editor shows the text wrapped to the paragraph's width; Enter applies, Shift+Enter forces a line break. The worker (`planReflow` in `pageobjects.ts`) measures words in the line's own font between two x's (so side bearings and spaces count), wraps greedily, and turns the edit into ordinary line ops applied as one batch and one undo step: each existing line gets its new text (empty for lines no longer needed), and extra lines are added below in the last line's look at the same leading, then filled in. All font choices go through Edit Text's `applySetLineText`, deciding from the whole paragraph's text so no single line falls back alone.
-- Limits: justified paragraphs come out ragged-right; paragraphs with mixed styles inside are separate lines and aren't offered; only level text on upright pages; lines whose objects are stored interleaved are refused; extra lines don't push the text below down (the editor warns when they would run into it); the preview's wrap uses the browser's font, so the result can break a word earlier or later.
+- Done: new text on the page itself (Edit Text → double-click an empty spot, type, Enter). One text object (`addPageText`) in the standard font closest to the nearest line's look, at its size and colour (12 pt black Helvetica on a page without text), level as the page is shown; text outside Windows-1252 goes into the bundled Plex, embedded. It is then ordinary page text, so Edit Text changes, restyles or deletes it. One undo step. Checked in the browser build on the Word fixture: add, edit, undo; covered by tests in `reflow.test.ts` (rotated page, Polish letters).
+- Limits of paragraph reflow: justified paragraphs come out ragged-right; paragraphs with mixed styles inside are separate lines and aren't offered; only level text on upright pages; lines whose objects are stored interleaved are refused; extra lines don't push the text below down (the editor warns when they would run into it); the preview's wrap uses the browser's font, so the result can break a word earlier or later.
 - Checked in the browser build: a three-line Times paragraph made longer (two lines added) and undone, Shift+double-click, the overlap warning. Covered by tests (`reflow.test.ts`): longer, shorter, undo, redo, save and reopen, refusals.
 
 - Fixed: Edit Text kept a line's font only while every letter typed was already in the PDF's embedded subset; one new letter switched the whole line to Helvetica/Times/Courier. Now the same font installed on the computer is used: `src-tauri/src/fonts.rs` lists installed TrueType fonts by the names inside them (Windows and Office cloud fonts such as Aptos, macOS and Linux font folders; `.ttc`, CFF `.otf`, fonts over 12 MB and fonts whose licence forbids embedding are skipped), `src/lib/edit/sysfonts.ts` matches the PDF's font by PostScript stem (so Arial Bold, not Arial Black), and the worker embeds each face once per document as a CID font. Turning bold or italic on uses the real face when installed instead of faking it. Cost: the whole font file is embedded, typically 0.3-1 MB per face used. Only when the font isn't installed does the old fallback apply. A face stays in the file after its edit is undone. The browser build has no installed-font access and keeps the old behaviour.

@@ -47,7 +47,7 @@ import { missingChars, parseTtf, type Ttf } from './ttf';
 import { createGlyphSource, setUnicodeAppearance, type GlyphSource } from './unicodetext';
 import plexUrl from './fonts/IBMPlexSans-Regular.ttf?url';
 import { assembleText, findAll, type FindOptions } from './text';
-import { applyAddTextLine, applyLineOp, applyRemoveTextLine, planReflow, applyObjectOp, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
+import { applyAddPageText, applyAddTextLine, applyLineOp, applyRemovePageText, applyRemoveTextLine, planReflow, applyObjectOp, docSafety, emptyObjectTrash, knownCharsOf, listObjects, listTextRuns, UNDO_GONE, type ObjectTrash } from './pageobjects';
 
 const FPDF_ANNOT = 0x01;
 const FPDF_LCD_TEXT = 0x02;
@@ -1676,18 +1676,21 @@ function ocrFonts() {
   let helv = 0;
   return {
     fontFor(text: string): number {
-      if (outsideWinAnsi(text).length && plex) {
-        const key = faceKey('IBMPlexSans', false, false);
-        if (!fontBytes.has(key)) fontBytes.set(key, plex.bytes);
-        const f = installedFont('IBMPlexSans', false, false);
-        if (f) return f;
-      }
-      return (helv ||= m.FPDFText_LoadStandardFont(doc, 'Helvetica'));
+      const f = outsideWinAnsi(text).length ? plexFont() : null;
+      return f || (helv ||= m.FPDFText_LoadStandardFont(doc, 'Helvetica'));
     },
     close() {
       if (helv) m.FPDFFont_Close(helv);
     },
   };
+}
+
+/** The bundled Plex as an embedded Unicode (CID) font in this document, or null before it loaded. */
+function plexFont(): number | null {
+  if (!plex) return null;
+  const key = faceKey('IBMPlexSans', false, false);
+  if (!fontBytes.has(key)) fontBytes.set(key, plex.bytes);
+  return installedFont('IBMPlexSans', false, false);
 }
 
 /** Body text objects on each page (artifacts such as our watermarks and page numbers left out). */
@@ -1978,6 +1981,14 @@ function apply(op: EditOp): Applied {
     case 'batch':
       checkPages([op.page]);
       return applyBatch(op.page, op.ops);
+    case 'addPageText':
+    case 'removePageText': {
+      const { inverse } = withPage(op.page, (page) =>
+        op.type === 'addPageText' ? applyAddPageText(m, doc, page, op, plexFont) : applyRemovePageText(m, page, op),
+      );
+      textCache.delete(op.page);
+      return { inverse, pages: [op.page], content: true };
+    }
     case 'addTextLine':
     case 'removeTextLine': {
       const { inverse } = withPage(op.page, (page) => (op.type === 'addTextLine' ? applyAddTextLine(m, doc, page, op) : applyRemoveTextLine(m, page, op)));

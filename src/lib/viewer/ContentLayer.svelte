@@ -28,6 +28,9 @@
   import type { OverlayActions } from './PageOverlay.svelte';
   import TextLineEditor, { type Saved } from './TextLineEditor.svelte';
   import ParagraphEditor from './ParagraphEditor.svelte';
+  import NewTextEditor from './NewTextEditor.svelte';
+  import { standardFontFor, type StandardFont } from '$lib/edit/fontplan';
+  import type { RGB } from '$lib/pdf/protocol';
   import { findParagraphs, paragraphOf, type Paragraph } from '$lib/edit/paragraphs';
   import type { LineActions } from '$lib/doc.svelte';
   import type { LineStyle } from '$lib/pdf/protocol';
@@ -158,6 +161,8 @@
    */
   // Raw: the line is cached data, not something to deep-proxy on every open.
   let editing = $state.raw<{ line: TextLine; initial: string } | null>(null);
+  /** New text being typed at an empty spot (double-click), with the look it will get. */
+  let adding = $state.raw<{ at: Point; look: { font: StandardFont; size: number; color: RGB } } | null>(null);
   /** The open paragraph editor (Edit Paragraph), the same way. */
   let editingPara = $state.raw<{ para: Paragraph } | null>(null);
   // Paragraphs are inferred for level text on upright pages only (paragraphs.ts).
@@ -182,6 +187,7 @@
     if (!active || !geo) {
       editing = null;
       editingPara = null;
+      adding = null;
     }
   });
 
@@ -406,6 +412,25 @@
     if (!l) return;
     select(l);
     open(l, l.text);
+  }
+
+  /**
+   * The look new text at `p` gets: the nearest line's (as a standard font), so a word added to
+   * a form or a letter matches what's around it; 12 pt black Helvetica on a page without text.
+   */
+  function lookNear(p: Point): { font: StandardFont; size: number; color: RGB } {
+    let best: TextLine | null = null;
+    let dist = Infinity;
+    for (const l of lines) {
+      const d = Math.abs(l.baseline.y - p.y) + 0.25 * Math.max(0, l.bounds.left - p.x, p.x - l.bounds.right);
+      if (d < dist) [best, dist] = [l, d];
+    }
+    if (!best || dist > 10 * best.fontSize) return { font: 'Helvetica', size: 12, color: [0, 0, 0] };
+    return {
+      font: standardFontFor({ ...best.font, bold: best.bold, italic: best.italic }),
+      size: Math.round(best.fontSize * 2) / 2,
+      color: [...best.color] as RGB,
+    };
   }
 
   /** Free space under a paragraph's last line before the next text that shares its columns. */
@@ -703,8 +728,19 @@
     }
     const l = lineUnder(e);
     if (!l) {
+      const o = at && objectAt(objects, at);
       // Text drawn inside a form XObject isn't listed as lines; say why it won't open.
-      if (objectAt(objects, at)?.hasText) flash?.("This text is inside an embedded graphic and can't be edited yet");
+      if (o?.hasText) return flash?.("This text is inside an embedded graphic and can't be edited yet");
+      // An empty spot: type new text there.
+      if (!o && at && !editing && !editingPara && !adding) {
+        const spot = at;
+        const show = () => {
+          if (!gone && active) adding = { at: spot, look: lookNear(spot) };
+        };
+        select(undefined);
+        if (doc.signatures && !doc.contentEditWarned) void confirmed().then((ok) => ok && show());
+        else show();
+      }
       return;
     }
     // Shift+double-click edits the whole paragraph the line is in.
@@ -764,7 +800,10 @@
   onpointerleave={() => (hover = null)}
 >
   {#if active && geo}
-    {#if editingPara}
+    {#if adding}
+      {@const ad = adding}
+      <NewTextEditor at={ad.at} look={ad.look} {page} {scale} {geo} {doc} onclose={() => adding === ad && (adding = null)} onsaving={onSaving} />
+    {:else if editingPara}
       {@const ep = editingPara}
       <ParagraphEditor
         para={ep.para}

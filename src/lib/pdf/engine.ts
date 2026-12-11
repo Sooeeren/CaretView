@@ -1,7 +1,7 @@
 // Main-thread handle to the PDFium worker: promise-based, with cancellable requests,
 // streamed search results and a change signal after edits.
 
-import type { AnnotInfo, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageObjectInfo, PageSize, PdfRect, SaveMode, SearchMatch, TextRun, ToWorker } from './protocol';
+import type { AnnotInfo, AnnotSpec, EditOp, FieldInfo, FromWorker, OutlineItem, PageData, PageObjectInfo, PageSize, PdfRect, SaveMode, SearchMatch, TextRun, ToWorker } from './protocol';
 import type { FindOptions } from './text';
 import { UndoGoneError } from '../edit/history';
 import PdfiumWorker from './pdfium.worker?worker';
@@ -62,6 +62,7 @@ export class PdfEngine {
         }
         case 'pageData': return p.resolve(msg.data);
         case 'annots': return p.resolve(msg.annots);
+        case 'annotSpecs': return p.resolve(msg.specs);
         case 'textRuns': return p.resolve({ runs: msg.runs, knownChars: new Map(Object.entries(msg.knownChars).map(([k, v]) => [k, new Set(v)])) });
         case 'pageObjects': return p.resolve(msg.objects);
         case 'outline': return p.resolve(msg.items);
@@ -145,6 +146,11 @@ export class PdfEngine {
   /** The images and drawings at the top level of a page, for moving, resizing and deleting them. */
   pageObjects(page: number): Promise<PageObjectInfo[]> {
     return this.request<PageObjectInfo[]>((reqId) => ({ type: 'pageObjects', reqId, page })).promise;
+  }
+
+  /** Full descriptions of annotations on a page, pictures included (for copying them). */
+  annotSpecs(page: number, ids: string[]): Promise<AnnotSpec[]> {
+    return this.request<AnnotSpec[]>((reqId) => ({ type: 'annotSpecs', reqId, page, ids })).promise;
   }
 
   allAnnots() {

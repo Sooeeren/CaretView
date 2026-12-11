@@ -11,6 +11,7 @@
   import PageOrganizer from '$lib/ui/PageOrganizer.svelte';
   import { drawStamp, pictureFromBlob, pictureFromCanvas, pictureFromDataUrl, rectAround, STAMPS, today, type Picture } from '$lib/edit/images';
   import { signatures } from '$lib/edit/library.svelte';
+  import { clipboardText, copied, copyObjects, nextPaste } from '$lib/edit/clipboard';
   import { pageRectToView } from '$lib/pdf/coords';
   import About from '$lib/about/About.svelte';
   import Preferences from '$lib/ui/Preferences.svelte';
@@ -812,6 +813,63 @@
     doc.edit(`Delete ${a.subtype}`, { type: 'removeAnnot', page: a.page, id: a.id });
   }
 
+  // ---- copy and paste of annotations (M9) -------------------------------------------------------
+
+  /** Whether there are copied annotations to paste (for the menu). */
+  let clipHasAnnots = $state(false);
+
+  /** The selected annotations: a lasso group, or the one selected. */
+  function selectedAnnots(): { page: number; ids: string[] } | null {
+    const g = doc.selectedGroup;
+    if (g) return g;
+    const s = doc.selectedAnnot;
+    return s ? { page: s.page, ids: [s.id] } : null;
+  }
+
+  async function copyAnnots(cut = false): Promise<boolean> {
+    const sel = selectedAnnots();
+    const t = active;
+    if (!sel || !t) return false;
+    try {
+      const specs = await t.engine.annotSpecs(sel.page, sel.ids);
+      if (!specs.length) return (flash("These can't be copied"), false);
+      copyObjects({ specs, page: sel.page, docKey: String(t.id) });
+      clipHasAnnots = true;
+      // Replaces any picture on the system clipboard, so the next paste is these.
+      navigator.clipboard.writeText(clipboardText(specs)).catch(() => {});
+      if (cut) deleteSelectedAnnot();
+      else flash(specs.length === 1 ? 'Copied' : `Copied ${specs.length} annotations`);
+      return true;
+    } catch (e) {
+      report(e);
+      return false;
+    }
+  }
+
+  /** Paste copied annotations onto the page in view (or `page`), and select them. */
+  async function pasteAnnots(page?: number): Promise<boolean> {
+    const t = active;
+    if (!t || !copied()) return false;
+    const target = page ?? (await viewer?.centerPoint())?.page;
+    if (target === undefined) return false;
+    const data = await t.doc.loadPage(target);
+    const specs = nextPaste(String(t.id), target, data.geometry.box);
+    if (!specs?.length) return false;
+    const ok = await t.doc.edit(specs.length === 1 ? 'Paste' : `Paste ${specs.length} annotations`, specs.map((annot) => ({ type: 'addAnnot' as const, annot })));
+    if (ok) {
+      tools.select('select');
+      if (specs.length === 1) t.doc.selectedAnnot = { page: target, id: specs[0].id };
+      else t.doc.selectedGroup = { page: target, ids: specs.map((s) => s.id) };
+    }
+    return ok;
+  }
+
+  /** Copy and paste in one go, next to the original. */
+  async function duplicateAnnots() {
+    const sel = selectedAnnots();
+    if (sel && (await copyAnnots())) await pasteAnnots(sel.page);
+  }
+
   // ---- pictures, signatures, stamps -------------------------------------------------------------
 
   let signatureOpen = $state(false);
@@ -917,7 +975,14 @@
   function onPaste(e: ClipboardEvent) {
     if (!hasDoc || isTextField(e.target)) return;
     const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
-    if (!files.length) return;
+    if (!files.length) {
+      // Copying annotations put text on the system clipboard, so no picture means they win.
+      if (copied()) {
+        e.preventDefault();
+        pasteAnnots();
+      }
+      return;
+    }
     e.preventDefault();
     insertImageFiles(files.map((f) => ({ data: f, type: f.type })), null);
   }
@@ -1171,6 +1236,10 @@
     find_next: () => stepSearch(1),
     find_prev: () => stepSearch(-1),
     delete_annot: deleteSelectedAnnot,
+    copy_annot: () => copyAnnots(),
+    cut_annot: () => copyAnnots(true),
+    paste_annot: () => pasteAnnots(),
+    duplicate_annot: duplicateAnnots,
     organize: () => hasDoc && (organizerOpen = true),
     rotate_right: () => pageOp('Rotate page', { type: 'rotatePages', pages: [page], quarterTurns: 1 }),
     rotate_left: () => pageOp('Rotate page', { type: 'rotatePages', pages: [page], quarterTurns: 3 }),
@@ -1320,6 +1389,10 @@
         { sep: true },
         { id: 'copy', label: 'Copy', kbd: 'Ctrl+C', disabled: !doc.selection },
         { id: 'copy_cite', label: 'Copy with Source', kbd: 'Ctrl+Shift+C', disabled: !doc.selection },
+        { id: 'cut_annot', label: 'Cut Annotation', kbd: 'Ctrl+X', disabled: !doc.selectedAnnot && !doc.selectedGroup },
+        { id: 'copy_annot', label: 'Copy Annotation', kbd: 'Ctrl+C', disabled: !doc.selectedAnnot && !doc.selectedGroup },
+        { id: 'paste_annot', label: 'Paste Annotation', kbd: 'Ctrl+V', disabled: !hasDoc || !clipHasAnnots },
+        { id: 'duplicate_annot', label: 'Duplicate Annotation', kbd: 'Ctrl+Shift+D', disabled: !doc.selectedAnnot && !doc.selectedGroup },
         { id: 'delete_annot', label: 'Delete Annotation', kbd: 'Del', disabled: !doc.selectedAnnot && !doc.selectedGroup },
         { id: 'insert_image', label: 'Insert Image…', disabled: !hasDoc },
         { id: 'new_signature', label: 'New Signature…' },
@@ -1686,7 +1759,7 @@
     else if (k === 'o' && !e.shiftKey) id = 'open';
     else if (k === 's') id = e.shiftKey ? 'save_as' : 'save';
     else if (k === 'f') id = 'find';
-    else if (k === 'd') id = 'bookmark_page';
+    else if (k === 'd') id = e.shiftKey ? 'duplicate_annot' : 'bookmark_page';
     else if (k === '=' || k === '+') id = 'zoom_in';
     else if (k === '-') id = 'zoom_out';
     else if (k === '0') id = 'fit_width';
@@ -1698,6 +1771,7 @@
     else if (k === '[') id = 'rotate_left';
     // Inside text fields, keep the field's own clipboard and text undo.
     else if (k === 'c' && !typing && doc.selection) id = e.shiftKey ? 'copy_cite' : 'copy';
+    else if ((k === 'c' || k === 'x') && !typing && !e.shiftKey && (doc.selectedAnnot || doc.selectedGroup)) id = k === 'c' ? 'copy_annot' : 'cut_annot';
     else if ((k === 'z' || k === 'y') && !typing) id = k === 'z' && !e.shiftKey ? 'undo' : 'redo';
     if (!id) return;
     e.preventDefault();

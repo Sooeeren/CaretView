@@ -407,6 +407,8 @@ export type ToWorker =
   /** The images and drawings on a page, for moving, resizing and deleting them. */
   | { type: 'pageObjects'; reqId: number; page: number }
   | { type: 'allAnnots'; reqId: number }
+  /** Full descriptions (pictures included) of annotations, for copy and paste. */
+  | { type: 'annotSpecs'; reqId: number; page: number; ids: string[] }
   | { type: 'fields'; reqId: number; page: number }
   /** A copy of the document with fields and annotations baked into the pages. */
   | { type: 'flatten'; reqId: number }
@@ -430,6 +432,7 @@ export type FromWorker =
   | { type: 'rendered'; reqId: number; page: number; bitmap: ImageBitmap }
   | { type: 'pageData'; reqId: number; data: PageData }
   | { type: 'annots'; reqId: number; annots: AnnotInfo[] }
+  | { type: 'annotSpecs'; reqId: number; specs: AnnotSpec[] }
   /** knownChars: subset font base name to the distinct characters printed in it on that page. */
   | { type: 'textRuns'; reqId: number; runs: TextRun[]; knownChars: Record<string, string> }
   | { type: 'pageObjects'; reqId: number; objects: PageObjectInfo[] }

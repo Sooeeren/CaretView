@@ -418,6 +418,8 @@ Each milestone ends with a usable app.
 
 - Done: links (Content → Link). Drag a box (or click for a line-sized one), type a web address or a page ("12", "p. 12", "page iv"); click an existing link to change or remove it. Each is one undo step (`setLink`: remove and/or add). Links are borderless `/Link` annotations with a URI or GoTo/XYZ action (`src/lib/pdf/linkannots.ts`). Changing a link from another app rewrites it, so its border style and quad points aren't kept. Plain-text web addresses are shown but can't be edited, since they aren't annotations.
 - Checked in the browser build: add, edit to a page, undo, remove.
+- Done: copy and paste of annotations (Edit menu; Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Shift+D to duplicate). Copies are kept in the app as full descriptions with their pictures, so they paste into other pages and other tabs; the system clipboard gets a short text, so a picture copied later wins and one copied earlier doesn't. Pasting onto the page it came from moves each paste 12 pt down and right, kept on the page; text markup keeps its place. Page content objects (M8) can't be copied yet.
+- Checked in the browser build: copy, paste from the menu, duplicate, the Comments panel count. Still to check in the desktop app: Ctrl+V's paste event.
 
 ---
 

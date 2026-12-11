@@ -1974,6 +1974,25 @@ function handle(msg: ToWorker) {
         run: () => post({ type: 'pageObjects', reqId: msg.reqId, objects: withPage(msg.page, (page) => listObjects(M(), page)) }),
       });
       break;
+    case 'annotSpecs':
+      enqueue({
+        reqId: msg.reqId,
+        priority: -2e9,
+        run: () => {
+          // One that can't be described exactly (not editable here) is left out of the copy.
+          const specs = withPage(msg.page, (page) =>
+            msg.ids.flatMap((id) => {
+              try {
+                return [describeAnnot(msg.page, page, id).spec];
+              } catch {
+                return [];
+              }
+            }),
+          );
+          post({ type: 'annotSpecs', reqId: msg.reqId, specs });
+        },
+      });
+      break;
     case 'allAnnots': {
       const all: AnnotInfo[] = [];
       chunked(msg.reqId, 6e8, M().FPDF_GetPageCount(doc), 10, (from, to, last) => {

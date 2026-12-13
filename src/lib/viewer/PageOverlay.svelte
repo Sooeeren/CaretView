@@ -23,7 +23,7 @@
   import type { DocState } from '$lib/doc.svelte';
   import { distanceTo, isMovable } from '$lib/edit/geometry';
   import { displaySize, pageRectToView, viewRectToPage, viewToPage } from '$lib/pdf/coords';
-  import { caretAt, charUnder, lineAt, lineRects, rectContains, rectsFromQuads, wordAt } from '$lib/pdf/text';
+  import { caretAt, charUnder, dragReachesText, lineAt, lineRects, rectContains, rectsFromQuads, wordAt } from '$lib/pdf/text';
   import { TEXT_MARKUP } from '$lib/features';
   import { tools, rgbCss } from '$lib/tools.svelte';
   import Icon from '$lib/ui/Icon.svelte';
@@ -225,7 +225,10 @@
     const p = viewToPage(geo, v, scale);
     const focus = caretAt(data, p.x, p.y);
     if (focus < 0) return;
-    doc.selection = { page, start: Math.min(drag.anchor, focus), end: Math.max(drag.anchor, focus) };
+    const start = Math.min(drag.anchor, focus);
+    const end = Math.max(drag.anchor, focus);
+    // A drag inside a picture (no text under it) selects nothing, not the nearest line.
+    doc.selection = dragReachesText(data, start, end, drag.py, p.y) ? { page, start, end } : null;
   }
 
   /** A finger tap in the Select tool: pick an annotation or follow a link. */

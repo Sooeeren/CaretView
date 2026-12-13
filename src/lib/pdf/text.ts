@@ -90,6 +90,23 @@ export function charUnder(t: TextLayer, x: number, y: number, slop = 1): number 
   return -1;
 }
 
+/**
+ * Whether a drag from y0 to y1 (user space) reaches any char in [start, end). Both ends of a
+ * drag snap to the nearest char anywhere on the page (caretAt), so a drag inside a picture
+ * without text would otherwise select the line above or below it. Text counts when it lies
+ * within the drag's height (plus `slop`), so starting in the margin still selects the lines
+ * dragged past.
+ */
+export function dragReachesText(t: TextLayer, start: number, end: number, y0: number, y1: number, slop = 2): boolean {
+  const lo = Math.min(y0, y1) - slop;
+  const hi = Math.max(y0, y1) + slop;
+  for (let i = Math.max(0, start); i < Math.min(end, t.text.length); i++) {
+    const b = box(t, i);
+    if (isReal(b) && b.top >= lo && b.bottom <= hi) return true;
+  }
+  return false;
+}
+
 /** One rectangle per visual line for chars in [start, end). */
 export function lineRects(t: TextLayer, start: number, end: number): PdfRect[] {
   const rects: PdfRect[] = [];

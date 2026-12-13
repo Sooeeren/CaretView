@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assembleText, caretAt, charUnder, findAll, lineAt, lineRects, quadsFromRects, rectsFromQuads, textBetween, wordAt, type TextLayer } from './text';
+import { assembleText, caretAt, charUnder, dragReachesText, findAll, lineAt, lineRects, quadsFromRects, rectsFromQuads, textBetween, wordAt, type TextLayer } from './text';
 
 // Two lines of 10pt monospace-ish text: "Hello world" at y 700-710, "Second" at y 680-690,
 // separated by a generated \r\n with zero-size boxes, like PDFium produces.
@@ -118,5 +118,29 @@ describe('assembleText', () => {
   });
   it('gives no boxes when none are wanted', () => {
     expect(assembleText(1, () => 0x61, null).boxes.length).toBe(0);
+  });
+});
+
+describe('dragReachesText', () => {
+  // Two lines of text 100 pt apart, with a picture between them (nothing at y 300-380).
+  const line = (y: number, s: string) => ({ s, boxes: [...s].flatMap((_, i) => [72 + i * 6, y, 78 + i * 6, y + 10]) });
+  const a = line(400, 'above');
+  const b = line(280, 'below');
+  const t: TextLayer = { text: a.s + b.s, boxes: new Float32Array([...a.boxes, ...b.boxes]) };
+
+  it('is false for a drag inside the picture, which snaps to the line above', () => {
+    expect(dragReachesText(t, 0, 5, 340, 342)).toBe(false);
+  });
+
+  it('is true for a drag along a line of text', () => {
+    expect(dragReachesText(t, 0, 5, 405, 405)).toBe(true);
+  });
+
+  it('is true for a drag from the picture up into the text', () => {
+    expect(dragReachesText(t, 2, 5, 340, 403)).toBe(true);
+  });
+
+  it('is true for a drag from the margin down past both lines', () => {
+    expect(dragReachesText(t, 0, 10, 420, 270)).toBe(true);
   });
 });

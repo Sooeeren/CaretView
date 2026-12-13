@@ -18,7 +18,7 @@
       "firstContribution": "2026-12-04"
     }
   ],
-  "$missingTrailersComment": "Pushed commits that lack their AI's Co-Authored-By trailer (5 Dec and 9 Dec 2026). History is never rewritten; ai-stats.ts reads this list instead. Full SHAs only. Prefer adding the trailer: this list is for mistakes.",
+  "$missingTrailersComment": "Pushed commits that lack their AI's Co-Authored-By trailer (5 Dec, 9 Dec and 13 Dec 2026). History is never rewritten; ai-stats.ts reads this list instead. Full SHAs only. Prefer adding the trailer: this list is for mistakes.",
   "missingTrailers": [
     {
       "commit": "bc278f282cd075018c472547571f20f41fcb270b",
@@ -106,6 +106,14 @@
     },
     {
       "commit": "db91565ea047f981ce2d784995dcb57f64343115",
+      "author": "claude-opus-5-5"
+    },
+    {
+      "commit": "91f14807aa034d3c3a43cd5208d829549e593913",
+      "author": "claude-opus-5-5"
+    },
+    {
+      "commit": "218060f69f6b039da9ef52c524633882728f29a2",
       "author": "claude-opus-5-5"
     }
   ]

@@ -1,7 +1,8 @@
 <script lang="ts">
   // Tools → Recognize Text (OCR). Picks the pages and languages, then shows progress while
-  // the pages are read. Pages that already have text are always skipped: a second text layer
-  // would double every search hit. Undo removes the whole run.
+  // the pages are read. Pages that already have text are read for the words in their pictures
+  // only (diagrams, screenshots): their own text isn't added again, which would double every
+  // search hit. Undo removes the whole run.
   import { parseRange } from '../pagerange';
   import { OCR_LANGS, type OcrProgress } from '../ocr/ocr';
 
@@ -77,19 +78,27 @@
     }
   }
 
-  const skipped = $derived.by(() => {
+  const withText = $derived.by(() => {
     const pages = chosen();
     return counts && typeof pages !== 'string' ? pages.filter((p) => counts![p] > 0).length : 0;
   });
+
+  /** "This page" / "One of these" / "3 of these", for the note about pages with text. */
+  function withTextLabel(n: number): string {
+    const all = chosen();
+    const total = typeof all === 'string' ? 0 : all.length;
+    if (total === 1) return 'This page';
+    return n === 1 ? 'One of these' : n === total ? 'All of these' : `${n} of these`;
+  }
 
   async function run(e: SubmitEvent) {
     e.preventDefault();
     if (busy || !counts) return;
     const pages = chosen();
     if (typeof pages === 'string') return void (error = pages);
-    const todo = pages.filter((p) => counts![p] === 0);
+    const todo = pages;
     if (!langs.length) return void (error = 'Choose at least one language');
-    if (!todo.length) return void (error = pages.length === 1 ? 'That page already has text' : 'Those pages already have text');
+    if (!todo.length) return void (error = 'Choose the pages to read');
     error = '';
     busy = true;
     progress = { done: 0, total: todo.length, fraction: 0 };
@@ -141,8 +150,11 @@
           <input type="radio" bind:group={which} value="range" /> Pages
           <input type="text" bind:value={range} placeholder="e.g. 1-3, 8" onfocus={() => (which = 'range')} aria-label="Pages to recognize" />
         </label>
-        {#if skipped}
-          <small>{skipped === 1 ? 'One of these already has text and is skipped.' : `${skipped} of these already have text and are skipped.`}</small>
+        {#if withText}
+          <small>
+            {withTextLabel(withText)} already
+            {withText === 1 ? 'has' : 'have'} text: only words in pictures are added, such as labels in diagrams.
+          </small>
         {/if}
       </fieldset>
       <fieldset disabled={busy}>

@@ -6,7 +6,7 @@
 // from the internet, as tesseract.js would by default.
 import type Tesseract from 'tesseract.js';
 import type { PdfEngine } from '../pdf/engine';
-import { layoutWords, type OcrWord, type TessPage } from './layout';
+import { layoutWords, textRectsInView, type OcrWord, type TessPage } from './layout';
 
 /** Bundled languages (scripts/copy-ocr.ts copies the same codes). */
 export const OCR_LANGS = [
@@ -39,6 +39,8 @@ export interface OcrProgress {
 export interface OcrResult {
   pages: number[];
   words: OcrWord[][];
+  /** Pages read that had text of their own: only words outside it (in pictures) were kept. */
+  hadText: number;
 }
 
 export class OcrCancelled extends Error {
@@ -69,9 +71,10 @@ export async function recognizePages(
     onProgress({ done: results.size, total: pages.length, fraction: pages.length ? sum / pages.length : 1 });
   };
   const results = new Map<number, OcrWord[]>();
+  let hadText = 0;
   const result = (): OcrResult => {
     const done = pages.filter((p) => results.get(p)?.length);
-    return { pages: done, words: done.map((p) => results.get(p)!) };
+    return { pages: done, words: done.map((p) => results.get(p)!), hadText };
   };
 
   const workers: Tesseract.Worker[] = [];
@@ -116,7 +119,7 @@ export async function recognizePages(
     workers.push(w);
     await w.setParameters({ user_defined_dpi: String(DPI) });
     for (let page = queue.shift(); page !== undefined && !cancelled; page = queue.shift()) {
-      const geometry = (await engine.pageData(page)).geometry;
+      const { geometry, boxes } = await engine.pageData(page);
       const { box } = geometry;
       const pts = Math.max(1, (box.right - box.left) * (box.top - box.bottom));
       const scale = Math.min(DPI / 72, Math.sqrt(MAX_PIXELS / pts));
@@ -129,7 +132,11 @@ export async function recognizePages(
       const r = await w.recognize(blob, {}, { blocks: true });
       // Pixels per point actually drawn (the size was rounded to whole pixels).
       const shown = geometry.rotation % 2 ? box.top - box.bottom : box.right - box.left;
-      results.set(page, layoutWords(r.data as unknown as TessPage, geometry, width / shown));
+      // Pages with text of their own are read for the words in their pictures: words lying on
+      // the page's text are left out, so search doesn't find them twice.
+      const existing = textRectsInView(boxes, geometry, width / shown);
+      if (existing.length) hadText++;
+      results.set(page, layoutWords(r.data as unknown as TessPage, geometry, width / shown, existing));
       progress.set(page, 1);
       report();
     }

@@ -2,7 +2,7 @@
 //
 // The picture is the page as shown (after /Rotate) at `scale` pixels per point, so its pixel
 // boxes are view coordinates; coords.ts turns them into PDF user space.
-import { viewToPage, type PageGeometry } from '../pdf/coords';
+import { pageRectToView, viewToPage, type PageGeometry, type Rect } from '../pdf/coords';
 
 /** One recognised word, ready to be written as invisible text (ocrtext.ts). */
 export interface OcrWord {
@@ -76,13 +76,53 @@ function lineSize(line: TessLine): number {
   return Math.min(Math.max(measured, h * 0.6), h * 1.5);
 }
 
-/** The words of a Tesseract page, placed in PDF user space. */
-export function layoutWords(page: TessPage, g: PageGeometry, scale: number): OcrWord[] {
+/**
+ * Where the page's own text is, in picture pixels: one rect per character, from PageData's
+ * char boxes ([left, bottom, right, top] each; zero-size ones are generated spaces).
+ */
+export function textRectsInView(boxes: Float32Array, g: PageGeometry, scale: number): Rect[] {
+  const out: Rect[] = [];
+  for (let i = 0; i + 3 < boxes.length; i += 4) {
+    const [left, bottom, right, top] = [boxes[i], boxes[i + 1], boxes[i + 2], boxes[i + 3]];
+    if (!(right > left) || !(top > bottom)) continue;
+    out.push(pageRectToView(g, { left, bottom, right, top }, scale));
+  }
+  return out;
+}
+
+/** Share of a word's box at which it counts as text the page already has. */
+const COVERED = 0.3;
+
+/**
+ * Whether a word Tesseract read lies on text the page already has. Text pages are read too, for
+ * the words inside their pictures; writing the rest again would make search find them twice.
+ * Char rects may overlap one another, so the sum can overshoot: it only has to pass a third.
+ */
+export function onExistingText(b: Box, rects: Rect[]): boolean {
+  const area = (b.x1 - b.x0) * (b.y1 - b.y0);
+  if (!(area > 0) || !rects.length) return false;
+  let covered = 0;
+  for (const r of rects) {
+    const w = Math.min(b.x1, r.x + r.width) - Math.max(b.x0, r.x);
+    if (w <= 0) continue;
+    const h = Math.min(b.y1, r.y + r.height) - Math.max(b.y0, r.y);
+    if (h <= 0) continue;
+    covered += w * h;
+    if (covered >= area * COVERED) return true;
+  }
+  return false;
+}
+
+/**
+ * The words of a Tesseract page, placed in PDF user space. Words lying on `existing` text
+ * (picture-pixel rects, see textRectsInView) are left out.
+ */
+export function layoutWords(page: TessPage, g: PageGeometry, scale: number, existing: Rect[] = []): OcrWord[] {
   const out: OcrWord[] = [];
   for (const block of page.blocks ?? [])
     for (const para of block.paragraphs)
       for (const line of para.lines) {
-        const words = line.words.filter(keepWord);
+        const words = line.words.filter((w) => keepWord(w) && !onExistingText(w.bbox, existing));
         if (!words.length) continue;
         const sizePx = lineSize(line);
         words.forEach((w, i) => {

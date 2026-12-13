@@ -877,6 +877,8 @@
     }
     if (!result.pages.length) {
       if (stopped) return;
+      // Pages with text of their own only gain the words in their pictures.
+      if (result.hadText === list.length) throw new Error(list.length === 1 ? 'No new text was found: the page’s text is already searchable' : 'No new text was found: these pages’ text is already searchable');
       throw new Error(list.length === 1 ? 'No text was found on the page' : 'No text was found on these pages');
     }
     const n = result.pages.length;
@@ -889,7 +891,7 @@
     if (!ok) throw new Error('The text couldn’t be added');
     const found = result.words.reduce((s, w) => s + w.length, 0);
     const pagesMsg = n === 1 ? `page ${pageLabel(pages, result.pages[0])}` : `${n} pages`;
-    flash(stopped ? `Stopped: text added to ${pagesMsg}` : `Recognized ${found.toLocaleString()} words on ${pagesMsg}`);
+    flash(stopped ? `Stopped: text added to ${pagesMsg}` : `Recognized ${found === 1 ? 'one word' : `${found.toLocaleString()} words`} on ${pagesMsg}`);
   }
 
   async function addPageText(style: Omit<PageStampStyle, 'id'>, list: number[], texts: Partial<Record<Slot, string>>[]): Promise<boolean> {

@@ -107,6 +107,9 @@
   let searchFocus = $state(0);
   let error = $state('');
   let notice = $state('');
+  /** Shown after a text drag over a picture without text: offers Recognize Text. */
+  let ocrHint = $state(false);
+  let ocrHintTimer: ReturnType<typeof setTimeout> | undefined;
   let loading = $state(false);
   let dragging = $state(false);
   let aboutOpen = $state(false);
@@ -788,6 +791,17 @@
 
   const actions: OverlayActions = {
     context: (e, hit) => pageMenu(e, hit),
+    async noText(p, rect) {
+      const t = active;
+      if (!t) return;
+      // Only for a picture: a drag over empty paper or a drawing has no words to find.
+      const objects = await t.engine.pageObjects(p).catch(() => []);
+      const overlaps = (b: PdfRect) => b.left < rect.right && b.right > rect.left && b.bottom < rect.top && b.top > rect.bottom;
+      if (t !== active || !objects.some((o) => o.kind === 'image' && overlaps(o.bounds))) return;
+      ocrHint = true;
+      clearTimeout(ocrHintTimer);
+      ocrHintTimer = setTimeout(() => (ocrHint = false), 8000);
+    },
     markup(p, subtype, rects, opts = {}) {
       if (!rects.length) return;
       const id = crypto.randomUUID();
@@ -2194,6 +2208,13 @@
       <!-- One polite live region, always in the page: screen readers only announce changes to a region that already exists. -->
       <div class="sr-only" role="status" aria-live="polite">{notice}</div>
       {#if notice}<div class="toast" aria-hidden="true">{notice}</div>{/if}
+      {#if ocrHint && !notice}
+        <div class="toast hint" role="status">
+          <span>This picture has no text to select.</span>
+          <button class="link" onclick={() => ((ocrHint = false), commands.recognize_text())}>Recognize Text…</button>
+          <button class="close" onclick={() => (ocrHint = false)} aria-label="Dismiss">×</button>
+        </div>
+      {/if}
       {#if error}<button class="toast err" onclick={() => (error = '')} title="Dismiss">{error}</button>{/if}
       {#if dragging}<div class="drop">Drop to open</div>{/if}
     </main>
@@ -2478,6 +2499,20 @@
     border: 1px solid var(--border);
     border-radius: 6px;
     box-shadow: var(--shadow);
+  }
+  .toast.hint {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    white-space: nowrap;
+  }
+  .toast.hint .link {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .toast.hint .close {
+    color: var(--muted);
+    padding: 0 2px;
   }
   .toast.err {
     border-color: var(--danger);

@@ -12,6 +12,8 @@
     hoverLink?(link: LinkInfo | null, at: { x: number; y: number }): void;
     /** Right-click on a page: what is under the pointer, for the app's context menu. */
     context?(e: MouseEvent, hit: { page: number; annot?: AnnotInfo; link?: LinkInfo; line?: TextLine }): void;
+    /** A text drag found no text (`rect`, user space): maybe a picture that needs Recognize Text. */
+    noText?(page: number, rect: PdfRect): void;
   }
 </script>
 
@@ -106,7 +108,7 @@
   // ---- pointer interaction -----------------------------------------------------------------
 
   type Drag =
-    | { kind: 'text'; anchor: number; x0: number; y0: number; moved: boolean; px: number; py: number }
+    | { kind: 'text'; anchor: number; x0: number; y0: number; moved: boolean; px: number; py: number; hit?: boolean }
     | { kind: 'area'; x0: number; y0: number; x1: number; y1: number };
   let drag = $state<Drag | null>(null);
   let cursor = $state('default');
@@ -228,7 +230,9 @@
     const start = Math.min(drag.anchor, focus);
     const end = Math.max(drag.anchor, focus);
     // A drag inside a picture (no text under it) selects nothing, not the nearest line.
-    doc.selection = dragReachesText(data, start, end, drag.py, p.y) ? { page, start, end } : null;
+    const reached = dragReachesText(data, start, end, drag.py, p.y);
+    drag.hit ||= reached;
+    doc.selection = reached ? { page, start, end } : null;
   }
 
   /** A finger tap in the Select tool: pick an annotation or follow a link. */
@@ -268,6 +272,12 @@
       }
       if (!e.shiftKey) doc.selection = null;
       return;
+    }
+    if (!d.hit && actions.noText) {
+      // Dragged over no text at all: if it was a picture, the app suggests Recognize Text.
+      const v = local(e);
+      const r = { x: Math.min(d.x0, v.x), y: Math.min(d.y0, v.y), width: Math.abs(v.x - d.x0), height: Math.abs(v.y - d.y0) };
+      actions.noText(page, viewRectToPage(geo, r, scale));
     }
     const s = doc.selection;
     if (isMarkupTool && s && s.page === page && s.end > s.start) {

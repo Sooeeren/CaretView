@@ -66,6 +66,117 @@ describe('text layer', () => {
   });
 });
 
+describe('code blocks', () => {
+  // Monospace lines as Chrome prints a <pre>: 4.9 pt columns from x 66.8, 12 pt apart.
+  // PDFium keeps one space of an indent, at column 0, and the code starts columns later.
+  const W = 4.9;
+  const X = 66.8;
+  function code(lines: { col: number; s: string; spaceAt0?: boolean; boxless?: number[] }[]): TextLayer {
+    let text = '';
+    const boxes: number[] = [];
+    lines.forEach((l, li) => {
+      const top = 704 - li * 12;
+      if (li) {
+        text += '\r\n';
+        boxes.push(0, 0, 0, 0, 0, 0, 0, 0);
+      }
+      if (l.spaceAt0) {
+        text += ' ';
+        boxes.push(X, top - 11.8, X + W, top);
+      }
+      [...l.s].forEach((ch, i) => {
+        text += ch;
+        const x = X + (l.col + i) * W;
+        if (l.boxless?.includes(i)) boxes.push(0, 0, 0, 0);
+        else boxes.push(x, top - 11.8, x + W, top);
+      });
+    });
+    return { text, boxes: new Float32Array(boxes) };
+  }
+
+  it('keeps the caret on the pointer line past the end of a short line', () => {
+    // "    }" under a long line: right of the brace, the long line above is nearer
+    // vertically than the brace is horizontally.
+    const t = code([
+      { col: 8, s: 'console.log(msg);', spaceAt0: true },
+      { col: 4, s: '}', spaceAt0: true },
+    ]);
+    const brace = t.text.indexOf('}');
+    expect(caretAt(t, 180, 704 - 12 - 2)).toBe(brace + 1);
+  });
+
+  it('copies indentation in columns, not as one space', () => {
+    const t = code([
+      { col: 0, s: 'function greet(name) {' },
+      { col: 4, s: '// Say hello', spaceAt0: true },
+      { col: 8, s: 'more', spaceAt0: true },
+      { col: 0, s: '}' },
+    ]);
+    expect(textBetween(t, 0, t.text.length)).toBe('function greet(name) {\n    // Say hello\n        more\n}');
+  });
+
+  it('sees italic code (leaning boxes) and a lone brace as monospace too', () => {
+    // Rows from Chrome's print of a <pre>: an italic comment indented 4 columns, then "    }"
+    // under a monospace line. Italic boxes start a little off the column grid.
+    const rows: [string, number, number][] = [
+      ['x', 66.8, 71.7],
+      ['=', 71.7, 76.6],
+      ['1', 76.6, 81.5],
+      ['\r', 0, 0],
+      ['\n', 0, 0],
+      [' ', 66.8, 71.7],
+      ['/', 86.4, 91.6],
+      ['/', 91.3, 96.6],
+      [' ', 96.4, 101.4],
+      ['S', 101.4, 106.3],
+      ['a', 106.3, 111.2],
+      ['y', 110.8, 116.2],
+      ['\r', 0, 0],
+      ['\n', 0, 0],
+      [' ', 66.8, 71.7],
+      ['}', 86.4, 91.3],
+    ];
+    let line = 0;
+    const boxes = rows.flatMap(([ch, l, r]) => {
+      if (ch === '\n') line++;
+      return r ? [l, 692 - line * 12, r, 704 - line * 12] : [0, 0, 0, 0];
+    });
+    const t: TextLayer = { text: rows.map((r) => r[0]).join(''), boxes: new Float32Array(boxes) };
+    expect(textBetween(t, 0, t.text.length)).toBe('x=1\n    // Say\n    }');
+  });
+
+  it('turns a made-up space between monospace chars into the columns it covers', () => {
+    // "x" at column 0, "= 1" from column 4, joined by a space PDFium generated (no box).
+    const t = code([{ col: 0, s: 'x   = 1', boxless: [1] }]);
+    const gen: TextLayer = { text: 'x = 1', boxes: new Float32Array([...t.boxes.slice(0, 8), ...t.boxes.slice(16)]) };
+    expect(textBetween(gen, 0, gen.text.length)).toBe('x   = 1');
+  });
+
+  it('keeps single spaces in proportional text, however wide the gap', () => {
+    // Justified prose: letters of different widths, a stretched word gap after "is".
+    const t: TextLayer = {
+      text: 'This is wide',
+      boxes: new Float32Array(
+        [
+          [0, 7],
+          [7, 13],
+          [13, 16],
+          [16, 21],
+          [21, 24],
+          [24, 27],
+          [27, 32],
+          [32, 35],
+          [45, 54],
+          [54, 57],
+          [57, 63],
+          [63, 69],
+        ].flatMap(([l, r]) => [l, 700, r, 710]),
+      ),
+    };
+    expect(textBetween(t, 0, t.text.length)).toBe('This is wide');
+  });
+});
+
 describe('findAll', () => {
   const t = 'Cat scatter, cat. CATalog cat';
   it('finds every match, ignoring case unless asked', () => {

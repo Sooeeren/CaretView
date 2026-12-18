@@ -29,10 +29,12 @@ export function caretAt(t: TextLayer, x: number, y: number): number {
   for (let i = 0; i < n; i++) {
     const b = box(t, i);
     if (!isReal(b)) continue;
-    // Distance to the box, with vertical distance weighted so the same line wins.
     const dx = x < b.left ? b.left - x : x > b.right ? x - b.right : 0;
     const dy = y < b.bottom ? b.bottom - y : y > b.top ? y - b.top : 0;
-    const score = dx + dy * 4;
+    // A char on the pointer's own line always wins. Lines of code (and ragged text) end
+    // early, so past a short line's end the line above can be nearer than this line's
+    // last char. Off the lines, vertical distance weighs more, so the nearest line wins.
+    const score = dy === 0 ? dx : OFF_LINE + dx + dy * 4;
     if (score < bestScore) {
       bestScore = score;
       best = i;
@@ -47,6 +49,9 @@ export function caretAt(t: TextLayer, x: number, y: number): number {
 }
 
 const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff;
+
+/** Added to the score of chars off the pointer's line: more than any distance on a page. */
+const OFF_LINE = 1e7;
 
 /**
  * Build the text layer from PDFium's per-character data. PDFium counts a character
@@ -158,9 +163,96 @@ export function lineAt(t: TextLayer, i: number): [number, number] {
   return [s, e];
 }
 
-/** Selected text, with PDFium's generated line breaks normalized. */
+/** Selected text, with PDFium's generated line breaks normalized and code indentation kept. */
 export function textBetween(t: TextLayer, start: number, end: number): string {
-  return t.text.slice(start, end).replace(/\r\n?/g, '\n').replace(/￾|\u0002/g, '');
+  start = Math.max(0, start);
+  end = Math.min(end, t.text.length);
+  const mono = new Map<number, number>(); // line start -> char width, or 0 if proportional
+  let out = '';
+  for (let i = start; i < end; i++) {
+    const ch = t.text[i];
+    out += ch === ' ' && t.boxes.length ? ' '.repeat(spacesFor(t, i, mono)) : ch;
+  }
+  return out.replace(/\r\n?/g, '\n').replace(/￾|\u0002/g, '');
+}
+
+const isBreak = (ch: string) => ch === '\n' || ch === '\r';
+
+/** Two widths count as the same when within 5%, which monospace fonts always are. */
+const sameWidth = (a: number, b: number) => Math.abs(a - b) <= 0.05 * Math.max(a, b);
+
+/**
+ * The column width of the line holding char `i` when it is set in a monospace font (code),
+ * else 0. Measured as the step from one char to the next, which italics don't change
+ * (their slanted boxes vary in width). Checking a whole line, not a few neighbours,
+ * matters: in Helvetica most lowercase letters share one width, a line of prose never
+ * does. A line too short to tell (a lone "}") goes by the line above, if that is
+ * monospace in the same size.
+ */
+function monoWidth(t: TextLayer, i: number, cache: Map<number, number>): number {
+  let s = i;
+  while (s > 0 && !isBreak(t.text[s - 1])) s--;
+  const known = cache.get(s);
+  if (known !== undefined) return known;
+  const steps: number[] = [];
+  let height = 0;
+  for (let j = s; j + 1 < t.text.length && !isBreak(t.text[j]); j++) {
+    const a = box(t, j);
+    const b = box(t, j + 1);
+    if (isReal(a)) height ||= a.top - a.bottom;
+    // After a space the step may span a whole collapsed run of them: not one column.
+    if (!isReal(a) || !isReal(b) || /\s/.test(t.text[j])) continue;
+    steps.push(b.left - a.left);
+  }
+  steps.sort((a, b) => a - b);
+  const w = steps.length ? steps[steps.length >> 1] : 0;
+  // Italic boxes lean, which moves their left edges by up to a tenth of a column; the
+  // letters of a proportional font differ by far more (an "i" is a third of an "m").
+  const mono = w > 0 && steps.every((step) => Math.abs(step - w) <= 0.15 * w);
+  let result = mono ? w : 0;
+  if (!steps.length && s > 0 && height) {
+    // Skip back over the line break to the line above.
+    let p = s - 1;
+    while (p > 0 && isBreak(t.text[p])) p--;
+    const above = monoWidth(t, p, cache);
+    const ref = lineHeight(t, p);
+    if (above && ref && sameWidth(ref, height)) result = above;
+  }
+  cache.set(s, result);
+  return result;
+}
+
+/** Height of the first real char on the line holding char `i` (0 if none). */
+function lineHeight(t: TextLayer, i: number): number {
+  let s = i;
+  while (s > 0 && !isBreak(t.text[s - 1])) s--;
+  for (let j = s; j < t.text.length && !isBreak(t.text[j]); j++) {
+    const b = box(t, j);
+    if (isReal(b)) return b.top - b.bottom;
+  }
+  return 0;
+}
+
+/**
+ * How many spaces the space at `i` stands for. PDFium keeps one space of a run, so code
+ * indented by 8 columns reads as indented by 1. On a monospace line the run is still
+ * there in the gap before the next char: count it in columns. Proportional lines keep
+ * their single spaces (justified text stretches its word gaps).
+ */
+function spacesFor(t: TextLayer, i: number, cache: Map<number, number>): number {
+  if (i + 1 >= t.text.length || /\s/.test(t.text[i + 1])) return 1;
+  const next = box(t, i + 1);
+  if (!isReal(next)) return 1;
+  const w = monoWidth(t, i, cache);
+  if (!w) return 1;
+  const b = box(t, i);
+  // A space glyph starts the run; a space PDFium made up for a gap sits after the char before it.
+  let from: number;
+  if (isReal(b)) from = b.left;
+  else if (i > 0 && isReal(box(t, i - 1))) from = box(t, i - 1).right;
+  else return 1;
+  // A very long gap is a layout jump (a table column), not indentation to keep as is.
+  return Math.max(1, Math.min(Math.round((next.left - from) / w), 40));
 }
 
 /** Markup quads (UL, UR, LL, LR per rect), the order Acrobat writes. */

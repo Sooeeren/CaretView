@@ -8,12 +8,29 @@
     followLink(link: LinkInfo): void;
     /** Copy text; with `withSource`, as a quotation with the document and page. */
     copy(text: string, withSource?: boolean): void;
+    /** Copy the selected text, which may run over several pages. */
+    copySelection(withSource?: boolean): void;
+    /** Mark the selected text on every page it covers, as one undo step. */
+    markupSelection(subtype: MarkupSubtype, opts?: { color?: RGB; openNote?: boolean }): void;
     /** The mouse rests on an internal link (null when it leaves one), for a preview. */
     hoverLink?(link: LinkInfo | null, at: { x: number; y: number }): void;
     /** Right-click on a page: what is under the pointer, for the app's context menu. */
     context?(e: MouseEvent, hit: { page: number; annot?: AnnotInfo; link?: LinkInfo; line?: TextLine }): void;
     /** A text drag found no text (`rect`, user space): maybe a picture that needs Recognize Text. */
     noText?(page: number, rect: PdfRect): void;
+  }
+
+  /** A text drag the overlay hands to the viewer, which can follow it over other pages. */
+  export interface TextDragStart {
+    page: number;
+    /** Caret where the drag began (or, extending, the far end of the selection). */
+    anchor: number;
+    /** The press's height on the page (user space), for dragReachesText. */
+    py: number;
+    /** Shift+click: select from `anchor` to the click straight away. */
+    extend?: boolean;
+    /** The pointer came up without moving: a click on the page. */
+    onClick(e: PointerEvent): void;
   }
 </script>
 
@@ -22,10 +39,10 @@
   // annotation picking, and the marking tools. Everything is in view space (CSS px
   // inside the page); conversions go through coords.ts.
   import { tick } from 'svelte';
-  import type { DocState } from '$lib/doc.svelte';
+  import { lastPage, selectionOn, type DocState } from '$lib/doc.svelte';
   import { distanceTo, isMovable } from '$lib/edit/geometry';
   import { displaySize, pageRectToView, viewRectToPage, viewToPage } from '$lib/pdf/coords';
-  import { caretAt, charUnder, dragReachesText, lineAt, lineRects, rectContains, rectsFromQuads, wordAt } from '$lib/pdf/text';
+  import { caretAt, charUnder, lineAt, lineRects, rectContains, rectsFromQuads, wordAt } from '$lib/pdf/text';
   import { TEXT_MARKUP } from '$lib/features';
   import { tools, rgbCss } from '$lib/tools.svelte';
   import Icon from '$lib/ui/Icon.svelte';
@@ -39,7 +56,17 @@
     height,
     hand,
     actions,
-  }: { doc: DocState; page: number; width: number; height: number; hand: boolean; actions: OverlayActions } = $props();
+    startTextDrag,
+  }: {
+    doc: DocState;
+    page: number;
+    width: number;
+    height: number;
+    hand: boolean;
+    actions: OverlayActions;
+    /** Hands a text drag to the viewer, which follows it onto other pages. */
+    startTextDrag: (e: PointerEvent, start: TextDragStart) => void;
+  } = $props();
 
   let el: HTMLDivElement;
   const data = $derived(doc.pageData.get(page));
@@ -54,9 +81,8 @@
   // ---- derived visuals ----------------------------------------------------------------
 
   const selectionRects = $derived.by(() => {
-    const s = doc.selection;
-    if (!s || s.page !== page || !data || s.end <= s.start) return [];
-    return lineRects(data, s.start, s.end).map(toView);
+    const range = data && selectionOn(doc.selection, page, data.text.length);
+    return range ? lineRects(data!, range[0], range[1]).map(toView) : [];
   });
 
   const hits = $derived.by(() => {
@@ -107,10 +133,8 @@
 
   // ---- pointer interaction -----------------------------------------------------------------
 
-  type Drag =
-    | { kind: 'text'; anchor: number; x0: number; y0: number; moved: boolean; px: number; py: number; hit?: boolean }
-    | { kind: 'area'; x0: number; y0: number; x1: number; y1: number };
-  let drag = $state<Drag | null>(null);
+  // Text drags go to the viewer (startTextDrag); only area highlights are dragged here.
+  let drag = $state<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   let cursor = $state('default');
 
   const countClick = clickCounter();
@@ -188,24 +212,41 @@
       }
     }
 
-    const anchor = caretAt(data, p.x, p.y);
+    const caret = caretAt(data, p.x, p.y);
     const overText = charUnder(data, p.x, p.y, 3) >= 0;
     // Highlighting where there's no text falls back to an area highlight.
     if (tool === 'highlight' && !overText) return startArea(e, v);
-    if (anchor < 0) {
-      doc.selection = null;
-      drag = { kind: 'text', anchor: 0, x0: v.x, y0: v.y, moved: false, px: p.x, py: p.y };
-    } else {
-      drag = { kind: 'text', anchor, x0: v.x, y0: v.y, moved: false, px: p.x, py: p.y };
-      if (!e.shiftKey || doc.selection?.page !== page) doc.selection = null;
-    }
-    el.setPointerCapture(e.pointerId);
     e.preventDefault();
+    const onClick = (up: PointerEvent) => clicked(up, p.x, p.y);
+    // Shift+press extends the selection from its start, on whichever page that is.
+    const s = doc.selection;
+    if (e.shiftKey && s && caret >= 0) {
+      const before = page < s.page || (page === s.page && caret < s.start);
+      const anchor = before ? { page: lastPage(s), caret: s.end } : { page: s.page, caret: s.start };
+      return startTextDrag(e, { page: anchor.page, anchor: anchor.caret, py: p.y, extend: true, onClick });
+    }
+    doc.selection = null;
+    startTextDrag(e, { page, anchor: Math.max(0, caret), py: p.y, onClick });
+  }
+
+  /** The pointer came up where it went down: select an annotation or follow a link. */
+  function clicked(e: PointerEvent, x: number, y: number) {
+    if (tool === 'select') {
+      const a = annotAt(x, y);
+      if (a) {
+        doc.selection = null;
+        doc.selectedAnnot = { page, id: a.id };
+        return;
+      }
+      const link = linkAt(x, y);
+      if (link && !e.shiftKey) return actions.followLink(link);
+    }
+    if (!e.shiftKey) doc.selection = null;
   }
 
   function startArea(e: PointerEvent, v: { x: number; y: number }) {
     doc.selection = null;
-    drag = { kind: 'area', x0: v.x, y0: v.y, x1: v.x, y1: v.y };
+    drag = { x0: v.x, y0: v.y, x1: v.x, y1: v.y };
     el.setPointerCapture(e.pointerId);
     e.preventDefault();
   }
@@ -217,22 +258,8 @@
       updateCursor(v);
       return hoverLink(e, v);
     }
-    if (drag.kind === 'area') {
-      drag.x1 = Math.max(0, Math.min(width, v.x));
-      drag.y1 = Math.max(0, Math.min(height, v.y));
-      return;
-    }
-    if (!drag.moved && Math.hypot(v.x - drag.x0, v.y - drag.y0) < 4) return;
-    drag.moved = true;
-    const p = viewToPage(geo, v, scale);
-    const focus = caretAt(data, p.x, p.y);
-    if (focus < 0) return;
-    const start = Math.min(drag.anchor, focus);
-    const end = Math.max(drag.anchor, focus);
-    // A drag inside a picture (no text under it) selects nothing, not the nearest line.
-    const reached = dragReachesText(data, start, end, drag.py, p.y);
-    drag.hit ||= reached;
-    doc.selection = reached ? { page, start, end } : null;
+    drag.x1 = Math.max(0, Math.min(width, v.x));
+    drag.y1 = Math.max(0, Math.min(height, v.y));
   }
 
   /** A finger tap in the Select tool: pick an annotation or follow a link. */
@@ -249,41 +276,12 @@
     if (link) actions.followLink(link);
   }
 
-  function onUp(e: PointerEvent) {
+  function onUp() {
     const d = drag;
     drag = null;
-    if (!d || !data || !geo) return;
-    if (d.kind === 'area') {
-      const r = { x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), width: Math.abs(d.x1 - d.x0), height: Math.abs(d.y1 - d.y0) };
-      if (r.width > 4 && r.height > 4) actions.markup(page, 'highlight', [viewRectToPage(geo, r, scale)], { color: tools.color('area') });
-      return;
-    }
-    if (!d.moved) {
-      // A click, not a drag: select an annotation or follow a link.
-      if (tool === 'select') {
-        const a = annotAt(d.px, d.py);
-        if (a) {
-          doc.selection = null;
-          doc.selectedAnnot = { page, id: a.id };
-          return;
-        }
-        const link = linkAt(d.px, d.py);
-        if (link && !e.shiftKey) return actions.followLink(link);
-      }
-      if (!e.shiftKey) doc.selection = null;
-      return;
-    }
-    if (!d.hit && actions.noText) {
-      // Dragged over no text at all: if it was a picture, the app suggests Recognize Text.
-      const v = local(e);
-      const r = { x: Math.min(d.x0, v.x), y: Math.min(d.y0, v.y), width: Math.abs(v.x - d.x0), height: Math.abs(v.y - d.y0) };
-      actions.noText(page, viewRectToPage(geo, r, scale));
-    }
-    const s = doc.selection;
-    if (isMarkupTool && s && s.page === page && s.end > s.start) {
-      actions.markup(page, tool as MarkupSubtype, lineRects(data, s.start, s.end));
-      doc.selection = null;
-    }
+    if (!d || !geo) return;
+    const r = { x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), width: Math.abs(d.x1 - d.x0), height: Math.abs(d.y1 - d.y0) };
+    if (r.width > 4 && r.height > 4) actions.markup(page, 'highlight', [viewRectToPage(geo, r, scale)], { color: tools.color('area') });
   }
 
   function hoverLink(e: PointerEvent, v: { x: number; y: number }) {
@@ -305,20 +303,21 @@
   // ---- selection toolbar ----------------------------------------------------------------------
 
   const toolbarPos = $derived.by(() => {
-    if (drag || tool !== 'select' || !selectionRects.length) return null;
+    if (doc.selecting || tool !== 'select' || !selectionRects.length) return null;
+    // One toolbar for the whole selection: on its last page, so over a page break it sits
+    // under the end of the selection, where the drag let go.
+    const s = doc.selection!;
+    if (lastPage(s) !== page) return null;
     const first = selectionRects[0];
     const last = selectionRects[selectionRects.length - 1];
-    const above = first.y > 48;
+    const above = s.page === page && first.y > 48;
     return above
       ? { x: Math.min(Math.max(first.x, 0), width - 260), y: first.y - 44 }
       : { x: Math.min(Math.max(last.x, 0), width - 260), y: last.y + last.height + 8 };
   });
 
   function markSelection(subtype: MarkupSubtype, openNote = false) {
-    const s = doc.selection;
-    if (!s || !data) return;
-    actions.markup(page, subtype, lineRects(data, s.start, s.end), { color: tools.color(subtype), openNote });
-    doc.selection = null;
+    actions.markupSelection(subtype, { color: tools.color(subtype), openNote });
   }
 </script>
 
@@ -367,7 +366,7 @@
       ></div>
     {/if}
 
-    {#if drag?.kind === 'area'}
+    {#if drag}
       <div
         class="area"
         style:left="{Math.min(drag.x0, drag.x1)}px"
@@ -380,8 +379,8 @@
 
     {#if toolbarPos}
       <div class="seltools" style:left="{toolbarPos.x}px" style:top="{toolbarPos.y}px" onpointerdown={(e) => e.stopPropagation()} role="toolbar" tabindex="-1">
-        <button title="Copy (Ctrl+C)" onclick={() => actions.copy(doc.selectedText())}><Icon name="copy" size={16} /></button>
-        <button title="Copy with source (Ctrl+Shift+C)" onclick={() => actions.copy(doc.selectedText(), true)}><Icon name="quote" size={16} /></button>
+        <button title="Copy (Ctrl+C)" onclick={() => actions.copySelection()}><Icon name="copy" size={16} /></button>
+        <button title="Copy with source (Ctrl+Shift+C)" onclick={() => actions.copySelection(true)}><Icon name="quote" size={16} /></button>
         <span class="sep"></span>
         <button title="Highlight" onclick={() => markSelection('highlight')}>
           <Icon name="highlight" size={16} /><i class="swatch" style:background={rgbCss(tools.color('highlight'))}></i>

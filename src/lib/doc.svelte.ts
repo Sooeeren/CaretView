@@ -9,11 +9,33 @@ import { rectsFromQuads, textBetween, type TextLayer } from './pdf/text';
 import { boundsOf } from './edit/geometry';
 import { groupRuns, type TextLine } from './edit/textlines';
 
+/**
+ * Selected text: from caret `start` on `page` to caret `end` on `endPage`. A selection
+ * on one page leaves `endPage` out (or equal to `page`), and then start <= end.
+ */
 export interface Selection {
   page: number;
-  /** Caret positions; start <= end. */
   start: number;
+  /** The last page, when the selection runs over more than one; never before `page`. */
+  endPage?: number;
   end: number;
+}
+
+/** The last page a selection covers. */
+export const lastPage = (s: Selection) => s.endPage ?? s.page;
+
+/** The selection's [start, end) on one page, or null when it covers nothing there. */
+export function selectionOn(s: Selection | null, page: number, textLength: number): [number, number] | null {
+  if (!s || page < s.page || page > lastPage(s)) return null;
+  const start = page === s.page ? s.start : 0;
+  const end = page === lastPage(s) ? s.end : textLength;
+  return end > start ? [start, end] : null;
+}
+
+/** Order two carets (page, caret) into a selection. */
+export function selectionBetween(a: { page: number; caret: number }, b: { page: number; caret: number }): Selection {
+  const [s, e] = a.page < b.page || (a.page === b.page && a.caret <= b.caret) ? [a, b] : [b, a];
+  return s.page === e.page ? { page: s.page, start: s.caret, end: e.caret } : { page: s.page, start: s.caret, endPage: e.page, end: e.caret };
 }
 
 export interface LineActions {
@@ -41,6 +63,8 @@ export class DocState {
   /** Set by the app: scroll a rectangle of a page into view. */
   reveal: (page: number, rect: PdfRect) => void = () => {};
   selection = $state<Selection | null>(null);
+  /** A text drag is under way (the selection toolbar waits until it ends). */
+  selecting = $state(false);
   selectedAnnot = $state<{ page: number; id: string } | null>(null);
   /** The text line picked in the Edit Text tool (ids of its PDFium text objects). */
   selectedLine = $state<{ page: number; runIds: number[] } | null>(null);
@@ -160,7 +184,8 @@ export class DocState {
     this.loadingObjects.delete(page);
     if (this.selectedObject?.page === page) this.selectedObject = null;
     if (this.selectedLine?.page === page) this.selectedLine = null;
-    if (this.selection?.page === page) this.selection = null;
+    const s = this.selection;
+    if (s && page >= s.page && page <= lastPage(s)) this.selection = null;
     if (had) this.ensurePage(page);
   }
 
@@ -346,10 +371,38 @@ export class DocState {
     return this.annots.get(page)?.find((a) => a.id === id) ?? this.allAnnots?.find((a) => a.page === page && a.id === id);
   }
 
+  /** The selected text; pages whose text isn't loaded yet are left out (see loadSelection). */
   selectedText(): string {
+    return this.selectionParts()
+      .map(({ data, start, end }) => textBetween(data, start, end))
+      .join('\n');
+  }
+
+  /** Each page the selection covers, with its text and the selected range on it. */
+  selectionParts(): { page: number; data: PageData; start: number; end: number }[] {
     const s = this.selection;
-    const d = s && this.pageData.get(s.page);
-    return s && d ? textBetween(d, s.start, s.end) : '';
+    if (!s) return [];
+    const parts = [];
+    for (let page = s.page; page <= lastPage(s); page++) {
+      const data = this.pageData.get(page);
+      const range = data && selectionOn(s, page, data.text.length);
+      if (range) parts.push({ page, data: data!, start: range[0], end: range[1] });
+    }
+    return parts;
+  }
+
+  /**
+   * Load the text of every page the selection covers. A drag over many pages, or a
+   * Shift+click far away, passes pages that never came on screen. Resolves to false if
+   * the selection changed meanwhile.
+   */
+  async loadSelection(): Promise<boolean> {
+    const s = this.selection;
+    if (!s) return false;
+    const pages = [];
+    for (let p = s.page; p <= lastPage(s); p++) pages.push(this.loadPage(p));
+    await Promise.all(pages);
+    return this.selection === s;
   }
 
   /** Text covered by a markup annotation's quads, if the page's text is loaded. */

@@ -13,11 +13,14 @@
   import { flushSync, onMount, tick, untrack } from 'svelte';
   import { CancelledError, type PdfEngine } from '../pdf/engine';
   import { BitmapCache, type CacheEntry } from '../pdf/cache';
-  import { pageRectToView, pageToView, viewToPage } from '../pdf/coords';
-  import type { PageSize, PdfRect } from '../pdf/protocol';
-  import type { DocState } from '../doc.svelte';
+  import { pageRectToView, pageToView, viewRectToPage, viewToPage } from '../pdf/coords';
+  import type { MarkupSubtype, PageSize, PdfRect } from '../pdf/protocol';
+  import { selectionBetween, type DocState } from '../doc.svelte';
+  import { caretAt, dragReachesText } from '../pdf/text';
+  import { TEXT_MARKUP } from '../features';
+  import { tools } from '../tools.svelte';
   import type { Spot } from '../navhistory';
-  import PageOverlay, { type OverlayActions } from './PageOverlay.svelte';
+  import PageOverlay, { type OverlayActions, type TextDragStart } from './PageOverlay.svelte';
   import EditLayer, { type EditActions } from './EditLayer.svelte';
   import ContentLayer from './ContentLayer.svelte';
   import LinkLayer from './LinkLayer.svelte';
@@ -92,6 +95,158 @@
     scroller.addEventListener('pointermove', move);
     scroller.addEventListener('pointerup', end);
     scroller.addEventListener('pointercancel', end);
+  }
+
+  // ---- text selection drag ---------------------------------------------------------------
+  // A page's overlay starts a text drag and hands it over: the drag may run over many
+  // pages, and the page it started on unmounts once it scrolls a screen away. The scroller
+  // stays, so it holds the pointer, and the selection is worked out from the layout.
+
+  interface TextDrag {
+    pointerId: number;
+    start: TextDragStart;
+    /** Where the press was, in client and in document (scrolled) coordinates. */
+    cx0: number;
+    cy0: number;
+    dx0: number;
+    dy0: number;
+    /** The latest pointer position, for auto-scrolling while it stands still. */
+    cx: number;
+    cy: number;
+    moved: boolean;
+    /** Some text was reached (see dragReachesText). */
+    hit: boolean;
+  }
+  let textDrag: TextDrag | null = null;
+  let scrollFrame = 0;
+  const EDGE = 36; // px from the top or bottom edge where dragging scrolls
+
+  function docPoint(cx: number, cy: number) {
+    const r = scroller.getBoundingClientRect();
+    return { x: cx - r.left + scroller.scrollLeft, y: cy - r.top + scroller.scrollTop };
+  }
+
+  /** Caret nearest a document point, on the page there; null until that page's text is in. */
+  function caretNear(x: number, y: number) {
+    const i = pageAt(y);
+    const data = doc.pageData.get(i);
+    if (!data) {
+      doc.ensurePage(i);
+      return null;
+    }
+    // In the gap between pages, or beside one, the nearest edge of the page counts.
+    const vx = Math.max(0, Math.min(layout.w[i], x - (layout.spacerW - layout.w[i]) / 2));
+    const vy = Math.max(0, Math.min(layout.h[i], y - layout.tops[i]));
+    const p = viewToPage(data.geometry, { x: vx, y: vy }, zoom);
+    return { page: i, caret: caretAt(data, p.x, p.y), py: p.y, data };
+  }
+
+  function startTextDrag(e: PointerEvent, start: TextDragStart) {
+    endTextDrag();
+    const d = docPoint(e.clientX, e.clientY);
+    textDrag = { pointerId: e.pointerId, start, cx0: e.clientX, cy0: e.clientY, dx0: d.x, dy0: d.y, cx: e.clientX, cy: e.clientY, moved: false, hit: false };
+    scroller.setPointerCapture(e.pointerId);
+    scroller.addEventListener('pointermove', onTextMove);
+    scroller.addEventListener('pointerup', onTextUp);
+    scroller.addEventListener('pointercancel', endTextDrag);
+    // Shift+click extends the selection to the click at once.
+    if (start.extend) {
+      textDrag.moved = true;
+      doc.selecting = true;
+      extendTo(e.clientX, e.clientY);
+    }
+  }
+
+  function onTextMove(e: PointerEvent) {
+    const d = textDrag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    d.cx = e.clientX;
+    d.cy = e.clientY;
+    if (!d.moved && Math.hypot(e.clientX - d.cx0, e.clientY - d.cy0) < 4) return;
+    if (!d.moved) {
+      d.moved = true;
+      doc.selecting = true;
+    }
+    extendTo(e.clientX, e.clientY);
+    autoScroll();
+  }
+
+  /** Select from the drag's anchor to the caret nearest a window point. */
+  function extendTo(cx: number, cy: number) {
+    const d = textDrag;
+    if (!d) return;
+    const p = docPoint(cx, cy);
+    const focus = caretNear(p.x, p.y);
+    if (!focus || focus.caret < 0) return;
+    const { page, anchor, py } = d.start;
+    if (focus.page !== page) {
+      // Over a page break there is text on the way (or the pages are blank, and the
+      // selection is empty anyway).
+      d.hit = true;
+      doc.selection = selectionBetween({ page, caret: anchor }, focus);
+      return;
+    }
+    const start = Math.min(anchor, focus.caret);
+    const end = Math.max(anchor, focus.caret);
+    // A drag inside a picture (no text under it) selects nothing, not the nearest line.
+    const reached = d.start.extend || dragReachesText(focus.data, start, end, py, focus.py);
+    d.hit ||= reached;
+    doc.selection = reached ? { page, start, end } : null;
+  }
+
+  /** Near the top or bottom edge, keep scrolling (faster the further out) and selecting. */
+  function autoScroll() {
+    if (scrollFrame) return;
+    let last = performance.now();
+    const step = (now: number) => {
+      scrollFrame = 0;
+      const d = textDrag;
+      if (!d) return;
+      const r = scroller.getBoundingClientRect();
+      const over = d.cy < r.top + EDGE ? d.cy - (r.top + EDGE) : d.cy > r.bottom - EDGE ? d.cy - (r.bottom - EDGE) : 0;
+      if (!over) return;
+      // Speed in px per second, so a slow frame scrolls as far as several quick ones.
+      const dt = Math.min(100, Math.max(0, now - last)) / 1000;
+      last = now;
+      const speed = Math.min(2400, 120 + Math.abs(over) * 20);
+      const before = scroller.scrollTop;
+      scroller.scrollTop += Math.sign(over) * Math.max(1, speed * dt);
+      if (scroller.scrollTop === before) return; // at the top or the end
+      extendTo(d.cx, d.cy);
+      scrollFrame = requestAnimationFrame(step);
+    };
+    scrollFrame = requestAnimationFrame(step);
+  }
+
+  function onTextUp(e: PointerEvent) {
+    const d = textDrag;
+    if (!d || e.pointerId !== d.pointerId) return;
+    endTextDrag();
+    if (!d.moved) return d.start.onClick(e);
+    const s = doc.selection;
+    const tool = tools.active;
+    if (!d.hit && actions.noText) {
+      // Dragged over no text at all: if it was a picture, the app suggests Recognize Text.
+      const i = d.start.page;
+      const geo = doc.pageData.get(i)?.geometry;
+      const end = docPoint(e.clientX, e.clientY);
+      const left = (layout.spacerW - layout.w[i]) / 2;
+      const r = { x: Math.min(d.dx0, end.x) - left, y: Math.min(d.dy0, end.y) - layout.tops[i], width: Math.abs(end.x - d.dx0), height: Math.abs(end.y - d.dy0) };
+      if (geo) actions.noText(i, viewRectToPage(geo, r, zoom));
+    }
+    if (s && (TEXT_MARKUP as readonly string[]).includes(tool)) actions.markupSelection(tool as MarkupSubtype);
+  }
+
+  function endTextDrag() {
+    cancelAnimationFrame(scrollFrame);
+    scrollFrame = 0;
+    if (!textDrag) return;
+    if (scroller.hasPointerCapture(textDrag.pointerId)) scroller.releasePointerCapture(textDrag.pointerId);
+    scroller.removeEventListener('pointermove', onTextMove);
+    scroller.removeEventListener('pointerup', onTextUp);
+    scroller.removeEventListener('pointercancel', endTextDrag);
+    textDrag = null;
+    doc.selecting = false;
   }
 
   // ---- layout -------------------------------------------------------------------------
@@ -700,6 +855,7 @@
       clearTimeout(idleTimer);
       clearTimeout(previewTimer);
       endPan?.();
+      endTextDrag();
       cancelAll();
       lo.clear();
       hi.clear();
@@ -752,7 +908,7 @@
           ></canvas>
         {/each}
         <A11yText {doc} page={i} />
-        <PageOverlay {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={overlayActions} />
+        <PageOverlay {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={overlayActions} {startTextDrag} />
         <FormLayer {doc} page={i} width={layout.w[i]} {hand} />
         <EditLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} actions={editActions} />
         <ContentLayer {doc} page={i} width={layout.w[i]} height={layout.h[i]} {hand} flash={editActions.flash} context={overlayActions.context} />

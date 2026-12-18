@@ -51,10 +51,10 @@
   import { THEMES, applyAccent, applyTheme, isDarkTheme, savedAccent, savedTheme, type AccentChoice, type ThemeChoice } from '$lib/ui/theme';
   import { CATEGORIES, type Milestone } from '$lib/features';
   import { tools, SWATCHES } from '$lib/tools.svelte';
-  import type { DocState } from '$lib/doc.svelte';
+  import { lastPage as selectionLastPage, type DocState } from '$lib/doc.svelte';
   import { CancelledError, PasswordError } from '$lib/pdf/engine';
   import type { SaveMark } from '$lib/edit/history';
-  import type { AnnotInfo, AnnotSpec, EditOp, LinkInfo, PageSize, PdfRect, RGB } from '$lib/pdf/protocol';
+  import type { AnnotInfo, AnnotSpec, EditOp, LinkInfo, MarkupSubtype, PageSize, PdfRect, RGB } from '$lib/pdf/protocol';
   import type { WatermarkSpec } from '$lib/pdf/watermark';
   import type { PageStampStyle } from '$lib/pdf/pagestamp';
   import type { Slot } from '$lib/edit/pagetext';
@@ -803,20 +803,27 @@
       ocrHintTimer = setTimeout(() => (ocrHint = false), 8000);
     },
     markup(p, subtype, rects, opts = {}) {
-      if (!rects.length) return;
-      const id = crypto.randomUUID();
-      const color = opts.color ?? tools.color(subtype);
+      addMarkups([{ page: p, rects }], subtype, opts);
+    },
+    async markupSelection(subtype, opts = {}) {
       const d = doc;
-      d
-        .edit(MARK_LABEL[subtype], {
-          type: 'addAnnot',
-          annot: { id, page: p, subtype, quads: quadsFromRects(rects), color, opacity: 1, contents: '', author },
-        })
-        .then(() => {
-          if (!opts.openNote) return;
-          d.focusNote = true;
-          d.selectedAnnot = { page: p, id };
-        });
+      if (!(await d.loadSelection())) return;
+      const parts = d.selectionParts().map(({ page, data, start, end }) => ({ page, rects: lineRects(data, start, end) }));
+      d.selection = null;
+      addMarkups(parts, subtype, opts);
+    },
+    async copySelection(withSource) {
+      const d = doc;
+      const s = d.selection;
+      if (!s || !(await d.loadSelection())) return;
+      let text = d.selectedText();
+      if (!text) return;
+      if (withSource) {
+        const last = selectionLastPage(s);
+        text = citeText(text, fileName, pageLabel(pages, s.page), last > s.page ? pageLabel(pages, last) : undefined);
+      }
+      navigator.clipboard.writeText(text).then(() => flash(withSource ? 'Copied with source' : 'Copied'), report);
+      d.selection = null;
     },
     async followLink(link) {
       if (link.page !== undefined) {
@@ -843,6 +850,28 @@
       doc.selection = null;
     },
   };
+
+  /**
+   * Text markup on one or more pages, as a single undo step: a selection over a page
+   * break is one highlight to the reader, so one Ctrl+Z takes all of it away.
+   */
+  function addMarkups(parts: { page: number; rects: PdfRect[] }[], subtype: MarkupSubtype, opts: { color?: RGB; openNote?: boolean } = {}) {
+    const color = opts.color ?? tools.color(subtype);
+    const ops = parts
+      .filter((p) => p.rects.length)
+      .map(({ page, rects }) => ({
+        type: 'addAnnot' as const,
+        annot: { id: crypto.randomUUID(), page, subtype, quads: quadsFromRects(rects), color, opacity: 1, contents: '', author },
+      }));
+    if (!ops.length) return;
+    const d = doc;
+    d.edit(MARK_LABEL[subtype], ops.length === 1 ? ops[0] : ops).then(() => {
+      if (!opts.openNote) return;
+      // The note goes on the first piece, where the reader starts.
+      d.focusNote = true;
+      d.selectedAnnot = { page: ops[0].annot.page, id: ops[0].annot.id };
+    });
+  }
 
   function deleteSelectedAnnot() {
     const g = doc.selectedGroup;
@@ -1422,8 +1451,8 @@
     move_to_window: moveTabToWindow,
     undo: () => active?.history.undo().catch(report),
     redo: () => active?.history.redo().catch(report),
-    copy: () => actions.copy(doc.selectedText()),
-    copy_cite: () => actions.copy(doc.selectedText(), true),
+    copy: () => actions.copySelection(),
+    copy_cite: () => actions.copySelection(true),
     bookmark_page: () => toggleBookmark(),
     find: () => openPanel('search'),
     find_next: () => stepSearch(1),
@@ -1800,11 +1829,7 @@
   }
 
   function markSelected(subtype: 'highlight' | 'underline' | 'strikeout' | 'squiggly', openNote = false) {
-    const sel = doc.selection;
-    const data = sel && doc.pageData.get(sel.page);
-    if (!sel || !data) return;
-    actions.markup(sel.page, subtype, lineRects(data, sel.start, sel.end), { color: tools.color(subtype), openNote });
-    doc.selection = null;
+    actions.markupSelection(subtype, { color: tools.color(subtype), openNote });
   }
 
   function pageMenu(e: MouseEvent, hit: { page: number; annot?: AnnotInfo; link?: LinkInfo; line?: TextLine }) {
@@ -1821,8 +1846,8 @@
     }
     if (hasText) {
       items.push(
-        { label: 'Copy', icon: 'copy', kbd: 'Ctrl+C', run: () => actions.copy(doc.selectedText()) },
-        { label: 'Copy with Source', icon: 'quote', kbd: 'Ctrl+Shift+C', run: () => actions.copy(doc.selectedText(), true) },
+        { label: 'Copy', icon: 'copy', kbd: 'Ctrl+C', run: () => actions.copySelection() },
+        { label: 'Copy with Source', icon: 'quote', kbd: 'Ctrl+Shift+C', run: () => actions.copySelection(true) },
         { sep: true },
         { label: 'Highlight', icon: 'highlight', run: () => markSelected('highlight') },
         { label: 'Highlight and Add Note', icon: 'note', run: () => markSelected('highlight', true) },

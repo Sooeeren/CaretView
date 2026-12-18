@@ -31,7 +31,7 @@ These rules decide the trade-offs further down.
 | Tiled rendering at high zoom | Render only the visible 512 px tiles once a page would exceed the 16 MP cap, so text stays sharp up to 800% | P0 |
 | Thumbnail sidebar | Virtualized and built from the preview bitmaps already in the cache | P0 |
 | Outline / bookmarks panel | Read from `FPDFBookmark_*`, click to jump | P0 |
-| Text selection and copy | Glyph boxes from `FPDFText_*`; double-click selects a word, triple-click a line | P0 |
+| Text selection and copy | Glyph boxes from `FPDFText_*`; double-click selects a word, triple-click a line; a drag (or Shift+click) carries on over page breaks, scrolling at the window edge, and copied code keeps its indentation | P0 |
 | Search | Find bar with live highlights of every hit, match count, and search running in the worker | P0 |
 | Search options | Match case, whole words only, and search every open tab at once (results grouped by tab; clicking one switches to it) | P1 |
 | Internal and external links | Clickable link annotations. External URLs open in the system browser after a confirmation | P0 |

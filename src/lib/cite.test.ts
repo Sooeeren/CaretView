@@ -8,4 +8,7 @@ describe('citeText', () => {
   it('leaves out an empty document name', () => {
     expect(citeText('x', '', '3')).toBe('“x” (p. 3)');
   });
+  it('names both pages of a quote over a page break', () => {
+    expect(citeText('a\nb', 'Doc.pdf', '3', '4')).toBe('“a b” (Doc, pp. 3–4)');
+  });
 });

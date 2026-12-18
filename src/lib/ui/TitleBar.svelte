@@ -361,13 +361,19 @@
     min-width: 0;
     flex: 0 1 auto;
   }
+  /* Sized by the file name, capped so one long name can't crowd out the other tabs.
+     When the bar runs out of room, tabs shrink in proportion to their width. The close
+     button's 20px box has about 5px of air around its icon, so 5px of right padding
+     looks the same as the 10px on the left. */
   .tab {
     display: flex;
     align-items: center;
-    flex: 0 1 210px;
+    gap: 4px;
+    flex: 0 1 auto;
     min-width: 72px;
+    max-width: 280px;
     height: 34px;
-    padding: 0 6px 0 12px;
+    padding: 0 5px 0 10px;
     border-radius: 6px 6px 0 0;
     color: var(--muted);
   }
@@ -388,7 +394,7 @@
   .name {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex: 1;
     min-width: 0;
     height: 100%;
@@ -397,11 +403,9 @@
   .tab.on .name {
     font-weight: 500;
   }
-  /* Sits just before the name, so `gap` alone would push it too far away. */
   .file {
     display: grid;
     flex: none;
-    margin-right: -2px;
     color: var(--muted);
   }
   .tab.on .file {
@@ -412,11 +416,18 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* In a full bar, long names give way first: a tab never shrinks below its own width or
+     160px (about 100px of name), whichever is less. Without calc-size, tabs just stop
+     at the 72px floor above. */
+  @supports (min-width: calc-size(max-content, size)) {
+    .tab {
+      min-width: calc-size(max-content, min(size, 160px));
+    }
+  }
   .dot {
     flex: none;
     width: 6px;
     height: 6px;
-    margin-right: 2px;
     border-radius: 50%;
     background: var(--accent);
   }

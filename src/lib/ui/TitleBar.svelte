@@ -47,6 +47,42 @@
   let subPath = $state<string[]>([]);
   let maximized = $state(false);
   let bar: HTMLElement;
+  let strip: HTMLElement;
+  /** Whether tabs are hidden past each edge of the strip, so it can fade that edge. */
+  let moreLeft = $state(false);
+  let moreRight = $state(false);
+
+  function updateEdges() {
+    moreLeft = strip.scrollLeft > 1;
+    moreRight = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1;
+  }
+
+  // The strip has no visible scrollbar (there is no room for one in the bar), so an
+  // ordinary mouse wheel scrolls it sideways. Not passive, to keep the page still.
+  $effect(() => {
+    const onWheel = (e: WheelEvent) => {
+      if (strip.scrollWidth <= strip.clientWidth || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      e.preventDefault();
+      strip.scrollLeft += e.deltaY;
+    };
+    const resize = new ResizeObserver(updateEdges);
+    resize.observe(strip);
+    strip.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      resize.disconnect();
+      strip.removeEventListener('wheel', onWheel);
+    };
+  });
+
+  // Bring the active tab into view when it changes or a tab is opened or closed.
+  $effect(() => {
+    void active;
+    void tabs.length;
+    requestAnimationFrame(() => {
+      strip.querySelector('.tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      updateEdges();
+    });
+  });
 
   function run(id: string) {
     openIndex = null;
@@ -168,6 +204,8 @@
   <!-- Plain buttons, not role=tab: a real tablist needs roving tabindex and arrow keys, and
        each tab here has a close button beside it, which the pattern doesn't allow. -->
   <div class="tabs" role="group" aria-label="Open documents">
+    <!-- Scrolls sideways once the tabs no longer fit; the + button stays outside it. -->
+    <div class="strip" class:more-left={moreLeft} class:more-right={moreRight} bind:this={strip} onscroll={updateEdges}>
     {#each tabs as t (t.id)}
       <div class="tab" class:on={t === active} oncontextmenu={(e) => oncontext?.(e, t)} role="none">
         <button
@@ -185,6 +223,7 @@
         <button class="close" title="Close (Ctrl+W)" aria-label="Close {t.fileName}" onclick={() => onclose(t)}><Icon name="close" size={11} /></button>
       </div>
     {/each}
+    </div>
     <button class="add" title="Open a PDF (Ctrl+O)" aria-label="Open a PDF" onclick={onopen}><Icon name="plus" size={13} /></button>
   </div>
 
@@ -360,6 +399,31 @@
     gap: 2px;
     min-width: 0;
     flex: 0 1 auto;
+  }
+  /* Tabs first shrink to their floor (below), then the strip scrolls. A soft fade on an
+     edge says more tabs are hidden past it. */
+  .strip {
+    align-self: stretch;
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    --fade-l: 0px;
+    --fade-r: 0px;
+    mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+  }
+  .strip::-webkit-scrollbar {
+    display: none;
+  }
+  .strip.more-left {
+    --fade-l: 28px;
+  }
+  .strip.more-right {
+    --fade-r: 28px;
   }
   /* Sized by the file name, capped so one long name can't crowd out the other tabs.
      When the bar runs out of room, tabs shrink in proportion to their width. The close

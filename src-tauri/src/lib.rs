@@ -332,6 +332,20 @@ pub fn run() {
         // relaunch after installing one.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // Reopen the main window at the size, place and maximized state it was closed with.
+        // Only "main": windows that tabs are moved into ("doc-…") get a fresh label each time,
+        // so tracking them would only pile up entries that are never used again. Visibility
+        // and decorations stay with tauri.conf.json, so a bad saved state can't hide the window.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::POSITION
+                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                )
+                .with_filter(|label| label == "main")
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             read_file,
             write_file,

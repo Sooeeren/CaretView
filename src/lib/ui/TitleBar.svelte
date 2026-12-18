@@ -178,6 +178,7 @@
           onmousedown={(e) => e.button === 1 && e.preventDefault()}
           onauxclick={(e) => e.button === 1 && onclose(t)}
         >
+          <i class="file"><Icon name="file" size={14} /></i>
           <span>{t.fileName}</span>
           {#if t.dirty}<i class="dot" role="img" aria-label="Unsaved changes"></i>{/if}
         </button>
@@ -395,6 +396,16 @@
   }
   .tab.on .name {
     font-weight: 500;
+  }
+  /* Sits just before the name, so `gap` alone would push it too far away. */
+  .file {
+    display: grid;
+    flex: none;
+    margin-right: -2px;
+    color: var(--muted);
+  }
+  .tab.on .file {
+    color: var(--accent);
   }
   .name span {
     overflow: hidden;

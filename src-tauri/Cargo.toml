@@ -34,6 +34,8 @@ windows = { version = "0.62", features = ["Win32_UI_Shell"] }
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
+# Brings the window back at the size and place it had when the app was closed.
+tauri-plugin-window-state = "2"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

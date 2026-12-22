@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "io.github.sooeeren.caretview",
+  "bundle": {
+    "resources": [],
+    "createUpdaterArtifacts": false,
+    "fileAssociations": null
+  }
+}

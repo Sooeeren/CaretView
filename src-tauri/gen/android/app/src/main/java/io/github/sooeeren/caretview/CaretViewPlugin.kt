@@ -38,7 +38,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 
-private const val HANDLED = "io.github.sooeeren.caretview.handled"
+/** Marks an intent whose documents were already taken. */
+internal const val HANDLED = "io.github.sooeeren.caretview.handled"
 private const val READ = Intent.FLAG_GRANT_READ_URI_PERMISSION
 private const val WRITE = Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 

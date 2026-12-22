@@ -670,6 +670,13 @@
     if (already) return activate(already);
     if (isUri(path)) await android.refreshDoc(path).catch(() => {});
     const name = nameOf(path);
+    // A document another app lent us comes back from its recovery copy without its link. Handed
+    // over again it is still that one, not a second document with the same recovery copy.
+    const restored = tabs.find((t) => !t.filePath && t.restoredKey === recoveryKey(path) && t.fileName === name);
+    if (restored) {
+      restored.filePath = path;
+      return activate(restored);
+    }
     try {
       const key = recoveryKey(path);
       const info = await recovery.info(key, path).catch(() => null);

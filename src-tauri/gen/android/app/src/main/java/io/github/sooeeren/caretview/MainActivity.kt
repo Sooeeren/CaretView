@@ -13,6 +13,9 @@ class MainActivity : TauriActivity() {
   override val handleBackNavigation: Boolean = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    // Brought back after Android ended the app: the intent is the one it first started with, and
+    // that document returns with the session. A new request arrives in onNewIntent.
+    if (savedInstanceState != null) intent?.putExtra(HANDLED, true)
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     // Keep the page clear of the system bars, camera cutouts and the keyboard: it shrinks

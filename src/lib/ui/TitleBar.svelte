@@ -19,8 +19,6 @@
   import { isTauri } from '$lib/files';
   import type { Tab } from '$lib/tab.svelte';
   import Icon from './Icon.svelte';
-  import { appIconUrl } from '$lib/appicon';
-  import { settings } from '$lib/settings.svelte';
 
   let {
     menus,
@@ -171,7 +169,18 @@
 {/snippet}
 
 <header class="titlebar" class:native={isTauri} bind:this={bar} data-tauri-drag-region>
-  <img class="mark" src={appIconUrl(settings.value.appIcon)} alt="" draggable="false" data-tauri-drag-region />
+  <svg class="mark" viewBox="48 48 168 168" aria-hidden="true" data-tauri-drag-region>
+    <!-- The app icon's shape (src/lib/appicon.ts) without its tile, in theme colours
+         whichever icon colour is picked:
+         the cut-outs use the title bar's own background, so they work in every theme. -->
+    <g fill="none" stroke-linejoin="round">
+      <polygon points="108,62 158,91 158,149 108,178 58,149 58,91" stroke="var(--muted)" stroke-width="18" />
+      <polygon points="148,78 198,107 198,165 148,194 98,165 98,107" stroke="var(--chrome)" stroke-width="30" />
+      <polygon points="148,78 198,107 198,165 148,194 98,165 98,107" stroke="var(--fg-strong)" stroke-width="18" />
+    </g>
+    <circle cx="192" cy="102" r="23" fill="var(--chrome)" />
+    <circle cx="192" cy="102" r="15" fill="#e13b3b" />
+  </svg>
   <nav class="menus">
     {#each menus as menu, i (menu.label)}
       <div class="menu-root">

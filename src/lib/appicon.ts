@@ -1,10 +1,11 @@
-// The app icon's colours: one drawing, seven palettes. Used by the Preferences picker, the
-// title bar and scripts/make-icons.ts, which renders the .ico and .png files from it. After
+// The app icon's colours: one drawing, seven palettes. Used by the Preferences picker
+// and scripts/make-icons.ts, which renders the .ico and .png files from it. The title bar's
+// logo has no tile and follows the theme instead (ui/TitleBar.svelte). After
 // changing anything here run `node scripts/make-icons.ts`.
 // The ids are also file names and are listed again in src-tauri/src/appicon.rs.
 
 export const APP_ICONS = [
-  { id: 'red', label: 'Red', tile: '#E13B3B', edge: '#C22E2E', back: '#F8B4B0', front: '#FFFFFF', dot: '#131A22' },
+  { id: 'red', label: 'Red', tile: '#C9302C', edge: '#B02522', back: '#F2A5A0', front: '#FFFFFF', dot: '#FFD166' },
   { id: 'ink', label: 'Ink', tile: '#1B222C', edge: '#3A4452', back: '#7C899B', front: '#F3F5F8', dot: '#E13B3B' },
   { id: 'green', label: 'Green', tile: '#1D6B5A', edge: '#155245', back: '#8CC7B7', front: '#FFFFFF', dot: '#FFD166' },
   { id: 'violet', label: 'Violet', tile: '#6540B5', edge: '#50319A', back: '#BBA5EA', front: '#FFFFFF', dot: '#FFD166' },

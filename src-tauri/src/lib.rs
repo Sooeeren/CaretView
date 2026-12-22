@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
+mod appicon;
 mod fonts;
 
 use serde::Serialize;
@@ -357,6 +358,7 @@ pub fn run() {
             take_open_requests,
             open_default_apps,
             add_recent_doc,
+            appicon::set_app_icon,
             fonts::system_fonts,
             fonts::read_font
         ])

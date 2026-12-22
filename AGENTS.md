@@ -97,6 +97,8 @@ Write the notes in `docs/releases/vX.Y.Z.md` (the update popup shows them as "Wh
 
 Update files are signed with the repository secret `TAURI_SIGNING_PRIVATE_KEY` (no password), so a release can be tagged from any machine. The app checks them against the public key in `src-tauri/tauri.conf.json`. A local `npm run tauri build` without the key needs `-- --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
 
+App icon: the drawing and its colours are in `src/lib/appicon.ts`. After changing them, run `node scripts/make-icons.ts` and commit the files it writes.
+
 README screenshots: run `npm run dev`, then `node scripts/screenshots.mjs`.
 
 ## Architecture rules

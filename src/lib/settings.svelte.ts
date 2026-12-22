@@ -2,6 +2,7 @@
 // reads it before first paint) and pen presets stay with the tools, so the menus and the
 // options bar never disagree with the Preferences dialog.
 
+import { APP_ICONS, DEFAULT_APP_ICON, type AppIconId } from './appicon';
 import { safeSet } from './storage';
 
 export const ZOOM_CHOICES = [
@@ -44,9 +45,11 @@ export interface Settings {
   memory: MemoryChoice;
   /** Check for a new version once a day (desktop app). */
   updateChecks: UpdateChoice;
+  /** Colour of the app's icon. */
+  appIcon: AppIconId;
 }
 
-export const DEFAULT_SETTINGS: Settings = { authorName: '', defaultZoom: 'fit_width', rememberPosition: true, restoreTabs: true, memory: 'normal', updateChecks: 'unasked' };
+export const DEFAULT_SETTINGS: Settings = { authorName: '', defaultZoom: 'fit_width', rememberPosition: true, restoreTabs: true, memory: 'normal', updateChecks: 'unasked', appIcon: DEFAULT_APP_ICON };
 
 /** Settings from storage: anything missing, unknown or malformed falls back to its default. */
 export function parseSettings(stored: string | null): Settings {
@@ -63,6 +66,7 @@ export function parseSettings(stored: string | null): Settings {
     restoreTabs: typeof v.restoreTabs === 'boolean' ? v.restoreTabs : DEFAULT_SETTINGS.restoreTabs,
     memory: pick(v.memory, MEMORY_CHOICES, DEFAULT_SETTINGS.memory),
     updateChecks: pick(v.updateChecks, UPDATE_CHOICES, DEFAULT_SETTINGS.updateChecks),
+    appIcon: pick(v.appIcon, APP_ICONS, DEFAULT_SETTINGS.appIcon),
   };
 }
 

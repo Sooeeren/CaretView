@@ -3,6 +3,7 @@
 // downloads, and features that need the file system (Save in place, recovery) are off.
 
 import { invoke } from '@tauri-apps/api/core';
+import type { AppIconId } from './appicon';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -266,6 +267,11 @@ export async function onOpenRequests(handler: (path: string) => void, onlyWithou
 /** List a file under Recent in the taskbar's jump list (Windows, installed app). */
 export function addRecentDoc(path: string) {
   if (isTauri) invoke('add_recent_doc', { path }).catch(() => {});
+}
+
+/** Give every window, the taskbar and the app's shortcuts the icon in this colour. */
+export async function setAppIcon(id: AppIconId) {
+  if (isTauri) await invoke('set_app_icon', { id });
 }
 
 export async function openDefaultAppSettings() {

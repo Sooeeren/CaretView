@@ -6,6 +6,7 @@
   import { ACCENTS, THEMES, type AccentChoice, type ThemeChoice } from './theme';
   import { hexToRgb, rgbCss, rgbToHex, tools } from '../tools.svelte';
   import { isTauri } from '../files';
+  import { APP_ICONS, appIconUrl } from '../appicon';
 
   let {
     open = $bindable(false),
@@ -106,6 +107,24 @@
         </div>
       </div>
 
+      <div class="row">
+        <span>App icon</span>
+        <div class="icons" role="radiogroup" aria-label="App icon">
+          {#each APP_ICONS as i (i.id)}
+            <button
+              role="radio"
+              aria-checked={s.appIcon === i.id}
+              aria-label={i.label}
+              title={i.label}
+              class:on={s.appIcon === i.id}
+              onclick={() => settings.set('appIcon', i.id)}
+            >
+              <img src={appIconUrl(i.id)} alt="" width="36" height="36" draggable="false" />
+            </button>
+          {/each}
+        </div>
+      </div>
+
       <h2>Pen presets</h2>
       {#each tools.presets as p, i (i)}
         <div class="row preset">
@@ -176,6 +195,28 @@
     cursor: default;
   }
   .accents button.on {
+    outline: 2px solid var(--fg-strong);
+    outline-offset: 2px;
+  }
+  .icons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 6px 0;
+  }
+  .icons button {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    cursor: default;
+  }
+  .icons img {
+    display: block;
+  }
+  .icons button.on {
     outline: 2px solid var(--fg-strong);
     outline-offset: 2px;
   }

@@ -1,0 +1,38 @@
+// The app icon's colours: one drawing, seven palettes. Used by the Preferences picker, the
+// title bar and scripts/make-icons.ts, which renders the .ico and .png files from it. After
+// changing anything here run `node scripts/make-icons.ts`.
+// The ids are also file names and are listed again in src-tauri/src/appicon.rs.
+
+export const APP_ICONS = [
+  { id: 'red', label: 'Red', tile: '#E13B3B', edge: '#C22E2E', back: '#F8B4B0', front: '#FFFFFF', dot: '#131A22' },
+  { id: 'ink', label: 'Ink', tile: '#1B222C', edge: '#3A4452', back: '#7C899B', front: '#F3F5F8', dot: '#E13B3B' },
+  { id: 'green', label: 'Green', tile: '#1D6B5A', edge: '#155245', back: '#8CC7B7', front: '#FFFFFF', dot: '#FFD166' },
+  { id: 'violet', label: 'Violet', tile: '#6540B5', edge: '#50319A', back: '#BBA5EA', front: '#FFFFFF', dot: '#FFD166' },
+  { id: 'blue', label: 'Blue', tile: '#1F62B8', edge: '#174D94', back: '#9CC3F2', front: '#FFFFFF', dot: '#FFD166' },
+  { id: 'yellow', label: 'Yellow', tile: '#F4C430', edge: '#D3A51C', back: '#A67C00', front: '#1B222C', dot: '#D12F2F' },
+  { id: 'classic', label: 'Classic', tile: '#F3F5F8', edge: '#CBD2DC', back: '#6C7888', front: '#131A22', dot: '#E13B3B' },
+] as const;
+
+export type AppIconId = (typeof APP_ICONS)[number]['id'];
+
+export const DEFAULT_APP_ICON: AppIconId = 'red';
+
+/** Two hexagons and a dot on a rounded tile; tile-coloured outlines cut the shapes apart. */
+export function appIconSvg(id: AppIconId): string {
+  const c = APP_ICONS.find((i) => i.id === id)!;
+  const front = '148,78 198,107 198,165 148,194 98,165 98,107';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="1024" height="1024">
+  <rect x="4" y="4" width="248" height="248" rx="56" fill="${c.tile}" stroke="${c.edge}" stroke-width="4" />
+  <g fill="none" stroke-width="18" stroke-linejoin="round">
+    <polygon points="108,62 158,91 158,149 108,178 58,149 58,91" stroke="${c.back}" />
+    <polygon points="${front}" stroke="${c.tile}" stroke-width="30" />
+    <polygon points="${front}" stroke="${c.front}" />
+  </g>
+  <circle cx="192" cy="102" r="23" fill="${c.tile}" />
+  <circle cx="192" cy="102" r="15" fill="${c.dot}" />
+</svg>
+`;
+}
+
+/** The icon as an image source (the page's CSP allows data: images). */
+export const appIconUrl = (id: AppIconId) => `data:image/svg+xml,${encodeURIComponent(appIconSvg(id))}`;

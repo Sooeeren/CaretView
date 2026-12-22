@@ -84,6 +84,7 @@
     setWindowTitle,
     pickFiles,
     mimeOf,
+    setAppIcon,
   } from '$lib/files';
   import { findByPath, neighbour, serial, step } from '$lib/tabs';
   import { Tab, NO_DOC } from '$lib/tab.svelte';
@@ -2030,6 +2031,13 @@
   function onKeyUp(e: KeyboardEvent) {
     if (e.key === ' ') spaceHand = false;
   }
+
+  // On start as well as on a change: new windows open with the built-in icon, and an update
+  // may have recreated the shortcuts. Derived, so other settings don't run it again.
+  const appIcon = $derived(settings.value.appIcon);
+  $effect(() => {
+    setAppIcon(appIcon).catch((e) => console.warn("Couldn't change the app icon:", e));
+  });
 
   onMount(() => {
     resetWindowZoom().catch(() => {});

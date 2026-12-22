@@ -127,6 +127,7 @@ document never waits, and every tool is one key away when you need it.
       <ul>
         <li><b>Four themes:</b> Paper, Ink, Sepia and Slate, or match your system.</li>
         <li>An <b>accent colour</b> of your choice.</li>
+        <li>Seven colours for the <b>app icon</b>, so it stands out in your taskbar.</li>
         <li>A <b>setup assistant</b> on first start.</li>
         <li><b>Preferences</b> for your name on comments, the default zoom, pen presets and
         memory use.</li>

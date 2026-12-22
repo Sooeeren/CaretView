@@ -16,6 +16,14 @@
       "tool": "Claude Code",
       "trailer": "Claude Sonnet 5.5 <noreply@anthropic.com>",
       "firstContribution": "2026-12-04"
+    },
+    {
+      "id": "claude-opus-5-6",
+      "name": "Claude Opus 5.6",
+      "vendor": "Anthropic",
+      "tool": "Claude Code",
+      "trailer": "Claude Opus 5.6 <noreply@anthropic.com>",
+      "firstContribution": "2026-12-22"
     }
   ],
   "$missingTrailersComment": "Pushed commits that lack their AI's Co-Authored-By trailer (5 Dec, 9 Dec and 13 Dec 2026). History is never rewritten; ai-stats.ts reads this list instead. Full SHAs only. Prefer adding the trailer: this list is for mistakes.",

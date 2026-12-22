@@ -1,6 +1,6 @@
 # CaretView
 
-<img src="src-tauri/icons/128x128@2x.png" width="112" align="right" alt="CaretView logo">
+<img src="docs/logo.png" width="112" align="right" alt="CaretView logo">
 
 **The PDF reader that stays smooth, with a full editor underneath.**
 

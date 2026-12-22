@@ -5,7 +5,7 @@
 **The PDF reader that stays smooth, with a full editor underneath.**
 
 Read, mark up, sign, fill in, organize and even reword your PDFs.<br>
-Fast, quiet, and private: nothing leaves your computer.
+Fast, quiet, and private: nothing leaves your device. For Windows, Linux and Android.
 
 <br>
 
@@ -149,6 +149,22 @@ the page can be moved, resized and deleted the same way, and every change is one
 > Edit Text is new and still rough around the edges, so the app says so the first time you use
 > it. Keep a copy of important files before saving over them.
 
+## On your phone and tablet
+
+The Android app is the same reader and editor, laid out for fingers.
+
+<p align="center">
+  <img src="docs/screenshots/android-mark.png" width="24%" alt="Reading on a phone with text selected: copy, highlight, underline and note below it">
+  <img src="docs/screenshots/android-draw.png" width="24%" alt="Drawing on a phone: pens, eraser and colours above the tools">
+  <img src="docs/screenshots/android-pages.png" width="24%" alt="Organizing pages on a phone">
+  <img src="docs/screenshots/android-dark.png" width="24%" alt="The menu in the dark theme on a phone">
+</p>
+
+- **One finger** scrolls or uses the tool you picked; **two fingers** always move and zoom.
+- **Press and hold** a word to select it, then drag the handles.
+- **Tap the page** to hide the bars, **tap twice** to zoom in.
+- PDFs open from your files, from **Open with** and from **Share**, and save back into the same file.
+
 ## Install
 
 Grab the file for your system from the
@@ -182,6 +198,10 @@ Grab the file for your system from the
     </td>
   </tr>
 </table>
+
+**📱 Android 7 or newer:** download **`CaretView_*_android.apk`** on the phone and open it. Android asks
+once whether your browser may install apps. It fits phones and tablets with a 64-bit ARM processor,
+which is nearly all of them. To update, install the newer file over it; your settings stay.
 
 **Make it your default PDF app** with **Help → Set as Default PDF App**. To open just one file,
 right-click it and choose **Open with CaretView** (on Windows 11 it's under **Show more

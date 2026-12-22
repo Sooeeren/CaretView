@@ -70,9 +70,10 @@ The About page lists every AI that has written code in this project, with how ma
 
 ## Project overview
 
-A desktop PDF reader and editor built for smooth scrolling. [PLAN.md](PLAN.md) has the full feature plan and milestones. Work through the milestones in order and keep PLAN.md up to date when plans change.
+A PDF reader and editor for desktop and Android, built for smooth scrolling. [PLAN.md](PLAN.md) has the full feature plan and milestones. Work through the milestones in order and keep PLAN.md up to date when plans change.
 
-- **Shell:** Tauri 2. The Rust code is in `src-tauri/`, and Windows uses WebView2.
+- **Shell:** Tauri 2. The Rust code is in `src-tauri/`, and Windows uses WebView2. The Android project is in `src-tauri/gen/android/`; its Kotlin code (`CaretViewPlugin.kt`, `MainActivity.kt`) is hand-written.
+- **Platforms:** ask `src/lib/platform.ts` (`isDesktop`, `isAndroid`, `touchUi`), never the user agent. PLAN.md §12 has the Android design.
 - **UI:** SvelteKit in SPA mode, Svelte 5 (runes) and TypeScript, all in `src/`.
 - **PDF engine:** PDFium as WebAssembly (`@embedpdf/pdfium`). It runs **only** in `src/lib/pdf/pdfium.worker.ts`.
 
@@ -87,6 +88,15 @@ npm test               # unit tests (Vitest)
 npm run tauri build    # release build and installer
 ```
 
+Android (needs Android Studio's SDK, NDK and Java; set `ANDROID_HOME`, `NDK_HOME` and `JAVA_HOME`):
+
+```powershell
+npx tauri android build --debug --apk --target x86_64   # for the emulator
+npx tauri android build --apk --target aarch64          # for phones, as in a release
+```
+
+`http://localhost:1420/?touch` shows the phone and tablet interface in the browser.
+
 Before committing, run `npm run check` and `npm test`. If you changed Rust code, also run `cargo build` in `src-tauri/`.
 
 If Rust reports a missing linker, the default toolchain is `gnullvm`: use MSVC instead, for example `$env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-msvc'; npm run tauri dev`, or `cargo +stable-x86_64-pc-windows-msvc build`.
@@ -95,9 +105,11 @@ If Rust reports a missing linker, the default toolchain is `gnullvm`: use MSVC i
 
 Write the notes in `docs/releases/vX.Y.Z.md` (the update popup shows them as "What's new"), bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then push a tag like `v0.4.0`. `.github/workflows/release.yml` builds, signs and publishes the installers and `latest.json`.
 
+The Android app is signed with the secrets `ANDROID_KEYSTORE` (the keystore in base64, key alias `caretview`) and `ANDROID_KEYSTORE_PASSWORD`. Without them the release is made without an APK. The key can never be replaced: Android refuses an update signed with another one.
+
 Update files are signed with the repository secret `TAURI_SIGNING_PRIVATE_KEY` (no password), so a release can be tagged from any machine. The app checks them against the public key in `src-tauri/tauri.conf.json`. A local `npm run tauri build` without the key needs `-- --config '{"bundle":{"createUpdaterArtifacts":false}}'`.
 
-App icon: the drawing and its colours are in `src/lib/appicon.ts`. After changing them, run `node scripts/make-icons.ts` and commit the files it writes.
+App icon: the drawing and its colours are in `src/lib/appicon.ts`. After changing them, run `node scripts/make-icons.ts` and commit the files it writes. Android's launcher icon is always the default colour.
 
 README screenshots: run `npm run dev`, then `node scripts/screenshots.mjs`.
 

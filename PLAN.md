@@ -516,7 +516,7 @@ Done so far: paragraph reflow, new page text, links, copy and paste, find and re
 
 - **Reflowing paragraphs live.** Edit Paragraph (M9) re-wraps a paragraph when the edit is applied; re-wrapping as you type is not planned, because a PDF has no paragraphs, only positioned lines, and the preview uses the browser's font, not the PDF's.
 - Cloud sync, accounts, collaboration.
-- Mobile apps. Tauri could target them later, but they aren't designed for here.
+- An iPhone and iPad app. Android has one since 0.5.0 (§12).
 
 ---
 
@@ -570,3 +570,19 @@ Still open:
 - **Form fields with non-Latin text.** Widget appearances are generated from `/DA` alone, so the bundled font can't be used there; such values are still refused.
 - **Unicode text box limits.** Bold and italic are faked from the regular weight; CJK is refused (Plex has none); `/DA` still names Helvetica, so a reader that redraws the box shows it in Helvetica. A restyle still leaves the old appearance stream (without its text) in the file.
 - **Old-style named destinations.** Entries in the catalog `/Dests` dictionary (PDF 1.1) can't be removed with this PDFium, so after a page delete they point nowhere until undo. `/Names` tree entries are removed.
+
+---
+
+## 12. Android (0.5.0)
+
+Design: [docs/superpowers/specs/2026-12-22-android-design.md](docs/superpowers/specs/2026-12-22-android-design.md). One page serves every platform; `src/lib/platform.ts` says what applies.
+
+- **Phones** (narrower than 700 px) have the tools at the bottom, options in a strip above them, menus and options as sheets, and panels over the page. **Tablets** keep the tool rail and panels at the sides. The parts are in `src/lib/touch/`.
+- **Fingers:** one finger scrolls or uses the tool, two fingers always move and zoom, a long press selects a word or opens the menu, a tap hides the bars, a double tap zooms.
+- **Files** are `content://` links. `CaretViewPlugin.kt` asks for them, `src-tauri/src/android.rs` reads and writes them. A write can't be atomic there, so the recovery copy holds the new version until the document does.
+- **Android ends apps in the background**, so unsaved work is stored when the app is hidden and comes back without a question. At most three documents stay loaded.
+- **Not on Android:** several windows, the update check, the icon colour picker, setting the default app.
+- **Releases** hold one APK for 64-bit ARM. It must always be signed with the same key: Android refuses an update signed with another.
+- **Pictures in the launcher** come from `scripts/make-icons.ts`, like the desktop ones.
+
+Still open: pen pressure and palm rejection need a try on a tablet with a real pen; the Play Store; iPhone and iPad.

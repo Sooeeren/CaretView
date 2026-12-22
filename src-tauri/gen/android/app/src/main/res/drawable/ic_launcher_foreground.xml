@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/make-icons.ts from src/lib/appicon.ts -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="300" android:viewportHeight="300">
+  <group android:translateX="18" android:translateY="22">
+    <path android:pathData="M108,62L158,91V149L108,178L58,149V91Z" android:strokeColor="#E596A6" android:strokeWidth="18" android:strokeLineJoin="round" />
+    <path android:pathData="M148,78L198,107V165L148,194L98,165V107Z" android:strokeColor="#B01E3C" android:strokeWidth="30" android:strokeLineJoin="round" />
+    <path android:pathData="M148,78L198,107V165L148,194L98,165V107Z" android:strokeColor="#FFFFFF" android:strokeWidth="18" android:strokeLineJoin="round" />
+    <path android:pathData="M169,102a23,23 0 1,0 46,0a23,23 0 1,0 -46,0Z" android:fillColor="#B01E3C" />
+    <path android:pathData="M177,102a15,15 0 1,0 30,0a15,15 0 1,0 -30,0Z" android:fillColor="#F7CB73" />
+  </group>
+</vector>

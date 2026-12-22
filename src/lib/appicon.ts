@@ -35,5 +35,27 @@ export function appIconSvg(id: AppIconId): string {
 `;
 }
 
+/**
+ * The drawing without its tile, as an Android vector: the launcher adds the background and cuts
+ * the shape itself, and only shows the middle for certain (a circle 66 of the 108 dp wide), so
+ * the drawing is centred and small enough to fit in that.
+ */
+export function androidForeground(id: AppIconId): string {
+  const c = APP_ICONS.find((i) => i.id === id)!;
+  const back = 'M108,62L158,91V149L108,178L58,149V91Z';
+  const front = 'M148,78L198,107V165L148,194L98,165V107Z';
+  const line = (d: string, color: string, width: number) =>
+    `    <path android:pathData="${d}" android:strokeColor="${color}" android:strokeWidth="${width}" android:strokeLineJoin="round" />`;
+  const dot = (r: number, color: string) => `    <path android:pathData="M${192 - r},102a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z" android:fillColor="${color}" />`;
+  return `<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by scripts/make-icons.ts from src/lib/appicon.ts -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="300" android:viewportHeight="300">
+  <group android:translateX="18" android:translateY="22">
+${[line(back, c.back, 18), line(front, c.tile, 30), line(front, c.front, 18), dot(23, c.tile), dot(15, c.dot)].join('\n')}
+  </group>
+</vector>
+`;
+}
+
 /** The icon as an image source (the page's CSP allows data: images). */
 export const appIconUrl = (id: AppIconId) => `data:image/svg+xml,${encodeURIComponent(appIconSvg(id))}`;

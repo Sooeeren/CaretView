@@ -1,4 +1,4 @@
-# Builds the signed Windows and Linux packages and publishes them as a GitHub release.
+# Builds the signed Windows, Linux and Android packages and publishes them as a GitHub release.
 #
 # Runs when a version tag is pushed (git tag v0.2.0 && git push origin v0.2.0), or by hand
 # from the Actions tab. The tag must match the version in package.json, tauri.conf.json and
@@ -14,6 +14,11 @@
 #   Windows: the setup .exe and the .msi
 #   Linux:   an AppImage (any distro), a .deb (Debian, Ubuntu), an .rpm (Fedora, RHEL,
 #            openSUSE) and a .pkg.tar.zst (Arch, Manjaro), repacked from the .deb.
+#   Android: an .apk for 64-bit ARM phones and tablets. It needs two more secrets,
+#            ANDROID_KEYSTORE (the keystore file in base64) and ANDROID_KEYSTORE_PASSWORD, and
+#            the key inside must be called "caretview". Without them the release has no .apk:
+#            Android only installs an update signed with the same key, so one signed with
+#            anything else could never be updated.
 # The .sig files the updater needs are written into latest.json, so they aren't uploaded as
 # separate downloads: the build deletes them again.
 name: Release
@@ -30,7 +35,7 @@ on:
       platforms:
         description: Packages to build
         type: choice
-        options: [all, windows, linux]
+        options: [all, windows, linux, android]
         default: all
 
 permissions:
@@ -44,6 +49,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       matrix: ${{ steps.meta.outputs.matrix }}
       linux: ${{ steps.meta.outputs.linux }}
+      android: ${{ steps.meta.outputs.android }}
       args: ${{ steps.meta.outputs.args }}
       body: ${{ steps.meta.outputs.body }}
     steps:
@@ -58,6 +64,7 @@ jobs:
           # Only whether the key exists, never the key: it is passed to the build step alone,
           # so `npm ci` (and its install scripts) and the tests can't read it.
           HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          HAS_ANDROID_KEY: ${{ secrets.ANDROID_KEYSTORE != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
           INPUT_TAG: ${{ inputs.tag }}
           PLATFORMS: ${{ inputs.platforms || 'all' }}
         run: |
@@ -85,18 +92,94 @@ jobs:
             windows) matrix='[{"os":"windows-latest"}]' ;;
             # 22.04 rather than the newest Ubuntu: the packages then run on older glibc too.
             linux) matrix='[{"os":"ubuntu-22.04"}]' ;;
+            android) matrix='[]' ;;
             *) matrix='[{"os":"windows-latest"},{"os":"ubuntu-22.04"}]' ;;
           esac
+          case "$PLATFORMS" in all|android) android=true ;; *) android=false ;; esac
+          if [ "$android" = true ] && [ "$HAS_ANDROID_KEY" != true ]; then
+            echo "::warning::No ANDROID_KEYSTORE and ANDROID_KEYSTORE_PASSWORD secrets: this release gets no Android app"
+            android=false
+          fi
           {
+            echo "android=$android"
             echo "ref=$(git rev-parse HEAD)"
             echo "tag=$tag"
             echo "matrix=$matrix"
-            echo "linux=$([ "$PLATFORMS" = windows ] && echo false || echo true)"
+            case "$PLATFORMS" in all|linux) echo linux=true ;; *) echo linux=false ;; esac
             echo 'body<<CARETVIEW_NOTES'; cat "$file"; echo; echo 'CARETVIEW_NOTES'
           } >> "$GITHUB_OUTPUT"
 
-  build:
+  # Before the others, though it is attached after them: the first of those publishes the
+  # release, and by then a broken Android build should have stopped it.
+  android:
     needs: prepare
+    if: needs.prepare.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          fetch-depth: 0 # for scripts/ai-stats.ts, as below
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Android NDK
+        run: |
+          sdkmanager="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -n 1)"
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          (yes || true) | "$sdkmanager" --install 'ndk;30.0.14904198' > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.14904198" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+
+      - name: Build and sign the app
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE" | base64 -d > "$RUNNER_TEMP/caretview.jks"
+          {
+            echo "storeFile=$RUNNER_TEMP/caretview.jks"
+            echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=caretview"
+            echo "keyPassword=$ANDROID_KEYSTORE_PASSWORD"
+          } > src-tauri/gen/android/keystore.properties
+          npx tauri android build --apk --target aarch64 --ci
+          rm "$RUNNER_TEMP/caretview.jks" src-tauri/gen/android/keystore.properties
+          mkdir out
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk "out/CaretView_${TAG#v}_android.apk"
+          # Fails on an unsigned file, which no phone would install.
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)" verify --print-certs out/*.apk
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: android
+          path: out/*.apk
+          if-no-files-found: error
+
+  build:
+    needs: [prepare, android]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.matrix != '[]' && needs.android.result != 'failure' }}
     strategy:
       fail-fast: false
       # One at a time: each job creates or extends the same release and merges its platforms
@@ -166,10 +249,26 @@ jobs:
           gh release view "$TAG" --json assets -q '.assets[].name | select(endswith(".sig"))' |
             while read -r name; do gh release delete-asset "$TAG" "$name" -y; done
 
+  android-upload:
+    needs: [prepare, android, build]
+    # With `platforms: android` nothing else is built, and the release is there already.
+    if: ${{ !cancelled() && needs.android.result == 'success' && needs.build.result != 'failure' }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: android
+      - run: gh release upload "$TAG" ./*.apk --clobber
+
   # Tauri has no Arch bundle, so the .deb's files are repacked with makepkg on Arch itself.
   arch:
     needs: [prepare, build]
-    if: needs.prepare.outputs.linux == 'true'
+    # `build` runs even when the Android job was skipped, and a job after it has to say so too.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.prepare.outputs.linux == 'true' }}
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     env:

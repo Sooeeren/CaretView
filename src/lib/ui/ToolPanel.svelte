@@ -13,15 +13,17 @@
   import { planFont } from '$lib/edit/fontplan';
   import type { TextLine } from '$lib/edit/textlines';
   import { roundSize, sizeInput, stepSize, SIZE_MAX, SIZE_MIN } from '$lib/edit/linestyle';
+  import { forTouch, touchUi } from '$lib/platform';
   import Icon from './Icon.svelte';
 
   let {
     category,
     doc,
     contentLocked = false,
+    sheet = false,
     onnewsignature,
     oncollapse,
-  }: { category: string; doc?: DocState; contentLocked?: boolean; onnewsignature: () => void; oncollapse: () => void } = $props();
+  }: { category: string; doc?: DocState; contentLocked?: boolean; sheet?: boolean; onnewsignature: () => void; oncollapse: () => void } = $props();
 
   const cat = $derived(CATEGORIES.find((c) => c.id === category)!);
   // Tools that haven't shipped stay out of sight; the plan lives in PLAN.md, not the UI.
@@ -62,6 +64,13 @@
     callout: 'Press at what to point at, then drag to where the text goes.',
     edit_text: 'Click a line of text to restyle it, then type or double-click to change its words. Shift+double-click edits a whole paragraph. Double-click an empty spot to add text. Click an image or drawing to move it.',
   };
+  /** Where a finger works differently from a mouse, not just in name. */
+  const TOUCH_HINTS: Record<string, string> = {
+    image: 'Tap where the picture should go, or drag a box for it.',
+    edit_text: 'Tap a line of text to restyle it, double-tap to change its words. Press and hold for the whole paragraph. Double-tap an empty spot to add text. Tap an image or drawing to move it.',
+    polygon: 'Tap each corner. Tap the first one again to finish.',
+  };
+  const hint = $derived((touchUi && TOUCH_HINTS[v]) || forTouch(HINTS[v] ?? ''));
   const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48];
   const font = $derived(tools.opt('font'));
   const setFont = (patch: Partial<typeof font>) => tools.setOpt('font', { ...font, ...patch });
@@ -150,7 +159,7 @@
   }
 </script>
 
-<aside class="panel" aria-label="{cat.label} options">
+<aside class="panel" class:sheet aria-label="{cat.label} options">
   <header>
     <h2>{cat.label}</h2>
     <button class="icon" title="Hide tool options" aria-label="Hide tool options" onclick={oncollapse}>
@@ -163,7 +172,7 @@
       <button class:on={v === x.id} aria-pressed={v === x.id} title={x.key ? `${x.label} (${x.key})` : x.label} onclick={() => tools.select(x.id)}>
         <Icon name={x.icon} size={17} />
         <span class="lbl">{x.label}</span>
-        {#if x.key}<kbd>{x.key}</kbd>{/if}
+        {#if x.key && !touchUi}<kbd>{x.key}</kbd>{/if}
       </button>
     {/each}
   </div>
@@ -323,7 +332,7 @@
   {/if}
 
   <div class="spacer"></div>
-  {#if v === 'edit_text' && contentLocked}<p class="hint">This document doesn't allow changing its content</p>{:else if HINTS[v]}<p class="hint">{HINTS[v]}</p>{/if}
+  {#if v === 'edit_text' && contentLocked}<p class="hint">This document doesn't allow changing its content</p>{:else if hint}<p class="hint">{hint}</p>{/if}
 </aside>
 
 <style>
@@ -337,6 +346,27 @@
     background: var(--panel);
     border-right: 1px solid var(--border);
     user-select: none;
+  }
+  /* On a phone the same options are a sheet, which has a title and a close button of its own. */
+  .panel.sheet {
+    width: 100%;
+    border: 0;
+    background: none;
+  }
+  .sheet header,
+  .sheet .spacer {
+    display: none;
+  }
+  .sheet section {
+    margin: 12px 18px 0;
+  }
+  .sheet .swatches {
+    grid-template-columns: repeat(7, 34px);
+    justify-content: space-between;
+  }
+  .sheet .hint {
+    margin-top: 14px;
+    padding: 12px 18px;
   }
   header {
     display: flex;

@@ -35,6 +35,7 @@
   //   placing another.
   // Every change goes through doc.edit, so all of it can be undone.
   import { tick } from 'svelte';
+  import { TWO_FINGERS } from '$lib/platform';
   import type { DocState } from '$lib/doc.svelte';
   import type { AnnotInfo, AnnotSpec, FontSpec, RGB } from '$lib/pdf/protocol';
   import { displaySize, pageRectToView, pageToView, viewRectToPage, viewToPage, type Point, type Rect } from '$lib/pdf/coords';
@@ -793,7 +794,27 @@
 
   let down = $state<{ v: Point; id: number; dragging: boolean } | null>(null);
 
+  /** Give up whatever is being drawn or dragged; nothing was changed yet. */
+  function cancelGesture() {
+    down = null;
+    stroke = null;
+    erase = null;
+    lasso = null;
+    shape = null;
+    move = null;
+    redraw();
+  }
+
+  // Two fingers move and zoom the page in every tool, so the dot or line the first one
+  // began has to go.
+  $effect(() => {
+    const cancel = () => (down || move) && cancelGesture();
+    window.addEventListener(TWO_FINGERS, cancel);
+    return () => window.removeEventListener(TWO_FINGERS, cancel);
+  });
+
   function onDown(e: PointerEvent) {
+    if (e.pointerType === 'touch' && !e.isPrimary) return;
     if (!active || e.button !== 0 || !geo) return;
     if (e.pointerType === 'pen') penSeen = true;
     if (penSeen && e.pointerType === 'touch' && DRAW_TOOLS.has(tool)) return; // palm or finger: let it scroll
@@ -945,15 +966,7 @@
     const only = selection.length === 1 ? selection[0].spec : undefined;
     if (only?.subtype === 'freetext' && !editor) doc.editText = { page, id: only.id };
   }}
-  onpointercancel={() => {
-    down = null;
-    stroke = null;
-    erase = null;
-    lasso = null;
-    shape = null;
-    move = null;
-    redraw();
-  }}
+  onpointercancel={cancelGesture}
   onpointerleave={() => (eraserAt = null)}
 >
   {#if needsCanvas}
@@ -1155,6 +1168,12 @@
     border-radius: 2px;
     pointer-events: auto;
     touch-action: none;
+  }
+  /* Easier to catch with a finger than its 9 pixels. */
+  :global(html.touch) .handle::after {
+    content: '';
+    position: absolute;
+    inset: -15px;
   }
   .handle.round {
     border-radius: 50%;

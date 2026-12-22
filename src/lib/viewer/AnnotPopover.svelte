@@ -7,6 +7,8 @@
   import type { Rect } from '$lib/pdf/coords';
   import { swatchesFor, rgbCss, hexToRgb, rgbToHex, tint } from '$lib/tools.svelte';
   import Icon from '$lib/ui/Icon.svelte';
+  import { forTouch, touchUi } from '$lib/platform';
+  import { portal } from '$lib/touch/portal';
   import { fitTextBox, measureText } from '$lib/edit/textfit';
   import type { FontSpec } from '$lib/pdf/protocol';
 
@@ -65,6 +67,7 @@
   });
 
   const W = 260;
+  const place = (node: HTMLElement) => (touchUi ? portal(node) : undefined);
   let pop: HTMLDivElement;
   // While the popover is being used it stays put, even if a bigger font makes the box
   // taller: otherwise the next click on the same button would hit something else.
@@ -81,6 +84,7 @@
   // the bottom, else nudge it back into view.
   let dy = $state(0);
   $effect(() => {
+    if (touchUi) return; // fixed at the bottom of the screen instead
     void pos;
     void annot.contents;
     void pinned;
@@ -140,13 +144,18 @@
 
 <svelte:window onpointerdowncapture={(e) => !pop.contains(e.target as Node) && (pinned = null)} />
 
+<!-- On a phone a zoomed page is wider than the screen, so there the popover leaves the page and
+     sits above the tools. The outer element stays put: Svelte removes that one. -->
+<div style:display="contents">
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   bind:this={pop}
   class="pop"
-  style:left="{pos.x}px"
-  style:top="{pos.y + dy}px"
-  style:width="{W}px"
+  class:touch={touchUi}
+  use:place
+  style:left={touchUi ? undefined : `${pos.x}px`}
+  style:top={touchUi ? undefined : `${pos.y + dy}px`}
+  style:width={touchUi ? undefined : `${W}px`}
   onpointerdown={(e) => {
     e.stopPropagation();
     pinned ??= anchor.height;
@@ -209,7 +218,7 @@
       </div>
     {/if}
     {#if isText}
-      <p class="hint">Double-click the text to edit it.</p>
+      <p class="hint">{forTouch('Double-click the text to edit it.')}</p>
     {:else}
     <textarea
       bind:this={noteEl}
@@ -224,13 +233,14 @@
     ></textarea>
     {/if}
     <footer>
-      <span class="hint">{isText ? '' : 'Ctrl+Enter to save'}</span>
+      <span class="hint">{isText || touchUi ? '' : 'Ctrl+Enter to save'}</span>
       <button class="danger" onclick={remove}><Icon name="trash" size={14} /> Delete</button>
     </footer>
   {:else}
     {#if annot.contents}<p class="contents">{annot.contents}</p>{/if}
     <p class="hint">This {LABELS[annot.subtype].toLowerCase()} was made in another app in a way this app can't recreate, so it can only be viewed.</p>
   {/if}
+</div>
 </div>
 
 <style>
@@ -285,6 +295,18 @@
     background: var(--active);
     color: var(--fg-strong);
     border-color: var(--border-strong);
+  }
+  .pop.touch {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(var(--tools-height, 0px) + 8px);
+    max-width: 440px;
+    max-height: 60vh;
+    margin: 0 auto;
+    overflow-y: auto;
+    border-radius: 12px;
+    font-size: 14px;
   }
   .pop {
     position: absolute;

@@ -1,6 +1,7 @@
 <script lang="ts">
   // Make a signature: draw it, type it in a handwriting font, or import a picture
   // (its paper background is removed). The result is a trimmed transparent PNG.
+  import { deviceWord, touchUi } from '$lib/platform';
   import { tick } from 'svelte';
   import { removeBackground, trimCanvas } from '$lib/edit/images';
   import Icon from './Icon.svelte';
@@ -17,8 +18,8 @@
   let drawn = $state(false);
   let error = $state('');
 
-  // Handwriting fonts that ship with Windows, with fallbacks.
-  const FONTS = ['"Segoe Script"', '"Lucida Handwriting"', '"Ink Free"', '"Brush Script MT", cursive'];
+  // Handwriting fonts that ship with Windows, with fallbacks; Android has these two.
+  const FONTS = touchUi ? ['"Dancing Script", cursive', '"Coming Soon", casual, cursive'] : ['"Segoe Script"', '"Lucida Handwriting"', '"Ink Free"', '"Brush Script MT", cursive'];
   const W = 520;
   const H = 180;
   const INK = '#1a1f36';
@@ -170,7 +171,7 @@
         {#if mode === 'draw'}
           <canvas bind:this={pad} class="pad" onpointerdown={down} onpointermove={moveTo} onpointerup={() => (last = null)}></canvas>
           <span class="line"></span>
-          {#if !drawn}<span class="placeholder">Sign here with your mouse, pen or finger</span>{/if}
+          {#if !drawn}<span class="placeholder">Sign here with your {touchUi ? '' : 'mouse, '}pen or finger</span>{/if}
         {:else if mode === 'type'}
           <canvas bind:this={preview} class="pad"></canvas>
         {:else}
@@ -201,7 +202,7 @@
         <button onclick={() => (open = false)}>Cancel</button>
         <button class="primary" disabled={!ready} onclick={save}>Save signature</button>
       </div>
-      <p class="privacy">Signatures are stored only on this computer.</p>
+      <p class="privacy">Signatures are stored only on this {deviceWord}.</p>
     </div>
   </div>
 {/if}

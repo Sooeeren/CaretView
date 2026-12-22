@@ -8,7 +8,7 @@
   import { cubicOut } from 'svelte/easing';
   import { settings, type ZoomChoice } from '../settings.svelte';
   import { ACCENTS, THEMES, type AccentChoice, type ThemeChoice } from './theme';
-  import { isTauri } from '../files';
+  import { isDesktop, isTauri, touchUi } from '../platform';
   import Icon from './Icon.svelte';
 
   let {
@@ -33,8 +33,8 @@
   } = $props();
 
   type Step = 'welcome' | 'look' | 'accent' | 'name' | 'opening' | 'updates' | 'done';
-  // Update checks only exist in the desktop app; the browser build skips the question.
-  const STEPS: readonly Step[] = ['welcome', 'look', 'accent', 'name', 'opening', ...(isTauri ? (['updates'] as const) : []), 'done'];
+  // Update checks only exist in the desktop app; elsewhere the question is skipped.
+  const STEPS: readonly Step[] = ['welcome', 'look', 'accent', 'name', 'opening', ...(isDesktop ? (['updates'] as const) : []), 'done'];
   const ZOOMS: { id: ZoomChoice; label: string; hint: string }[] = [
     { id: 'fit_width', label: 'Fit width', hint: 'Pages fill the window from side to side' },
     { id: 'fit_page', label: 'Fit page', hint: 'A whole page is always in view' },
@@ -51,6 +51,12 @@
     if (to < 0 || to >= STEPS.length || to === step) return;
     dir = to > step ? 1 : -1;
     step = to;
+  }
+
+  /** Android's Back: a step back, or out from the first one. */
+  export function back() {
+    if (step > 0) go(step - 1);
+    else finish();
   }
 
   function finish() {
@@ -102,7 +108,7 @@
 <svelte:window onkeydown={onKey} />
 
 {#if open}
-  <div class="scrim" role="presentation">
+  <div class="scrim" class:touch={touchUi} role="presentation">
     <div class="card" role="dialog" aria-modal="true" aria-label="Setup assistant" use:trap>
       <div class="stage">
         {#key step}
@@ -122,7 +128,7 @@
               </div>
             {:else if STEPS[step] === 'look'}
               <h1 class="st" style:--i="0">Choose a look</h1>
-              <p class="lead st" style:--i="1">The window behind this changes as you pick. You can switch any time from the View menu.</p>
+              <p class="lead st" style:--i="1">The window behind this changes as you pick. You can switch any time {touchUi ? 'in Preferences' : 'from the View menu'}.</p>
               <div class="themes" role="radiogroup" aria-label="Theme">
                 {#each THEMES as t, i (t.id)}
                   <button
@@ -262,7 +268,7 @@
                   <path class="check-mark" d="M16 27l7 7 13-15" />
                 </svg>
                 <h1 class="st" style:--i="2">You're all set</h1>
-                <p class="lead st" style:--i="3">Everything here can be changed later in Edit › Preferences.</p>
+                <p class="lead st" style:--i="3">Everything here can be changed later in {touchUi ? 'the ⋮ menu, under Edit' : 'Edit'} › Preferences.</p>
               </div>
             {/if}
           </section>
@@ -313,6 +319,10 @@
     padding: 24px;
     background: rgb(12 14 18 / 0.42);
     animation: fade 0.35s ease-out both;
+  }
+  .scrim.touch {
+    inset: 0;
+    padding: 12px;
   }
   .card {
     display: flex;

@@ -3,6 +3,7 @@
 // options bar never disagree with the Preferences dialog.
 
 import { APP_ICONS, DEFAULT_APP_ICON, type AppIconId } from './appicon';
+import { touchUi } from './platform';
 import { safeSet } from './storage';
 
 export const ZOOM_CHOICES = [
@@ -24,6 +25,9 @@ export const MEMORY_CHOICES = [
   { id: 'normal', label: 'Normal (up to 800 MB)', factor: 1 },
   { id: 'high', label: 'High (up to 1.2 GB)', factor: 1.5 },
 ] as const;
+/** Android ends apps that use much memory, so there the same three choices are smaller. */
+const MEMORY_SCALE = touchUi ? 0.3 : 1;
+export const memoryLabel = (c: (typeof MEMORY_CHOICES)[number]) => (touchUi ? `${c.label.split(' ')[0]} (up to ${Math.round(800 * c.factor * MEMORY_SCALE)} MB)` : c.label);
 export type MemoryChoice = (typeof MEMORY_CHOICES)[number]['id'];
 
 /**
@@ -80,7 +84,7 @@ export function zoomFor(choice: ZoomChoice): { fit: 'width' | 'page' } | { zoom:
   return { zoom: Number(choice) / 100 };
 }
 
-export const memoryFactor = (choice: MemoryChoice) => MEMORY_CHOICES.find((c) => c.id === choice)!.factor;
+export const memoryFactor = (choice: MemoryChoice) => MEMORY_CHOICES.find((c) => c.id === choice)!.factor * MEMORY_SCALE;
 
 const KEY = 'pdfreader.settings';
 

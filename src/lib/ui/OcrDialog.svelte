@@ -3,6 +3,7 @@
   // the pages are read. Pages that already have text are read for the words in their pictures
   // only (diagrams, screenshots): their own text isn't added again, which would double every
   // search hit. Undo removes the whole run.
+  import { deviceWord } from '$lib/platform';
   import { parseRange } from '../pagerange';
   import { OCR_LANGS, type OcrProgress } from '../ocr/ocr';
 
@@ -130,7 +131,7 @@
   {#if open}
     <form onsubmit={run}>
       <h1>Recognize Text</h1>
-      <p class="intro">Reads scanned pages and adds their text invisibly, so you can search, select and copy it. The pages look the same, and nothing leaves this computer.</p>
+      <p class="intro">Reads scanned pages and adds their text invisibly, so you can search, select and copy it. The pages look the same, and nothing leaves this {deviceWord}.</p>
       <fieldset disabled={busy}>
         <legend>Pages</legend>
         <label>

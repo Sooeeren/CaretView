@@ -16,18 +16,21 @@
   // View > Side Panel, the status bar's panel button or its own › button, mirroring
   // the tool panel's ‹ on the left so each panel can be put away where it sits.
   import { onMount, type Snippet } from 'svelte';
+  import { touchUi } from '$lib/platform';
   import Icon from './Icon.svelte';
 
   let {
     open = $bindable(true),
     tab = $bindable<PanelId>('pages'),
     hasDocument,
+    full = false,
     content,
-  }: { open?: boolean; tab?: PanelId; hasDocument: boolean; content: Snippet<[PanelId]> } = $props();
+  }: { open?: boolean; tab?: PanelId; hasDocument: boolean; /** Over the whole document area (phones). */ full?: boolean; content: Snippet<[PanelId]> } = $props();
 
   // A fixed 260px panel leaves almost no page in a narrow window, so it folds away when
   // the window becomes narrow (and starts folded in one). The user can still open it.
   onMount(() => {
+    if (touchUi) return; // the app decides there: see `full`
     const mq = window.matchMedia('(max-width: 700px)');
     const fold = () => mq.matches && (open = false);
     fold();
@@ -39,7 +42,7 @@
 </script>
 
 {#if open}
-  <aside class="panel">
+  <aside class="panel" class:full>
     <header>
       <div class="tabs" role="group" aria-label="Side panel">
         {#each PANELS.filter((p) => !p.railOnly) as p (p.id)}
@@ -49,7 +52,7 @@
         {/each}
       </div>
       <button class="hide" title="Hide side panel (F4)" aria-label="Hide side panel" onclick={() => (open = false)}>
-        <Icon name="right" size={14} />
+        <Icon name={full ? 'close' : 'right'} size={full ? 18 : 14} />
       </button>
     </header>
     <div class="body">
@@ -78,6 +81,13 @@
     background: var(--panel);
     border-left: 1px solid var(--border);
     min-width: 0;
+  }
+  .panel.full {
+    position: absolute;
+    inset: 0;
+    z-index: 8;
+    width: auto;
+    border: 0;
   }
   header {
     display: flex;

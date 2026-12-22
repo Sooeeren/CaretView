@@ -15,6 +15,7 @@
   // Shift+F3 anywhere) step through them.
   import { tick, untrack } from 'svelte';
   import type { DocState } from '$lib/doc.svelte';
+  import { touchUi } from '$lib/platform';
   import Icon from './Icon.svelte';
 
   import { pageLabel } from '$lib/pagelabels';
@@ -30,7 +31,8 @@
     confirmEdit = async () => true,
   }: {
     doc: DocState;
-    onreveal: (index: number) => void;
+    /** `auto`: jumped there while typing, not chosen. */
+    onreveal: (index: number, auto?: boolean) => void;
     focusToken?: number;
     /** The page in view: the first hit shown is the first one at or after it. */
     page?: number;
@@ -95,7 +97,7 @@
     }
     autoRevealed = true;
     doc.search.current = i;
-    untrack(() => onreveal(i));
+    untrack(() => onreveal(i, true));
     tick().then(() => list?.querySelector('.hit.current')?.scrollIntoView({ block: 'nearest' }));
   });
 
@@ -116,7 +118,11 @@
         run(query);
         return;
       }
-      step(e.shiftKey ? -1 : 1);
+      // On a phone the panel covers the page, so the keyboard's search key goes to the hit
+      // typing has found; the buttons over the page step on from there.
+      if (touchUi) {
+        if (doc.search.matches.length) (input.blur(), onreveal(doc.search.current));
+      } else step(e.shiftKey ? -1 : 1);
     } else if (e.key === 'Escape') {
       query = '';
       run('');
@@ -197,7 +203,7 @@
 <div class="search">
   <div class="box">
     <span class="icon"><Icon name="search" size={15} /></span>
-    <input bind:this={input} bind:value={query} oninput={onInput} onkeydown={onKey} placeholder="Find in document" spellcheck="false" />
+    <input enterkeyhint="search" bind:this={input} bind:value={query} oninput={onInput} onkeydown={onKey} placeholder="Find in document" spellcheck="false" />
     <button
       class="opt"
       class:on={doc.search.caseSensitive}
@@ -261,7 +267,7 @@
         </button>
       {/each}
     {/each}
-    {#if total > SHOW}<p class="more">Showing the first {SHOW}. Use F3 to step through all {total.toLocaleString()}.</p>{/if}
+    {#if total > SHOW}<p class="more">Showing the first {SHOW}. {touchUi ? 'The arrows over the page' : 'Use F3 to'} step through all {total.toLocaleString()}.</p>{/if}
     {#if allTabs && doc.search.query}
       {#each others as t (t.id)}
         {@const n = t.doc.search.matches.length}

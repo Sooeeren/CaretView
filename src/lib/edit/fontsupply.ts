@@ -3,7 +3,7 @@
 // Rust command system_fonts lists installed fonts) and their bytes sent to the worker, once
 // per worker. The browser build has no installed-font access and keeps the standard fonts.
 import { invoke } from '@tauri-apps/api/core';
-import { isTauri } from '../files';
+import { isTauri } from '../platform';
 import type { DocState } from '../doc.svelte';
 import type { PdfEngine } from '../pdf/engine';
 import type { EditOp } from '../pdf/protocol';

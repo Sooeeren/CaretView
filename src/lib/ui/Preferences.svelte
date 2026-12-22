@@ -2,10 +2,10 @@
   // Edit → Preferences. Every change applies and is saved at once; there is no OK button
   // to forget. Theme and pen presets are edited where they already live (theme.ts and
   // the tool state), so the View menu and the options bar stay in step.
-  import { MEMORY_CHOICES, ZOOM_CHOICES, settings, type MemoryChoice, type ZoomChoice } from '../settings.svelte';
+  import { MEMORY_CHOICES, memoryLabel, ZOOM_CHOICES, settings, type MemoryChoice, type ZoomChoice } from '../settings.svelte';
   import { ACCENTS, THEMES, type AccentChoice, type ThemeChoice } from './theme';
   import { hexToRgb, rgbCss, rgbToHex, tools } from '../tools.svelte';
-  import { isTauri } from '../files';
+  import { isDesktop, isTauri, touchUi } from '../platform';
   import { APP_ICONS, appIconUrl } from '../appicon';
 
   let {
@@ -76,12 +76,14 @@
       </label>
       <p class="hint">The zoom above is used for documents opened for the first time{s.rememberPosition ? '' : ', and every time while this is off'}.</p>
 
+      {#if !touchUi}
       <h2>Updates</h2>
       <label class="check">
-        <input type="checkbox" checked={s.updateChecks === 'on'} disabled={!isTauri} onchange={(e) => settings.set('updateChecks', e.currentTarget.checked ? 'on' : 'off')} />
+        <input type="checkbox" checked={s.updateChecks === 'on'} disabled={!isDesktop} onchange={(e) => settings.set('updateChecks', e.currentTarget.checked ? 'on' : 'off')} />
         Check for updates automatically
       </label>
       <p class="hint">Once a day CaretView asks GitHub whether a new version is out; nothing about you or your files is sent. Help › Check for Updates… checks right away.</p>
+      {/if}
 
       <h2>Appearance</h2>
       <label class="row">
@@ -107,6 +109,7 @@
         </div>
       </div>
 
+      {#if !touchUi}
       <div class="row">
         <span>App icon</span>
         <div class="icons" role="radiogroup" aria-label="App icon">
@@ -124,6 +127,8 @@
           {/each}
         </div>
       </div>
+
+      {/if}
 
       <h2>Pen presets</h2>
       {#each tools.presets as p, i (i)}
@@ -149,7 +154,7 @@
         </div>
       {/each}
       <p class="hint">
-        You can also right-click a preset in the pen's options bar to save the current pen there.
+        You can also {touchUi ? 'press and hold' : 'right-click'} a preset in the pen's options to save the current pen there.
         <button class="link" onclick={() => tools.resetPresets()}>Reset presets</button>
       </p>
 
@@ -157,10 +162,10 @@
       <label class="row">
         <span>Rendered pages</span>
         <select value={s.memory} onchange={(e) => settings.set('memory', e.currentTarget.value as MemoryChoice)}>
-          {#each MEMORY_CHOICES as m (m.id)}<option value={m.id}>{m.label}</option>{/each}
+          {#each MEMORY_CHOICES as m (m.id)}<option value={m.id}>{memoryLabel(m)}</option>{/each}
         </select>
       </label>
-      <p class="hint">For the document on screen. More keeps more pages ready, so scrolling back is instant; less suits a computer with little memory.</p>
+      <p class="hint">For the document on screen. More keeps more pages ready, so scrolling back is instant; less suits a {touchUi ? 'device' : 'computer'} with little memory.</p>
     </div>
   {/if}
 </dialog>

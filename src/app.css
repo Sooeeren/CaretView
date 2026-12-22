@@ -268,3 +268,60 @@ input {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* Phones and tablets (platform.ts, touchUi). The components keep the desktop's sizes; here
+   whatever a finger has to hit grows, and the page may only be zoomed by the viewer. */
+html.touch {
+  touch-action: pan-x pan-y;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+html.touch body {
+  font-size: 15px;
+}
+html.touch :is(dialog, .dialog) :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']), select, .buttons button, footer button) {
+  min-height: 42px;
+  font-size: 15px;
+}
+html.touch :is(dialog, .dialog) label:has([type='checkbox'], [type='radio']) {
+  min-height: 40px;
+}
+html.touch :is(input[type='checkbox'], input[type='radio']) {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+html.touch input[type='range'] {
+  min-height: 32px;
+}
+/* The rail and panels beside the page on a tablet. */
+html.touch .rail button {
+  height: 46px;
+}
+html.touch .panel :is(.variants button, .choice, .toggle, select, .preset, .check) {
+  min-height: 42px;
+  font-size: 14px;
+}
+html.touch .panel .tabs button {
+  font-size: 14px;
+}
+html.touch .panel :is(.icon, .hide) {
+  width: 40px;
+  height: 40px;
+}
+/* A bar too thin to drag would only push the page off centre; the page number shows the place. */
+html.touch .scroller::-webkit-scrollbar {
+  display: none;
+}
+html.touch :is(.scroller, .sheet, .panel) ::-webkit-scrollbar {
+  width: 6px;
+}
+/* A long press is the app's own gesture, not the start of selecting its labels. */
+html.touch body {
+  user-select: none;
+  -webkit-user-select: none;
+}
+html.touch :is(input, textarea) {
+  user-select: text;
+  -webkit-user-select: text;
+}

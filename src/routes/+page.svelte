@@ -26,8 +26,8 @@
   import PropertiesDialog from '$lib/ui/PropertiesDialog.svelte';
   import RecentPreview from '$lib/ui/RecentPreview.svelte';
   import ContextMenu from '$lib/ui/ContextMenu.svelte';
-  import { showContextMenu, type CtxItem } from '$lib/ui/menustate.svelte';
-  import { pageLabel } from '$lib/pagelabels';
+  import { closeContextMenu, ctx, showContextMenu, type CtxItem } from '$lib/ui/menustate.svelte';
+  import { findPage, pageLabel } from '$lib/pagelabels';
   import { citeText } from '$lib/cite';
   import { ankiFile, type Card } from '$lib/anki';
   import { clampMarks, loadMarks, storeMarks, toggleMark } from '$lib/pagemarks';
@@ -61,7 +61,6 @@
   import type { TextLine } from '$lib/edit/textlines';
   import { lineRects, quadsFromRects } from '$lib/pdf/text';
   import {
-    isTauri,
     pickPdf,
     readPdf,
     writeFile,
@@ -86,6 +85,18 @@
     mimeOf,
     setAppIcon,
   } from '$lib/files';
+  import { isAndroid, isDesktop, isTauri, deviceWord, touchUi } from '$lib/platform';
+  import { folderOf, isLasting, isUri, isWritable, nameOf } from '$lib/docnames';
+  import * as android from '$lib/android';
+  import DocsSheet from '$lib/touch/DocsSheet.svelte';
+  import ListSheet from '$lib/touch/ListSheet.svelte';
+  import Sheet from '$lib/touch/Sheet.svelte';
+  import TouchTools from '$lib/touch/TouchTools.svelte';
+  import TouchTop from '$lib/touch/TouchTop.svelte';
+  import Icon from '$lib/ui/Icon.svelte';
+  import { onBack } from '$lib/touch/back';
+  import { loadUnsaved, storeUnsaved } from '$lib/unsaved';
+  import { samePath } from '$lib/pathkey';
   import { findByPath, neighbour, serial, step } from '$lib/tabs';
   import { Tab, NO_DOC } from '$lib/tab.svelte';
 
@@ -128,8 +139,6 @@
     recent = list;
     storeRecent(list);
   }
-  const nameOf = (path: string) => path.split(/[\\/]/).pop()!;
-  const folderOf = (path: string) => path.slice(0, -nameOf(path).length - 1);
   let fileInput: HTMLInputElement;
   // The Windows account name, used for new marks unless Preferences names someone else.
   let accountName = $state('');
@@ -153,8 +162,10 @@
   }
   // The right-hand side panel. Like the tool panel, whether it was put away is remembered,
   // so someone who reads without it doesn't have to close it on every start.
-  let panelOpen = $state(localStorage.getItem('pdfreader.sidePanel') !== 'closed');
-  $effect(() => store('pdfreader.sidePanel', panelOpen ? 'open' : 'closed'));
+  let panelOpen = $state(!touchUi && localStorage.getItem('pdfreader.sidePanel') !== 'closed');
+  $effect(() => {
+    if (!touchUi) store('pdfreader.sidePanel', panelOpen ? 'open' : 'closed');
+  });
   let panelTab = $state<PanelId>('pages');
   let theme = $state<ThemeChoice>(savedTheme());
   let accent = $state<AccentChoice>(savedAccent());
@@ -167,6 +178,96 @@
   $effect(() => {
     setWindowTitle(title);
   });
+
+  // ---- phones and tablets ----------------------------------------------------------------
+
+  let winW = $state(innerWidth);
+  let winH = $state(innerHeight);
+  /** A phone held upright: tools at the bottom, panels over the document. */
+  const compact = $derived(touchUi && winW < 700);
+  let docsOpen = $state(false);
+  let menuOpen = $state(false);
+  let moreOpen = $state(false);
+  let optionsOpen = $state(false);
+  /** Put away by a tap on the page, to read without them. */
+  let barsHidden = $state(false);
+
+  // The on-screen keyboard shrinks the page (MainActivity.kt), leaving no room for the tools.
+  let typingNow = $state(false);
+  let tallest = $state({ w: 0, h: 0 });
+  $effect(() => {
+    if (winW !== tallest.w || winH > tallest.h) tallest = { w: winW, h: winH };
+  });
+  const keyboardUp = $derived(touchUi && typingNow && winH < tallest.h * 0.8);
+
+  const showBars = $derived(!hasDoc || !barsHidden || tools.active !== 'select' || !!doc.selection);
+  const TOP_BAR = 52;
+  let topShown = true;
+  $effect(() => {
+    if (!touchUi || showBars === topShown) return;
+    topShown = showBars;
+    // The page keeps its place on the screen while the bar above it comes or goes.
+    const dy = showBars ? TOP_BAR : -TOP_BAR;
+    tick().then(() => viewer?.nudge(dy));
+  });
+  let toolsHeight = $state(0);
+  $effect(() => document.documentElement.style.setProperty('--tools-height', `${toolsHeight}px`));
+
+  let tapTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A tap on the page itself: one shows or hides the bars, two zoom. */
+  function tapPage(at: { x: number; y: number }) {
+    if (!touchUi) return;
+    if (tapTimer) {
+      clearTimeout(tapTimer);
+      tapTimer = undefined;
+      return viewer?.toggleZoomAt(at.x, at.y);
+    }
+    tapTimer = setTimeout(() => {
+      tapTimer = undefined;
+      barsHidden = !barsHidden;
+    }, 260);
+  }
+
+  async function askPage() {
+    const r = await ask({
+      title: 'Go to page',
+      input: { value: pageLabel(pages, page), label: `Page, of ${pages.length}` },
+      buttons: [
+        { id: 'cancel', label: 'Cancel' },
+        { id: 'ok', label: 'Go', primary: true },
+      ],
+    });
+    const to = r.id === 'ok' ? findPage(pages, r.value) : null;
+    if (to !== null) (remember(), viewer?.goToPage(to));
+  }
+
+  /** Something in a panel was chosen: on a phone the panel covers what it points at. */
+  function leavePanel() {
+    if (compact) panelOpen = false;
+  }
+
+  /** What Android's Back closes, topmost first (dialogs and sheets come before these). */
+  function backSteps(): (() => boolean)[] {
+    const close = (open: boolean, how: () => void) => (open ? (how(), true) : false);
+    const field = document.activeElement;
+    return [
+      () => close(ctx.open, closeContextMenu),
+      () => close(signatureOpen, () => (signatureOpen = false)),
+      () => close(setupOpen, () => setup?.back()),
+      () => close(organizerOpen, () => (organizerOpen = false)),
+      () => close(panelOpen, () => (panelOpen = false)),
+      () => close(field instanceof HTMLElement && isTextField(field), () => (field as HTMLElement).blur()),
+      () => close(!!doc.selection || !!doc.selectedAnnot || !!doc.selectedGroup, clearSelection),
+      () => close(hasDoc && tools.active !== 'select', () => tools.select('select')),
+    ];
+  }
+
+  function clearSelection() {
+    doc.selection = null;
+    doc.selectedAnnot = null;
+    doc.selectedGroup = null;
+  }
+  let setup: SetupAssistant | undefined = $state();
 
   // ---- dialogs ------------------------------------------------------------------------
 
@@ -317,9 +418,45 @@
     // Read before showing: the new viewer reports its own starting position.
     const view = { page: t.page, zoom: t.fitWidth ? undefined : t.zoom, fit: t.fitPageOnShow ? ('page' as const) : undefined };
     t.fitPageOnShow = false;
+    t.usedAt = Date.now();
     active = t;
     await tick();
     if (active === t) viewer?.restore(view);
+    await restTabs();
+  }
+
+  // ---- sleeping tabs (Android) ----------------------------------------------------------
+  // Every open document has a PDFium worker holding all of it in memory, and Android ends apps
+  // that use too much. So only a few stay awake; the others keep their place in the list of
+  // tabs and open again, at the same page, when tapped.
+
+  const AWAKE_MAX = 3;
+  let asleep = $state.raw<{ path: string; name: string; unsaved: boolean }[]>([]);
+
+  async function restTabs() {
+    if (!isAndroid) return;
+    while (tabs.length > AWAKE_MAX) {
+      // One with unsaved changes stays: its undo history would be lost.
+      const idle = tabs.filter((t) => t !== active && !t.dirty && !t.saving && !closing.has(t) && t.filePath && isLasting(t.filePath));
+      if (!idle.length) return;
+      const t = idle.reduce((a, b) => (b.usedAt < a.usedAt ? b : a));
+      savePosition(t);
+      asleep = [...asleep, { path: t.filePath!, name: t.fileName, unsaved: false }];
+      tabs = tabs.filter((x) => x !== t);
+      await tick();
+      t.destroy();
+    }
+  }
+
+  async function closeAsleep(path: string) {
+    // Changes waiting in a recovery copy: open it, so closing can ask about them.
+    if (await recovery.info(recoveryKey(path), path).catch(() => null)) {
+      await openPath(path);
+      const t = findByPath(tabs, path);
+      if (t) await closeTab(t);
+      return;
+    }
+    asleep = asleep.filter((a) => !samePath(a.path, path));
   }
 
   function stepTab(by: 1 | -1) {
@@ -452,7 +589,7 @@
   // ---- opening ------------------------------------------------------------------------
 
   /** Open a document in a new tab. */
-  async function open(name: string, path: string | null, data: ArrayBuffer, opts: { restored?: boolean; background?: boolean } = {}) {
+  async function open(name: string, path: string | null, data: ArrayBuffer, opts: { restored?: boolean; background?: boolean; key?: string } = {}) {
     loading = true;
     error = '';
     const t = createTab();
@@ -470,7 +607,10 @@
       t.fileName = name;
       t.filePath = path;
       t.restoredDirty = !!opts.restored;
-      if (path) {
+      t.restoredKey = opts.key ?? null;
+      if (path) asleep = asleep.filter((a) => !samePath(a.path, path));
+      // A document another app lent us can't be opened again later, so it isn't listed.
+      if (path && isLasting(path)) {
         setRecent(addRecent(recent, path));
         addRecentDoc(path);
       }
@@ -526,11 +666,18 @@
     // One tab per file: two would overwrite each other's saves and recovery copies.
     const already = findByPath(tabs, path);
     if (already) return activate(already);
+    if (isUri(path)) await android.refreshDoc(path).catch(() => {});
     const name = nameOf(path);
     try {
       const key = recoveryKey(path);
       const info = await recovery.info(key, path).catch(() => null);
       if (info && (info.original_ms === null || info.saved_ms > info.original_ms)) {
+        if (isAndroid) {
+          // Being ended in the background is ordinary there, so it isn't worth a question; the
+          // document shows as unsaved, and closing it without saving still discards the changes.
+          await open(name, path, await recovery.read(key), { restored: true, background });
+          return flash('Your unsaved changes are back');
+        }
         const r = await ask({
           title: 'Restore unsaved changes?',
           message: `CaretView closed with unsaved changes to ${name} (autosaved ${new Date(info.saved_ms).toLocaleString()}).`,
@@ -546,6 +693,7 @@
     } catch (e) {
       // Most likely moved or deleted: don't keep offering it.
       setRecent(removeRecent(recent, path));
+      asleep = asleep.filter((a) => !samePath(a.path, path));
       if (!quiet) report(e);
     }
   }
@@ -562,11 +710,41 @@
   let sessionReady = false;
   let isMainWindow = true;
   $effect(() => {
-    const paths = tabs.flatMap((t) => (t.filePath ? [t.filePath] : []));
-    const front = active?.filePath ?? null;
+    const { paths, front } = sessionTabs();
     // Not until the old session has been reopened, or it would be overwritten first.
     if (isTauri && sessionReady && isMainWindow) storeSession({ paths, active: front });
   });
+
+  function sessionTabs() {
+    const kept = tabs.flatMap((t) => (t.filePath && isLasting(t.filePath) ? [t.filePath] : []));
+    const front = active?.filePath && isLasting(active.filePath) ? active.filePath : null;
+    return { paths: [...asleep.map((a) => a.path), ...kept], front };
+  }
+
+  $effect(() => {
+    if (!isAndroid) return;
+    const list = tabs
+      .filter((t) => t.dirty)
+      .map((t) => ({ name: t.fileName, path: t.filePath && isLasting(t.filePath) ? t.filePath : null, key: t.recoveryKey }));
+    for (const a of asleep) if (a.unsaved) list.push({ name: a.name, path: a.path, key: recoveryKey(a.path) });
+    if (sessionReady) storeUnsaved(list);
+  });
+
+  /** Android: only the tab that was in front opens at once; the rest wait until tapped. */
+  async function wakeSession() {
+    const s = settings.value.restoreTabs ? loadSession() : { paths: [], active: null };
+    const unsaved = loadUnsaved();
+    const paths = [...s.paths, ...unsaved.flatMap((u) => (u.path && !s.paths.some((p) => samePath(p, u.path!)) ? [u.path] : []))];
+    asleep = paths.map((path) => ({ path, name: nameOf(path), unsaved: unsaved.some((u) => u.path && samePath(u.path, path)) }));
+    for (const u of unsaved) {
+      if (u.path || !(await recovery.info(u.key, null).catch(() => null))) continue;
+      await open(u.name, null, await recovery.read(u.key), { restored: true, background: true, key: u.key });
+    }
+    if (s.active) await reopenPath(s.active);
+    sessionReady = true;
+    const now = sessionTabs();
+    storeSession({ paths: now.paths, active: now.front });
+  }
 
   /**
    * Move the shown tab into a window of its own. Unsaved changes travel as a recovery
@@ -574,7 +752,7 @@
    */
   async function moveTabToWindow() {
     const t = active;
-    if (!t || !isTauri || tabs.length < 2) return;
+    if (!t || !isDesktop || tabs.length < 2) return;
     try {
       commitTyping();
       await t.history.idle();
@@ -604,6 +782,7 @@
   }
 
   async function reopenSession() {
+    if (isAndroid) return wakeSession();
     const s = loadSession();
     if (settings.value.restoreTabs) {
       for (const p of s.paths) await reopenPath(p);
@@ -633,7 +812,19 @@
   async function save(t = active): Promise<boolean> {
     if (!t || t.saving) return false;
     if (t === active) commitTyping();
+    // Another app may have lent the document for reading only: then a copy is the only way.
     if (!isTauri || !t.filePath) return saveAs(t);
+    if (!isWritable(t.filePath)) {
+      const r = await ask({
+        title: 'Save a copy',
+        message: `Android opened ${t.fileName} for reading only, so your changes go into a copy. Files opened from a folder, instead of from Recent or another app, can usually be saved directly.`,
+        buttons: [
+          { id: 'cancel', label: 'Cancel' },
+          { id: 'ok', label: 'Choose where…', primary: true },
+        ],
+      });
+      return r.id === 'ok' ? saveAs(t) : false;
+    }
     t.saving = true;
     try {
       await t.history.idle();
@@ -663,11 +854,14 @@
       const path = await savePdfAs(await t.engine.save(), t.fileName, t.filePath);
       if (path === null) return false;
       await recovery.clear(oldKey);
+      t.restoredKey = null;
       if (path) {
         t.filePath = path;
         t.fileName = nameOf(path);
+        if (isAndroid && isLasting(path)) setRecent(addRecent(recent, path));
       }
       afterSave(t, mark);
+      if (isAndroid) flash('Saved');
       return true;
     } catch (e) {
       report(e);
@@ -737,6 +931,7 @@
     if (!isTauri) return;
     for (const t of tabs) {
       if (closing.has(t)) continue; // closing decides its own recovery file
+      if (t.saving) continue; // on Android the save itself goes through the recovery copy
       if (!t.dirty && t.autosavedAt > 0) {
         // Saved or undone back to clean since the last autosave: that copy is stale.
         t.autosavedAt = 0;
@@ -792,6 +987,7 @@
 
   const actions: OverlayActions = {
     context: (e, hit) => pageMenu(e, hit),
+    tap: tapPage,
     async noText(p, rect) {
       const t = active;
       if (!t) return;
@@ -1094,7 +1290,7 @@
         const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/png'));
         if (!blob) throw new Error("Couldn't copy the picture");
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        flash('Copied as a picture. Paste it anywhere, or here with Ctrl+V');
+        flash(touchUi ? 'Copied as a picture' : 'Copied as a picture. Paste it anywhere, or here with Ctrl+V');
       } catch (e) {
         report(e);
       }
@@ -1271,7 +1467,7 @@
       for (const [k, list] of parts.entries()) {
         const data = await t.engine.extract(list);
         const name = `${baseName(t)} (part ${k + 1}).pdf`;
-        if (k === 0 || !isTauri) {
+        if (k === 0 || !isDesktop) {
           first = await savePdfAs(data, name, null);
           if (first === null) return;
         } else {
@@ -1299,10 +1495,11 @@
 
   // ---- search and navigation ------------------------------------------------------------------
 
-  async function revealMatch(i: number) {
+  async function revealMatch(i: number, auto = false) {
     const d = doc;
     const m = d.search.matches[i];
     if (!m) return;
+    if (!auto) leavePanel();
     remember();
     viewer?.goToPage(m.page);
     const data = await d.loadPage(m.page);
@@ -1320,6 +1517,7 @@
 
   async function revealAnnot(a: AnnotInfo) {
     const d = doc;
+    leavePanel();
     remember();
     viewer?.goToPage(a.page);
     await d.loadPage(a.page);
@@ -1333,6 +1531,35 @@
     panelOpen = true;
     panelTab = id;
     if (id === 'search') searchFocus++;
+  }
+
+  // ---- printing and sharing on Android ------------------------------------------------------
+
+  /** Android prints a PDF itself, with its own page choice. Flattened, because not every
+   *  printer app draws comments and form entries that are still separate from the page. */
+  async function printOnAndroid() {
+    const t = active;
+    if (!t) return;
+    try {
+      commitTyping();
+      await t.history.idle();
+      await android.printPdf(await t.engine.flatten(), t.fileName);
+    } catch (e) {
+      report(e);
+    }
+  }
+
+  /** Hand the document, as it is now, to another app. */
+  async function shareDocument() {
+    const t = active;
+    if (!t || !isAndroid) return;
+    try {
+      commitTyping();
+      await t.history.idle();
+      await android.sharePdf(await t.engine.save(), t.fileName);
+    } catch (e) {
+      report(e);
+    }
   }
 
   // ---- export -------------------------------------------------------------------------------
@@ -1507,7 +1734,8 @@
     about: () => (aboutOpen = true),
     preferences: () => (prefsOpen = true),
     setup: () => (setupOpen = true),
-    print: () => hasDoc && (printOpen = true),
+    print: () => (isAndroid ? printOnAndroid() : hasDoc && (printOpen = true)),
+    share: shareDocument,
     add_watermark: () => hasDoc && (watermarkOpen = true),
     recognize_text: () => {
       if (!hasDoc) return;
@@ -1591,7 +1819,7 @@
           submenu: [
             { id: 'next_tab', label: 'Next Tab', kbd: 'Ctrl+Tab' },
             { id: 'prev_tab', label: 'Previous Tab', kbd: 'Ctrl+Shift+Tab' },
-            ...(isTauri ? [{ id: 'move_to_window', label: 'Move Tab to New Window' }] : []),
+            ...(isDesktop ? [{ id: 'move_to_window', label: 'Move Tab to New Window' }] : []),
           ],
         },
         { sep: true },
@@ -1615,7 +1843,7 @@
         { id: 'merge', label: 'Merge PDFs…' },
         soon('Password Protect…', 'M7'),
         { id: 'properties', label: 'Document Properties…', disabled: !hasDoc },
-        ...(isTauri ? [{ sep: true } as const, { id: 'exit', label: 'Exit' }] : []),
+        ...(isDesktop ? [{ sep: true } as const, { id: 'exit', label: 'Exit' }] : []),
       ],
     },
     {
@@ -1782,7 +2010,52 @@
   ]);
 
   /** Everything the menus can do right now, for the command palette. */
-  const menus = $derived<MenuDef[]>(allMenus.map((m) => ({ ...m, items: shipped(m.items) })));
+  const menus = $derived<MenuDef[]>(allMenus.map((m) => ({ ...m, items: shipped(touchUi ? withoutDesktop(m.items) : m.items) })));
+
+  /** What a phone or tablet has no use for, or shows elsewhere. */
+  const DESKTOP_ONLY = new Set(['check_updates', 'default_app', 'toggle_tool_panel', 'toggle_panel', 'layout_continuous']);
+  function withoutDesktop(items: MenuItem[]): MenuItem[] {
+    return items
+      .filter((i) => !('id' in i && DESKTOP_ONLY.has(i.id)))
+      .map((i) => ('submenu' in i ? { ...i, submenu: withoutDesktop(i.submenu) } : i));
+  }
+
+  const asSheet = (items: MenuItem[]): CtxItem[] =>
+    items.map((i): CtxItem => {
+      if ('sep' in i || 'heading' in i) return i;
+      if ('submenu' in i) return { label: i.label, disabled: i.disabled, submenu: asSheet(i.submenu) };
+      return { label: i.label, disabled: i.disabled, checked: i.checked, run: () => command(i.id) };
+    });
+
+  const panelItems = $derived<CtxItem[]>(
+    PANELS.filter((p) => !p.comingIn && p.id !== 'search').map((p) => ({ label: p.label, icon: p.icon, disabled: !hasDoc, run: () => openPanel(p.id) })),
+  );
+
+  /** The ⋮ menu: what is used most, then everything else as on the desktop. */
+  const touchMenu = $derived<CtxItem[]>([
+    ...(hasDoc
+      ? ([
+          ...(compact ? [{ label: 'Redo', icon: 'redo', disabled: !hist.canRedo, run: () => command('redo') }] : []),
+          { label: 'Save As…', icon: 'save', run: () => command('save_as') },
+          ...(isAndroid ? [{ label: 'Share…', icon: 'share', run: () => command('share') }] : []),
+          ...panelItems,
+          { sep: true },
+        ] as CtxItem[])
+      : []),
+    ...menus.map((m): CtxItem => ({ label: m.label, submenu: asSheet(m.items) })),
+  ]);
+
+  /** The kinds of tools that don't fit in the bottom bar. */
+  const moreTools = $derived<CtxItem[]>([
+    ...CATEGORIES.filter((c) => ['image', 'shapes', 'content'].includes(c.id)).flatMap((c): CtxItem[] =>
+      c.id === 'shapes'
+        ? [{ label: c.label, icon: c.icon, checked: tools.category === c.id, run: () => tools.selectCategory(c.id) }]
+        : c.variants.filter((v) => !v.comingIn).map((v) => ({ label: v.label, icon: v.icon, checked: tools.active === v.id, run: () => tools.select(v.id) })),
+    ),
+    { sep: true },
+    ...panelItems,
+    { label: 'Organize Pages…', icon: 'pages', disabled: !hasDoc, run: () => command('organize') },
+  ]);
 
   const paletteCommands = $derived.by(() => {
     const flat = (items: MenuItem[]): MenuItem[] => items.flatMap((i) => ('submenu' in i ? flat(i.submenu) : [i]));
@@ -1898,7 +2171,7 @@
       { label: `Page ${pageLabel(pages, hit.page)}`, icon: 'pages', submenu: pageItems(hit.page) },
       { sep: true },
       { label: 'Find in Document…', icon: 'search', kbd: 'Ctrl+F', run: () => openPanel('search') },
-      { label: 'Print…', kbd: 'Ctrl+P', run: () => (printOpen = true) },
+      { label: 'Print…', kbd: 'Ctrl+P', run: () => command('print') },
     );
     showContextMenu(e, items);
   }
@@ -1915,8 +2188,8 @@
       { label: 'Close Tabs to the Right', disabled: i >= tabs.length - 1, run: () => closeTabs(tabs.slice(i + 1)) },
       { sep: true },
       { label: 'Copy File Path', icon: 'copy', disabled: !t.filePath, run: () => actions.copy(t.filePath!) },
-      ...(isTauri ? [{ label: 'Show in Folder', icon: 'open', disabled: !t.filePath, run: () => revealInFolder(t.filePath!).catch(report) } as CtxItem] : []),
-      ...(isTauri ? [{ label: 'Move to New Window', disabled: tabs.length < 2, run: () => activate(t).then(moveTabToWindow) } as CtxItem] : []),
+      ...(isDesktop ? [{ label: 'Show in Folder', icon: 'open', disabled: !t.filePath, run: () => revealInFolder(t.filePath!).catch(report) } as CtxItem] : []),
+      ...(isDesktop ? [{ label: 'Move to New Window', disabled: tabs.length < 2, run: () => activate(t).then(moveTabToWindow) } as CtxItem] : []),
       { sep: true },
       { label: 'Save', icon: 'save', kbd: t === active ? 'Ctrl+S' : undefined, disabled: !t.dirty && !!t.filePath, run: () => activate(t).then(() => save()) },
     ]);
@@ -1926,8 +2199,8 @@
     showContextMenu(e, [
       { label: 'Open', icon: 'open', run: () => openPath(p) },
       { sep: true },
-      { label: 'Copy File Path', icon: 'copy', run: () => actions.copy(p) },
-      ...(isTauri ? [{ label: 'Show in Folder', run: () => revealInFolder(p).catch(report) } as CtxItem] : []),
+      ...(touchUi ? [] : [{ label: 'Copy File Path', icon: 'copy', run: () => actions.copy(p) } as CtxItem]),
+      ...(isDesktop ? [{ label: 'Show in Folder', run: () => revealInFolder(p).catch(report) } as CtxItem] : []),
       { sep: true },
       { label: 'Remove from Recent', icon: 'close', run: () => setRecent(removeRecent(recent, p)) },
       { label: 'Clear Recent Files', danger: true, run: () => setRecent([]) },
@@ -1976,9 +2249,7 @@
       if (e.key === 'Escape') {
         // An overlay (menu, popup) already used this Escape to close itself.
         if (e.defaultPrevented) return;
-        doc.selection = null;
-        doc.selectedAnnot = null;
-        doc.selectedGroup = null;
+        clearSelection();
         if (tools.active !== 'select') tools.select('select');
       } else if (onControl(e.target)) {
         return;
@@ -2039,16 +2310,30 @@
     setAppIcon(appIcon).catch((e) => console.warn("Couldn't change the app icon:", e));
   });
 
+  const chromeColour = () => getComputedStyle(document.documentElement).getPropertyValue('--chrome').trim();
+
   onMount(() => {
     resetWindowZoom().catch(() => {});
     // With the web view's zoom controls on (needed for touchpad pinch to reach the viewer),
     // Ctrl+wheel anywhere else would zoom the whole window: keep it out.
     const noPageZoom = (e: WheelEvent) => e.ctrlKey && e.preventDefault();
     window.addEventListener('wheel', noPageZoom, { passive: false });
+    document.documentElement.classList.toggle('touch', touchUi);
     applyTheme(theme);
     dark = isDarkTheme();
+    // The theme follows the system's while the app runs, so this has to as well.
+    const themeChanged = new MutationObserver(() => {
+      dark = isDarkTheme();
+      if (isAndroid) android.colourBars(chromeColour(), dark);
+    });
+    themeChanged.observe(document.documentElement, { attributeFilter: ['data-theme'] });
+    if (isAndroid) android.colourBars(chromeColour(), dark);
+    const offBack = touchUi ? onBack([() => backSteps().some((s) => s())]) : () => {};
     userName().then((n) => (accountName = n));
     const timer = setInterval(autosave, 30_000);
+    // Android may end the app at any time once it is out of sight, without telling it.
+    const onHide = () => document.hidden && isAndroid && void autosave();
+    document.addEventListener('visibilitychange', onHide);
     const offDrop = onFileDrop({
       over: (v) => (dragging = v),
       drop: (path) => openPathBackground(path),
@@ -2070,7 +2355,7 @@
     const offOpen = started.then(() => onOpenRequests(openPathBackground, !isMainWindow));
     let updateTimer: ReturnType<typeof setTimeout> | undefined;
     started.then(() => {
-      if (isTauri && isMainWindow) updateTimer = setTimeout(() => void startupUpdateCheck(), 5000);
+      if (isDesktop && isMainWindow) updateTimer = setTimeout(() => void startupUpdateCheck(), 5000);
     });
     // Settings and theme changed in another window.
     const onStorage = (e: StorageEvent) => {
@@ -2098,7 +2383,10 @@
     window.addEventListener('mouseup', onSideButton, true);
     return () => {
       window.removeEventListener('wheel', noPageZoom);
+      themeChanged.disconnect();
+      offBack();
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onHide);
       clearTimeout(updateTimer);
       offDrop.then((fn) => fn());
       offOpen.then((fn) => fn());
@@ -2126,8 +2414,8 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} onkeyup={onKeyUp} onpaste={onPaste} onblur={() => (spaceHand = false)} oncontextmenu={fallbackMenu} />
-<ContextMenu />
+<svelte:window onkeydown={onKey} onkeyup={onKeyUp} onpaste={onPaste} onblur={() => (spaceHand = false)} oncontextmenu={fallbackMenu} bind:innerWidth={winW} bind:innerHeight={winH} onfocusin={(e) => (typingNow = isTextField(e.target))} onfocusout={() => (typingNow = false)} />
+{#if !touchUi}<ContextMenu />{/if}
 
 <div
   class="app"
@@ -2136,11 +2424,30 @@
   ondragleave={() => !isTauri && (dragging = false)}
   ondrop={onBrowserDrop}
 >
+  {#if touchUi}
+    {#if showBars}
+      <TouchTop
+        name={fileName}
+        {dirty}
+        {hasDoc}
+        canUndo={hist.canUndo}
+        canRedo={hist.canRedo}
+        roomy={!compact}
+        count={tabs.length + asleep.length}
+        oncommand={command}
+        ondocs={() => (docsOpen = true)}
+        onmenu={() => (menuOpen = true)}
+      />
+    {/if}
+  {:else}
   <TitleBar {menus} oncontext={tabMenu} oncommand={command} {tabs} {active} onselect={activate} onclose={closeTab} onopen={openDialog} onsearch={() => command('find')} />
+  {/if}
 
   <div class="workspace">
+    {#if !touchUi || (!compact && hasDoc && showBars)}
     <ToolRail handOverride={spaceHand} joined={toolPanelOpen && hasToolOptions} ontogglepanel={toggleToolPanel} />
     {#if toolPanelOpen && hasToolOptions}<ToolPanel category={tools.category} doc={active?.doc} contentLocked={!!active && !active.doc.canEditContent} onnewsignature={newSignature} oncollapse={toggleToolPanel} />{/if}
+    {/if}
 
     <main class="stage">
       {#if active}
@@ -2168,14 +2475,14 @@
           <div class="start">
             <header class="start-head">
               <h1>CaretView</h1>
-              <p>Read, mark up and edit PDFs. Everything stays on this computer.</p>
+              <p>Read, mark up and edit PDFs. Everything stays on this {deviceWord}.</p>
             </header>
 
             <div class="actions">
               <button class="open" onclick={openDialog}>Open PDF…</button>
               <button class="ghost" onclick={() => command('merge')}>Merge PDFs…</button>
               <button class="ghost" onclick={() => command('new_signature')}>New signature…</button>
-              <span class="drop-hint">or drop a PDF anywhere in this window</span>
+              {#if !touchUi}<span class="drop-hint">or drop a PDF anywhere in this window</span>{/if}
             </div>
 
             <section>
@@ -2188,9 +2495,9 @@
                   {#each recent as p (p)}
                     <li>
                       <button
-                        title={p}
+                        title={isUri(p) ? undefined : p}
                         onclick={() => openPath(p)}
-                        onpointerenter={(e) => (recentHover = { path: p, x: e.clientX, y: e.clientY })}
+                        onpointerenter={(e) => !touchUi && (recentHover = { path: p, x: e.clientX, y: e.clientY })}
                         onpointermove={(e) => recentHover && ((recentHover.x = e.clientX), (recentHover.y = e.clientY))}
                         onpointerleave={() => (recentHover = null)}
                         oncontextmenu={(e) => ((recentHover = null), recentMenu(e, p))}
@@ -2208,6 +2515,7 @@
 
             {#if recentHover}<RecentPreview path={recentHover.path} name={nameOf(recentHover.path)} folder={folderOf(recentHover.path)} x={recentHover.x} y={recentHover.y} />{/if}
 
+            {#if !touchUi}
             <section>
               <div class="sec-head"><h2>Good to know</h2></div>
               <dl class="keys">
@@ -2219,6 +2527,7 @@
                 <div><dt><kbd>F4</kbd></dt><dd>Show or hide the side panel</dd></div>
               </dl>
             </section>
+            {/if}
           </div>
         </div>
       {/if}
@@ -2237,6 +2546,18 @@
           onsplit={splitDocument}
         />
       {/if}
+      {#if touchUi && hasDoc && !organizerOpen}
+        {#if doc.search.matches.length}
+          <div class="chip find" role="group" aria-label="Search results">
+            <button aria-label="Previous result" onclick={() => stepSearch(-1)}><Icon name="up" size={18} /></button>
+            <span>{doc.search.current + 1} of {doc.search.matches.length}</span>
+            <button aria-label="Next result" onclick={() => stepSearch(1)}><Icon name="down" size={18} /></button>
+            <button aria-label="End search" onclick={() => doc.runSearch('')}><Icon name="close" size={16} /></button>
+          </div>
+        {:else if showBars}
+          <button class="chip" aria-label="Page {pageLabel(pages, page)} of {pages.length}, go to page" onclick={askPage}>{pageLabel(pages, page)} / {pages.length}</button>
+        {/if}
+      {/if}
       {#if loading}<div class="toast">Opening…</div>{/if}
       <!-- One polite live region, always in the page: screen readers only announce changes to a region that already exists. -->
       <div class="sr-only" role="status" aria-live="polite">{notice}</div>
@@ -2252,17 +2573,17 @@
       {#if dragging}<div class="drop">Drop to open</div>{/if}
     </main>
 
-    <SidePanel bind:open={panelOpen} bind:tab={panelTab} hasDocument={hasDoc}>
+    <SidePanel bind:open={panelOpen} bind:tab={panelTab} hasDocument={hasDoc} full={compact}>
       {#snippet content(id: PanelId)}
         {#each [active] as tab (tab?.id)}
         {#if id === 'pages'}
-          <Thumbnails engine={tab!.engine} {pages} current={page} marks={clampMarks(tab!.marks, pages.length)} oncontext={thumbnailMenu} ongoto={(p) => (remember(), viewer?.goToPage(p))} />
+          <Thumbnails engine={tab!.engine} {pages} current={page} marks={clampMarks(tab!.marks, pages.length)} oncontext={thumbnailMenu} ongoto={(p) => (leavePanel(), remember(), viewer?.goToPage(p))} />
         {:else if id === 'outline'}
           <OutlinePanel
             engine={tab!.engine}
             {pages}
             current={page}
-            ongo={(p, y) => (remember(), viewer?.goToPoint(p, y))}
+            ongo={(p, y) => (leavePanel(), remember(), viewer?.goToPoint(p, y))}
             marks={clampMarks(tab!.marks, pages.length)}
             onunmark={(p) => setMarks(tab!, tab!.marks.filter((m) => m !== p))}
           />
@@ -2290,6 +2611,20 @@
     </SidePanel>
   </div>
 
+  {#if touchUi}
+    {#if hasDoc && showBars && !keyboardUp && !organizerOpen && (compact || doc.selection)}
+      <div bind:offsetHeight={toolsHeight}>
+        <TouchTools
+          {doc}
+          bar={compact}
+          onoptions={() => (optionsOpen = true)}
+          onmore={() => (moreOpen = true)}
+          oncopy={(withSource) => actions.copySelection(withSource)}
+          onmark={(subtype, note) => markSelected(subtype, note)}
+        />
+      </div>
+    {/if}
+  {:else}
   <StatusBar
     path={filePath ?? fileName}
     {pages}
@@ -2308,6 +2643,28 @@
     onfit={() => viewer?.fit()}
     ontogglepanel={() => command('toggle_panel')}
   />
+  {/if}
+
+  {#if touchUi}
+    <DocsSheet
+      bind:open={docsOpen}
+      {tabs}
+      {active}
+      {asleep}
+      {recent}
+      onselect={activate}
+      onclose={closeTab}
+      onopenpath={openPath}
+      oncloseasleep={closeAsleep}
+      onopen={openDialog}
+    />
+    <ListSheet bind:open={menuOpen} title="Menu" items={touchMenu} />
+    <ListSheet bind:open={moreOpen} title="More tools" items={moreTools} />
+    <ListSheet bind:open={ctx.open} title="Actions" items={ctx.items} />
+    <Sheet bind:open={optionsOpen} title={CATEGORIES.find((c) => c.id === tools.category)?.label ?? 'Options'}>
+      <ToolPanel sheet category={tools.category} doc={active?.doc} contentLocked={!!active && !active.doc.canEditContent} onnewsignature={() => ((optionsOpen = false), newSignature())} oncollapse={() => (optionsOpen = false)} />
+    </Sheet>
+  {/if}
 
   <About bind:open={aboutOpen} />
   <PropertiesDialog bind:open={propsOpen} {doc} engine={active?.engine ?? null} {flash} />
@@ -2338,7 +2695,7 @@
   />
   <PrintDialog bind:open={printOpen} engine={active?.engine ?? null} count={pages.length} current={page} currentLabel={pageLabel(pages, page)} />
   <Preferences bind:open={prefsOpen} {theme} ontheme={setTheme} {accent} onaccent={setAccent} {accountName} {dark} />
-  <SetupAssistant bind:open={setupOpen} {theme} ontheme={setTheme} {accent} onaccent={setAccent} {accountName} {dark} onopenfile={openDialog} />
+  <SetupAssistant bind:this={setup} bind:open={setupOpen} {theme} ontheme={setTheme} {accent} onaccent={setAccent} {accountName} {dark} onopenfile={openDialog} />
   <CommandPalette bind:open={paletteOpen} commands={paletteCommands} onrun={command} />
   <UpdateDialog {update} state={updateState} progress={updateProgress} error={updateError} onupdate={installUpdate} onlater={() => (update = null)} />
   <Dialog spec={dialog} onclose={closeDialog} />
@@ -2353,6 +2710,7 @@
     height: 100vh;
   }
   .workspace {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -2520,6 +2878,43 @@
     color: var(--muted);
     direction: rtl; /* keeps the end of a long path visible */
     text-align: left;
+  }
+  .chip {
+    position: absolute;
+    left: 50%;
+    bottom: 12px;
+    transform: translateX(-50%);
+    z-index: 5;
+    min-height: 32px;
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    box-shadow: var(--shadow);
+  }
+  .chip.find {
+    display: flex;
+    align-items: center;
+    padding: 0 4px;
+    border-radius: 22px;
+    white-space: nowrap;
+  }
+  .chip.find button {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    border: 0;
+    background: none;
+    color: inherit;
+  }
+  @media (max-width: 700px) {
+    .empty {
+      padding: 28px 18px;
+    }
   }
   .toast {
     position: absolute;

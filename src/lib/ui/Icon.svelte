@@ -72,6 +72,15 @@
     bookmark: 'M7 4h10v16l-5-4-5 4z',
     rotateLeft: 'M4 4v5h5M4.6 9A8 8 0 1 1 6 16.5',
     rotateRight: 'M20 4v5h-5M19.4 9A8 8 0 1 0 18 16.5',
+    // Touch interface
+    menu: 'M4 7h16M4 12h16M4 17h16',
+    dots: 'M12 5.5h.01M12 12h.01M12 18.5h.01',
+    more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
+    undo: 'M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+    redo: 'M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
+    sliders: 'M4 8h8M18 8h2M4 16h2M12 16h8M15 5.5v5M9 13.5v5',
+    share: 'M12 15V4M8 8l4-4 4 4M5 12v8h14v-8',
+    read: 'M12 6.5C10 5 7.5 4.5 4 4.5v13.5c3.5 0 6 .5 8 2 2-1.5 4.5-2 8-2V4.5c-3.5 0-6 .5-8 2zM12 6.5V20',
   } as const;
   export type IconName = keyof typeof PATHS;
 </script>

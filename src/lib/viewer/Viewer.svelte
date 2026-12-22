@@ -19,6 +19,7 @@
   import { caretAt, dragReachesText } from '../pdf/text';
   import { TEXT_MARKUP } from '../features';
   import { tools } from '../tools.svelte';
+  import { touchUi, TWO_FINGERS } from '../platform';
   import type { Spot } from '../navhistory';
   import PageOverlay, { type OverlayActions, type TextDragStart } from './PageOverlay.svelte';
   import EditLayer, { type EditActions } from './EditLayer.svelte';
@@ -51,10 +52,11 @@
 
   const pages = $derived(doc.pages);
 
-  const PAD = 24; // space around the document, CSS px
-  const GAP = 14; // space between pages, CSS px
+  const PAD = touchUi ? 8 : 24; // space around the document, CSS px
+  const GAP = touchUi ? 10 : 14; // space between pages, CSS px
   const LO_SCALE = 0.5; // device px per PDF point for preview bitmaps
-  const MAX_PIXELS = 4096 * 4096; // cap per whole-page bitmap; tiles take over above it
+  // Cap per whole-page bitmap; tiles take over above it. Phones have less memory to spend.
+  const MAX_PIXELS = touchUi ? 2560 * 2560 : 4096 * 4096;
   const TILE = 512; // device px
   const MIN_ZOOM = 0.1;
   const MAX_ZOOM = 8;
@@ -143,8 +145,10 @@
 
   function startTextDrag(e: PointerEvent, start: TextDragStart) {
     endTextDrag();
-    const d = docPoint(e.clientX, e.clientY);
-    textDrag = { pointerId: e.pointerId, start, cx0: e.clientX, cy0: e.clientY, dx0: d.x, dy0: d.y, cx: e.clientX, cy: e.clientY, moved: false, hit: false };
+    const cx = e.clientX - (start.grab?.dx ?? 0);
+    const cy = e.clientY - (start.grab?.dy ?? 0);
+    const d = docPoint(cx, cy);
+    textDrag = { pointerId: e.pointerId, start, cx0: cx, cy0: cy, dx0: d.x, dy0: d.y, cx, cy, moved: false, hit: false };
     scroller.setPointerCapture(e.pointerId);
     scroller.addEventListener('pointermove', onTextMove);
     scroller.addEventListener('pointerup', onTextUp);
@@ -153,21 +157,21 @@
     if (start.extend) {
       textDrag.moved = true;
       doc.selecting = true;
-      extendTo(e.clientX, e.clientY);
+      extendTo(cx, cy);
     }
   }
 
   function onTextMove(e: PointerEvent) {
     const d = textDrag;
     if (!d || e.pointerId !== d.pointerId) return;
-    d.cx = e.clientX;
-    d.cy = e.clientY;
-    if (!d.moved && Math.hypot(e.clientX - d.cx0, e.clientY - d.cy0) < 4) return;
+    d.cx = e.clientX - (d.start.grab?.dx ?? 0);
+    d.cy = e.clientY - (d.start.grab?.dy ?? 0);
+    if (!d.moved && Math.hypot(d.cx - d.cx0, d.cy - d.cy0) < 4) return;
     if (!d.moved) {
       d.moved = true;
       doc.selecting = true;
     }
-    extendTo(e.clientX, e.clientY);
+    extendTo(d.cx, d.cy);
     autoScroll();
   }
 
@@ -188,6 +192,8 @@
     }
     const start = Math.min(anchor, focus.caret);
     const end = Math.max(anchor, focus.caret);
+    // A handle dragged onto the other one keeps the last letter, or both would vanish.
+    if (d.start.grab && start === end) return;
     // A drag inside a picture (no text under it) selects nothing, not the nearest line.
     const reached = d.start.extend || dragReachesText(focus.data, start, end, py, focus.py);
     d.hit ||= reached;
@@ -666,6 +672,18 @@
     idleTimer = setTimeout(() => update(false), IDLE_MS * 2);
   }
 
+  /** Double tap: closer in on that spot, or back to the whole width. */
+  export function toggleZoomAt(clientX: number, clientY: number) {
+    if (!fitWidth) return fit();
+    const r = scroller.getBoundingClientRect();
+    setZoom(zoom * 2.2, clientX - r.left, clientY - r.top);
+  }
+
+  /** Scroll by some pixels, to keep the page still while a bar above it comes or goes. */
+  export function nudge(dy: number) {
+    scroller.scrollTop += dy;
+  }
+
   export function zoomBy(factor: number) {
     return setZoom(zoom * factor);
   }
@@ -807,34 +825,60 @@
     // Two-finger pinch on a touch screen zooms the document around the fingers'
     // midpoint (the webview would otherwise zoom the whole window). At most one zoom
     // step per frame; sharp pages come once the fingers stop.
-    let pinch: { d0: number; z0: number } | null = null;
-    let pending: { z: number; x: number; y: number } | null = null;
+    // The page also follows the midpoint, so two fingers can move it while a tool has the
+    // single finger. If the browser is already scrolling with the first finger it goes on
+    // doing that itself (the events can't be cancelled then), and only the zoom is ours.
+    let pinch: { d0: number; z0: number; zooming: boolean; x: number; y: number } | null = null;
+    let pending: { z: number | null; x: number; y: number; pan: boolean } | null = null;
     let pinchFrame = 0;
     const spread = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
     const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length === 2) pinch = { d0: Math.max(1, spread(e.touches)), z0: zoom };
+      if (e.touches.length !== 2) return;
+      window.dispatchEvent(new Event(TWO_FINGERS));
+      if (textDrag && !textDrag.start.grab) {
+        endTextDrag();
+        doc.selection = null;
+      }
+      pinch = { d0: Math.max(1, spread(e.touches)), z0: zoom, zooming: false, ...middle(e.touches) };
+    };
+    const middle = (t: TouchList) => {
+      const r = scroller.getBoundingClientRect();
+      return { x: (t[0].clientX + t[1].clientX) / 2 - r.left, y: (t[0].clientY + t[1].clientY) / 2 - r.top };
     };
     const onTouchMove = (e: TouchEvent) => {
       if (!pinch || e.touches.length !== 2) return;
       if (e.cancelable) e.preventDefault();
-      const r = scroller.getBoundingClientRect();
-      const [a, b] = [e.touches[0], e.touches[1]];
-      pending = { z: pinch.z0 * (spread(e.touches) / pinch.d0), x: (a.clientX + b.clientX) / 2 - r.left, y: (a.clientY + b.clientY) / 2 - r.top };
+      const d = spread(e.touches);
+      // Fingers are never quite parallel: moving the page mustn't change its zoom a little.
+      if (!pinch.zooming && Math.abs(d - pinch.d0) > 14) {
+        pinch.zooming = true;
+        pinch.d0 = d;
+      }
+      pending = { z: pinch.zooming ? pinch.z0 * (d / pinch.d0) : null, ...middle(e.touches), pan: e.cancelable };
       pinchFrame ||= requestAnimationFrame(applyPinch);
     };
     const applyPinch = () => {
       pinchFrame = 0;
-      if (pending) setZoom(pending.z, pending.x, pending.y);
+      if (pending && pinch) {
+        const { z, x, y, pan } = pending;
+        if (z !== null) setZoom(z, pan ? pinch.x : x, pan ? pinch.y : y);
+        if (pan) {
+          scroller.scrollLeft -= x - pinch.x;
+          scroller.scrollTop -= y - pinch.y;
+        }
+        pinch.x = x;
+        pinch.y = y;
+      }
       pending = null;
     };
     const onTouchEnd = (e: TouchEvent) => {
       if (e.touches.length >= 2) return;
-      pinch = null;
       // Fingers lifted before the last frame drew: apply the final step now.
       if (pinchFrame) {
         cancelAnimationFrame(pinchFrame);
         applyPinch();
       }
+      pinch = null;
     };
     scroller.addEventListener('touchstart', onTouchStart, { passive: true });
     scroller.addEventListener('touchmove', onTouchMove, { passive: false });
@@ -861,6 +905,15 @@
       hi.clear();
       tileCache.clear();
     };
+  });
+
+  // The on-screen keyboard takes half the screen: keep what is being typed in view.
+  $effect(() => {
+    void viewH;
+    if (!touchUi) return;
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && scroller.contains(field) && /^(INPUT|TEXTAREA|SELECT)$/.test(field.tagName))
+      requestAnimationFrame(() => field.scrollIntoView({ block: 'center', inline: 'nearest' }));
   });
 
   // Re-run the layout pass after resizes or fit-width zoom changes.
@@ -894,7 +947,7 @@
         style:width="{layout.w[i]}px"
         style:height="{layout.h[i]}px"
         role="presentation"
-        oncontextmenu={(e) => overlayActions.context?.(e, { page: i })}
+        oncontextmenu={(e) => (touchUi && tools.active !== 'select' ? e.preventDefault() : overlayActions.context?.(e, { page: i }))}
       >
         <canvas use:pageCanvas={i}></canvas>
         {#each tiles.get(i) ?? [] as t (t.key)}

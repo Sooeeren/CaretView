@@ -16,6 +16,8 @@
     hoverLink?(link: LinkInfo | null, at: { x: number; y: number }): void;
     /** Right-click on a page: what is under the pointer, for the app's context menu. */
     context?(e: MouseEvent, hit: { page: number; annot?: AnnotInfo; link?: LinkInfo; line?: TextLine }): void;
+    /** A finger tapped the page where there is nothing to select or follow. */
+    tap?(at: { x: number; y: number }): void;
     /** A text drag found no text (`rect`, user space): maybe a picture that needs Recognize Text. */
     noText?(page: number, rect: PdfRect): void;
   }
@@ -29,6 +31,8 @@
     py: number;
     /** Shift+click: select from `anchor` to the click straight away. */
     extend?: boolean;
+    /** Dragging a selection handle: how far the finger is from the text it moves. */
+    grab?: { dx: number; dy: number };
     /** The pointer came up without moving: a click on the page. */
     onClick(e: PointerEvent): void;
   }
@@ -38,12 +42,13 @@
   // Interaction layer over one rendered page: text selection, links, search hits,
   // annotation picking, and the marking tools. Everything is in view space (CSS px
   // inside the page); conversions go through coords.ts.
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { lastPage, selectionOn, type DocState } from '$lib/doc.svelte';
   import { distanceTo, isMovable } from '$lib/edit/geometry';
   import { displaySize, pageRectToView, viewRectToPage, viewToPage } from '$lib/pdf/coords';
   import { caretAt, charUnder, lineAt, lineRects, rectContains, rectsFromQuads, wordAt } from '$lib/pdf/text';
   import { TEXT_MARKUP } from '$lib/features';
+  import { touchUi, TWO_FINGERS } from '$lib/platform';
   import { tools, rgbCss } from '$lib/tools.svelte';
   import Icon from '$lib/ui/Icon.svelte';
   import AnnotPopover from './AnnotPopover.svelte';
@@ -144,6 +149,21 @@
     if (!data || !geo || !actions.context) return;
     const p = viewToPage(geo, local(e), scale);
     const annot = annotAt(p.x, p.y);
+    if (touchUi && (e as PointerEvent).pointerType !== 'mouse') {
+      // A long press. In a tool it is only a slow stroke; on text it selects the word, as
+      // everywhere on Android; elsewhere it is the right click.
+      if (tool !== 'select') return e.preventDefault();
+      const c = annot ? -1 : charUnder(data, p.x, p.y, 6 / scale);
+      if (c >= 0 && !/\s/.test(data.text[c])) {
+        e.preventDefault();
+        e.stopPropagation();
+        const [start, end] = wordAt(data, c);
+        doc.selectedAnnot = null;
+        doc.selectedGroup = null;
+        doc.selection = { page, start, end };
+        return;
+      }
+    }
     if (annot && !doc.selectedGroup) {
       doc.selectedAnnot = { page, id: annot.id };
       doc.selection = null;
@@ -151,7 +171,36 @@
     actions.context(e, { page, annot, link: linkAt(p.x, p.y) });
   }
 
+  /** Android's selection handles: they hang under the text, so the finger doesn't cover it. */
+  const handles = $derived.by(() => {
+    const s = doc.selection;
+    if (!touchUi || tool !== 'select' || !s || !selectionRects.length) return [];
+    const out: { end: boolean; x: number; y: number; h: number }[] = [];
+    const first = selectionRects[0];
+    const last = selectionRects[selectionRects.length - 1];
+    if (s.page === page) out.push({ end: false, x: first.x, y: first.y + first.height, h: first.height });
+    if (lastPage(s) === page) out.push({ end: true, x: last.x + last.width, y: last.y + last.height, h: last.height });
+    return out;
+  });
+
+  function onHandle(e: PointerEvent, h: { end: boolean; x: number; y: number; h: number }) {
+    const s = doc.selection;
+    if (!s) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const from = h.end ? { page: s.page, caret: s.start } : { page: lastPage(s), caret: s.end };
+    const v = local(e);
+    startTextDrag(e, { page: from.page, anchor: from.caret, py: 0, extend: true, grab: { dx: v.x - h.x, dy: v.y - (h.y - h.h / 2) }, onClick: () => {} });
+  }
+
+  onMount(() => {
+    const cancel = () => (drag = null);
+    window.addEventListener(TWO_FINGERS, cancel);
+    return () => window.removeEventListener(TWO_FINGERS, cancel);
+  });
+
   function onDown(e: PointerEvent) {
+    if (e.pointerType === 'touch' && !e.isPrimary) return; // a second finger moves the page
     // Edit Text: the content layer above owns the page, so no text selection here.
     if (hand || e.button !== 0 || !data || !geo || tool === 'edit_text') return;
     // In the Select tool a finger scrolls (see .touch-scroll), so leave its presses to
@@ -269,11 +318,14 @@
     if (hand || tool !== 'select' || !data || !geo || (e as PointerEvent).pointerType !== 'touch') return;
     const p = viewToPage(geo, local(e), scale);
     const a = annotAt(p.x, p.y);
+    const letGo = !!doc.selection || !!doc.selectedAnnot || !!doc.selectedGroup;
     doc.selection = null;
     doc.selectedGroup = null;
     doc.selectedAnnot = a ? { page, id: a.id } : null;
     const link = a ? undefined : linkAt(p.x, p.y);
     if (link) actions.followLink(link);
+    // A tap that only lets go of something does nothing else.
+    else if (!a && !letGo) actions.tap?.({ x: e.clientX, y: e.clientY });
   }
 
   function onUp() {
@@ -377,7 +429,12 @@
       ></div>
     {/if}
 
-    {#if toolbarPos}
+    {#each handles as h (h.end)}
+      <div class="grip" class:end={h.end} style:left="{h.x}px" style:top="{h.y}px" onpointerdown={(e) => onHandle(e, h)}></div>
+    {/each}
+
+    <!-- With fingers, these are in the strip above the tools instead (TouchTools.svelte). -->
+    {#if toolbarPos && !touchUi}
       <div class="seltools" style:left="{toolbarPos.x}px" style:top="{toolbarPos.y}px" onpointerdown={(e) => e.stopPropagation()} role="toolbar" tabindex="-1">
         <button title="Copy (Ctrl+C)" onclick={() => actions.copySelection()}><Icon name="copy" size={16} /></button>
         <button title="Copy with source (Ctrl+Shift+C)" onclick={() => actions.copySelection(true)}><Icon name="quote" size={16} /></button>
@@ -410,6 +467,31 @@
   /* A finger scrolls the document instead of selecting. */
   .overlay.touch-scroll {
     touch-action: pan-x pan-y;
+  }
+  /* The visible drop is 20px; the area that catches a finger is larger. */
+  .grip {
+    position: absolute;
+    z-index: 3;
+    width: 44px;
+    height: 44px;
+    margin-left: -32px;
+    touch-action: none;
+  }
+  .grip.end {
+    margin-left: -12px;
+  }
+  .grip::after {
+    content: '';
+    position: absolute;
+    left: 12px;
+    top: 0;
+    width: 20px;
+    height: 20px;
+    border-radius: 50% 0 50% 50%;
+    background: #2a6fdb;
+  }
+  .grip.end::after {
+    border-radius: 0 50% 50% 50%;
   }
   .overlay.passthrough {
     pointer-events: none;

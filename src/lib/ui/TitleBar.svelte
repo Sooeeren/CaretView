@@ -16,7 +16,7 @@
   // window (Tauri 2 checks data-tauri-drag-region on the clicked element itself, so
   // tabs and buttons stay clickable); double-clicking that space maximizes.
   import { onMount } from 'svelte';
-  import { isTauri } from '$lib/files';
+  import { isTauri } from '$lib/platform';
   import type { Tab } from '$lib/tab.svelte';
   import Icon from './Icon.svelte';
 

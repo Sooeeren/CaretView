@@ -5,7 +5,7 @@
 // when to check and turn the notes into plain text blocks; the plugin is loaded only in the
 // desktop app and only when a check actually runs.
 import type { UpdateChoice } from './settings.svelte';
-import { isTauri } from './files';
+import { isTauri } from './platform';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 const LAST_CHECK_KEY = 'pdfreader.lastUpdateCheck';

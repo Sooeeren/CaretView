@@ -41,6 +41,10 @@ export class Tab {
   fitPageOnShow = false;
   /** Unsaved changes that came from a recovery file rather than this session's history. */
   restoredDirty = $state(false);
+  /** The recovery copy this was restored from, for a document that has no file to go back to. */
+  restoredKey: string | null = null;
+  /** When it was last in front, to choose which tab goes to sleep (Android). */
+  usedAt = Date.now();
   changeCount = 0;
   autosavedAt = 0;
   saving = false;
@@ -81,7 +85,7 @@ export class Tab {
   }
 
   get recoveryKey() {
-    return recoveryKey(this.filePath ?? `untitled:${this.fileName}`);
+    return this.restoredKey ?? recoveryKey(this.filePath ?? `untitled:${this.fileName}`);
   }
 
   /** Key for the remembered reading position. */

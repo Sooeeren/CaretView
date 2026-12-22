@@ -24,7 +24,6 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri-plugin-single-instance = "2.5.5"
 # Reads installed fonts' names for Edit Text (src/fonts.rs).
 ttf-parser = "0.25"
 
@@ -38,7 +37,13 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+# The page can only send text to Rust on Android, so files to save arrive as base64.
+base64 = "0.22"
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# None of these exist on phones: one window, no second launch, no installer to run.
+tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-process = "2"
 tauri-plugin-updater = "2"
 # Brings the window back at the size and place it had when the app was closed.

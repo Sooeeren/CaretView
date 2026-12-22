@@ -4,17 +4,26 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(desktop)]
 mod appicon;
 mod fonts;
 
 use serde::Serialize;
+#[cfg(desktop)]
+use tauri::Emitter;
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 /// Reads a file the user picked and returns its raw bytes.
 /// `Response` skips JSON encoding, so large PDFs arrive as an ArrayBuffer quickly.
 #[tauri::command]
 async fn read_file(path: String) -> Result<Response, String> {
+    #[cfg(target_os = "android")]
+    if android::is_uri(&path) {
+        return android::read_uri(&path).await.map(Response::new);
+    }
     check_path(&path)?;
     tauri::async_runtime::spawn_blocking(move || std::fs::read(&path))
         .await
@@ -153,6 +162,12 @@ fn recovery_path(app: &AppHandle, key: &str) -> Result<PathBuf, String> {
     Ok(recovery_dir(app)?.join(format!("{key}.pdf")))
 }
 
+/// Lies beside a recovery copy while the document is being overwritten from it (Android, where
+/// that can't be done in one step). Still there at the next start: the document is incomplete.
+fn writing_marker(copy: &Path) -> PathBuf {
+    copy.with_extension("writing")
+}
+
 fn modified_ms(path: &PathBuf) -> Option<u64> {
     let t = std::fs::metadata(path).ok()?.modified().ok()?;
     Some(t.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64)
@@ -183,6 +198,21 @@ async fn recovery_info(
     original: Option<String>,
 ) -> Result<Option<RecoveryInfo>, String> {
     let path = recovery_path(&app, &key)?;
+    #[cfg(target_os = "android")]
+    if let Some(uri) = original.as_deref().filter(|p| android::is_uri(p)) {
+        let Some(saved_ms) = modified_ms(&path) else {
+            return Ok(None);
+        };
+        let original_ms = if writing_marker(&path).exists() {
+            None
+        } else {
+            android::modified_ms(uri).await
+        };
+        return Ok(Some(RecoveryInfo {
+            saved_ms,
+            original_ms,
+        }));
+    }
     // The original may sit on a slow network drive, so none of this belongs on the IPC thread.
     tauri::async_runtime::spawn_blocking(move || {
         let saved_ms = modified_ms(&path)?;
@@ -209,6 +239,7 @@ async fn recovery_read(app: AppHandle, key: String) -> Result<Response, String> 
 #[tauri::command]
 fn recovery_clear(app: AppHandle, key: String) -> Result<(), String> {
     let path = recovery_path(&app, &key)?;
+    let _ = std::fs::remove_file(writing_marker(&path));
     match std::fs::remove_file(path) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
         _ => Ok(()),
@@ -308,13 +339,10 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    let requests = OpenRequests::default();
-    let cwd = std::env::current_dir().unwrap_or_default();
-    queue_open(&requests, pdf_args(std::env::args_os(), &cwd));
-
-    tauri::Builder::default()
+/// What only a computer has: a second launch to catch, an installer to update with, windows.
+#[cfg(desktop)]
+fn with_desktop_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder
         // Must stay the first plugin, so a second launch exits before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             let paths = pdf_args(args.into_iter().map(OsString::from), Path::new(&cwd));
@@ -326,9 +354,6 @@ pub fn run() {
             }
             let _ = app.emit("open-requested", ());
         }))
-        .manage(requests)
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
         // Update checks (only when the user turned them on; the frontend decides) and the
         // relaunch after installing one.
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -347,6 +372,24 @@ pub fn run() {
                 .with_filter(|label| label == "main")
                 .build(),
         )
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let requests = OpenRequests::default();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    queue_open(&requests, pdf_args(std::env::args_os(), &cwd));
+
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = with_desktop_plugins(builder);
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(android::init());
+
+    builder
+        .manage(requests)
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             read_file,
             write_file,
@@ -358,9 +401,30 @@ pub fn run() {
             take_open_requests,
             open_default_apps,
             add_recent_doc,
+            #[cfg(desktop)]
             appicon::set_app_icon,
             fonts::system_fonts,
-            fonts::read_font
+            fonts::read_font,
+            #[cfg(target_os = "android")]
+            android::upload_piece,
+            #[cfg(target_os = "android")]
+            android::upload_to_recovery,
+            #[cfg(target_os = "android")]
+            android::write_from_recovery,
+            #[cfg(target_os = "android")]
+            android::android_pick,
+            #[cfg(target_os = "android")]
+            android::android_create,
+            #[cfg(target_os = "android")]
+            android::android_open_requests,
+            #[cfg(target_os = "android")]
+            android::android_describe,
+            #[cfg(target_os = "android")]
+            android::android_print,
+            #[cfg(target_os = "android")]
+            android::android_share,
+            #[cfg(target_os = "android")]
+            android::android_bars,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

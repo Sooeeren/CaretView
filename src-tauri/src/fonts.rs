@@ -48,7 +48,9 @@ fn font_dirs() -> Vec<PathBuf> {
             dirs.push(PathBuf::from(home).join("Library/Fonts"));
         }
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    dirs.push("/system/fonts".into());
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
     {
         dirs.push("/usr/share/fonts".into());
         dirs.push("/usr/local/share/fonts".into());

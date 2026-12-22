@@ -302,6 +302,9 @@ html.touch .panel :is(.variants button, .choice, .toggle, select, .preset, .chec
   min-height: 42px;
   font-size: 14px;
 }
+html.touch .panel:has(> header .tabs):not(.full) {
+  width: 320px;
+}
 html.touch .panel .tabs button {
   font-size: 14px;
 }

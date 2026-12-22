@@ -210,8 +210,10 @@
     const dy = showBars ? TOP_BAR : -TOP_BAR;
     tick().then(() => viewer?.nudge(dy));
   });
+  let organizerOpen = $state(false);
   let toolsHeight = $state(0);
-  $effect(() => document.documentElement.style.setProperty('--tools-height', `${toolsHeight}px`));
+  const toolsShown = $derived(touchUi && hasDoc && showBars && !keyboardUp && !organizerOpen && (compact || !!doc.selection));
+  $effect(() => document.documentElement.style.setProperty('--tools-height', `${toolsShown ? toolsHeight : 0}px`));
 
   let tapTimer: ReturnType<typeof setTimeout> | undefined;
   /** A tap on the page itself: one shows or hides the bars, two zoom. */
@@ -296,7 +298,7 @@
     void ask({
       title: 'Edit Text is experimental',
       message:
-        "Editing the text, images and drawings already on a page is new and still somewhat buggy. Some lines can't be changed, and the result may not always look exactly like the original. Every change can be undone with Ctrl+Z, but keep a copy of important files before saving over them.",
+        `Editing the text, images and drawings already on a page is new and still somewhat buggy. Some lines can't be changed, and the result may not always look exactly like the original. Every change can be undone with ${touchUi ? 'Undo' : 'Ctrl+Z'}, but keep a copy of important files before saving over them.`,
       buttons: [
         { id: 'cancel', label: 'Not now' },
         { id: 'ok', label: 'Use Edit Text', primary: true },
@@ -316,7 +318,7 @@
     const r = await ask({
       title: 'Replace edits the page text',
       message:
-        "Replace rewrites the text already on the pages, using Edit Text, which is new and still somewhat buggy. Some lines can't be changed, and the result may not always look exactly like the original. The whole replace can be undone with Ctrl+Z, but keep a copy of important files before saving over them.",
+        `Replace rewrites the text already on the pages, using Edit Text, which is new and still somewhat buggy. Some lines can't be changed, and the result may not always look exactly like the original. The whole replace can be undone with ${touchUi ? 'Undo' : 'Ctrl+Z'}, but keep a copy of important files before saving over them.`,
       buttons: [
         { id: 'cancel', label: 'Not now' },
         { id: 'ok', label: 'Replace', primary: true },
@@ -1349,7 +1351,6 @@
 
   // ---- pages ----------------------------------------------------------------------------------------
 
-  let organizerOpen = $state(false);
 
   async function insertPdfPages(at: number) {
     const t = active;
@@ -2310,7 +2311,12 @@
     setAppIcon(appIcon).catch((e) => console.warn("Couldn't change the app icon:", e));
   });
 
-  const chromeColour = () => getComputedStyle(document.documentElement).getPropertyValue('--chrome').trim();
+  /** As #rrggbb, the only form Android reads: the release build shortens #ffffff to #fff. */
+  function chromeColour(): string {
+    const g = new OffscreenCanvas(1, 1).getContext('2d')!;
+    g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--chrome').trim();
+    return g.fillStyle as string;
+  }
 
   onMount(() => {
     resetWindowZoom().catch(() => {});
@@ -2554,7 +2560,7 @@
             <button aria-label="Next result" onclick={() => stepSearch(1)}><Icon name="down" size={18} /></button>
             <button aria-label="End search" onclick={() => doc.runSearch('')}><Icon name="close" size={16} /></button>
           </div>
-        {:else if showBars}
+        {:else if showBars && !doc.selectedAnnot}
           <button class="chip" aria-label="Page {pageLabel(pages, page)} of {pages.length}, go to page" onclick={askPage}>{pageLabel(pages, page)} / {pages.length}</button>
         {/if}
       {/if}
@@ -2612,7 +2618,7 @@
   </div>
 
   {#if touchUi}
-    {#if hasDoc && showBars && !keyboardUp && !organizerOpen && (compact || doc.selection)}
+    {#if toolsShown}
       <div bind:offsetHeight={toolsHeight}>
         <TouchTools
           {doc}

@@ -2,7 +2,7 @@
   // Full-screen page organizer: a grid of thumbnails. Drag to reorder; select several
   // with Ctrl/Shift; rotate, delete, duplicate, insert, extract, split and crop. Every
   // change is an undoable edit (the PDFium worker keeps deleted pages for undo).
-  import { forTouch } from '$lib/platform';
+  import { touchUi } from '$lib/platform';
   import { onMount, tick, untrack } from 'svelte';
   import { CancelledError, type PdfEngine } from '$lib/pdf/engine';
   import type { DocState } from '$lib/doc.svelte';
@@ -150,7 +150,8 @@
       return;
     }
     anchor = p;
-    if (e.ctrlKey || e.metaKey) {
+    // There is no Ctrl key to hold on a phone, so there every tap adds or removes a page.
+    if (e.ctrlKey || e.metaKey || touchUi) {
       const next = new Set(selected);
       if (next.has(p)) next.delete(p);
       else next.add(p);
@@ -266,7 +267,7 @@
 <div class="organizer" role="dialog" aria-label="Organize pages">
   <div class="toolbar">
     <strong>Organize pages</strong>
-    <span class="count">{sel.length ? `${plural(sel.length, 'page')} selected` : forTouch('Click to select, drag to move')}</span>
+    <span class="count">{sel.length ? `${plural(sel.length, 'page')} selected` : touchUi ? 'Tap to select, hold and drag to move' : 'Click to select, drag to move'}</span>
     <span class="sep"></span>
     <button title="Rotate left" disabled={!sel.length} onclick={() => rotate(3)}><Icon name="rotateLeft" size={16} /></button>
     <button title="Rotate right" disabled={!sel.length} onclick={() => rotate(1)}><Icon name="rotateRight" size={16} /></button>

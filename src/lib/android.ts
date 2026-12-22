@@ -10,9 +10,13 @@ function remembered({ files }: Answer): DocInfo[] {
   return files;
 }
 
-export const pickDocuments = async (mime: string, multiple = false) => remembered(await invoke<Answer>('android_pick', { mime, multiple }));
+/** The page stops being drawn while another app's screen is over it, so let the menu this was
+ *  chosen from close first, or it stays visible behind. */
+const drawn = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+
+export const pickDocuments = async (mime: string, multiple = false) => (await drawn(), remembered(await invoke<Answer>('android_pick', { mime, multiple })));
 /** Ask where to save; the (empty) document it creates, or null if cancelled. */
-export const createDocument = async (name: string, mime: string) => remembered(await invoke<Answer>('android_create', { name, mime }))[0] ?? null;
+export const createDocument = async (name: string, mime: string) => (await drawn(), remembered(await invoke<Answer>('android_create', { name, mime }))[0] ?? null);
 export const takeOpenRequests = async () => remembered(await invoke<Answer>('android_open_requests'));
 
 /** Ask again what a document is called and allows: it may have changed since the last run. */
@@ -61,8 +65,8 @@ export async function writeDocument(uri: string, key: string, data: ArrayBuffer 
   await invoke('recovery_clear', { key }).catch(() => {});
 }
 
-export const printPdf = async (data: ArrayBuffer | Uint8Array, name: string) => invoke('android_print', { id: await upload(data), name });
-export const sharePdf = async (data: ArrayBuffer | Uint8Array, name: string) => invoke('android_share', { id: await upload(data), name });
+export const printPdf = async (data: ArrayBuffer | Uint8Array, name: string) => (await drawn(), invoke('android_print', { id: await upload(data), name }));
+export const sharePdf = async (data: ArrayBuffer | Uint8Array, name: string) => (await drawn(), invoke('android_share', { id: await upload(data), name }));
 
 /** Give the system bars the colour of the bars next to them. */
 export const colourBars = (color: string, dark: boolean) => void invoke('android_bars', { color, dark }).catch(() => {});

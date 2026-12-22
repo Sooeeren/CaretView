@@ -295,7 +295,10 @@ class CaretViewPlugin(private val activity: Activity) : Plugin(activity) {
         clipData = ClipData.newRawUri(null, uri) // carries the read grant through the chooser
         addFlags(READ)
       }
-      activity.startActivity(Intent.createChooser(send, null))
+      val chooser = Intent.createChooser(send, null)
+      // CaretView opens shared PDFs too, but not to itself.
+      chooser.putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(activity.componentName))
+      activity.startActivity(chooser)
       invoke.resolve()
     }
   }

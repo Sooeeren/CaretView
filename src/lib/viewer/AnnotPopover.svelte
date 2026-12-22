@@ -308,6 +308,13 @@
     border-radius: 12px;
     font-size: 14px;
   }
+  /* On a tablet the page is beside it, not under it. */
+  @media (min-width: 700px) {
+    .pop.touch {
+      left: auto;
+      width: 320px;
+    }
+  }
   .pop {
     position: absolute;
     z-index: 4;
